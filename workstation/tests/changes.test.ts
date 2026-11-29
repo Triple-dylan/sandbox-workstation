@@ -47,17 +47,17 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
 
   const hello = store.postMessage(maya.id, { conversationId: general.id, text: 'Morning' });
   await tick();
-  const plan = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'a' });
+  const plan = await store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'a' });
   await tick();
   await store.updateResource(maya.id, plan.id, { body: 'ab' });
-  const secret = store.createResource(maya.id, {
+  const secret = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 's',
     visibility: 'private',
   });
   store.postMessage(sam.id, { conversationId: elsewhere.id, text: 'not yours' });
-  store.createResource(sam.id, { spaceId: other.id, kind: 'doc', body: 'x' });
+  await store.createResource(sam.id, { spaceId: other.id, kind: 'doc', body: 'x' });
   const dm = store.openDm(maya.id, seat.agent.id);
   await tick();
   const direct = store.postMessage(maya.id, { conversationId: dm.id, text: 'Just you' });
@@ -79,7 +79,7 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
 
   // A shared page deleted, and one archived, are reported gone; a deleted private one is not.
   await store.deleteResource(maya.id, plan.id);
-  const notes = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'n' });
+  const notes = await store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'n' });
   await tick();
   await store.updateResource(maya.id, notes.id, { archived: true });
   await store.deleteResource(maya.id, secret.id);

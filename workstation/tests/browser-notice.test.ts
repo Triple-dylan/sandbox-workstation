@@ -52,7 +52,7 @@ test('shared browser: a tab the browser service closes is announced; one a perso
   closing.push(() => browsers.stop());
   const priya = store.createHuman('Priya');
   const project = store.createProject(priya.id, 'Northwind');
-  const page = store.createResource(priya.id, {
+  const page = await store.createResource(priya.id, {
     spaceId: project.id,
     kind: 'browser',
     body: '',

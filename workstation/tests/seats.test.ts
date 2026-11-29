@@ -58,27 +58,39 @@ test('seats: a token is shown once, only its hash is kept, and it stops when rev
   assert.throws(() => seats.newToken(dylan.id, seat.agent.id, 'again'), /retired/);
 });
 
-test('seats: a seat reads what its workspaces share, like a member, and nothing private', () => {
+test('seats: a seat reads what its workspaces share, like a member, and nothing private', async () => {
   const { store, seats, dylan, maya, sam, launch, other, snap } = setup();
   const { seat } = seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   const codex = seat.agent.id;
   assert.deepEqual(seats.seat(codex).spaceIds, [launch.id]);
-  const shared = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'Plan' });
-  const mayaDraft = store.createResource(maya.id, {
+  const shared = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Plan',
+  });
+  const mayaDraft = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Draft',
     visibility: 'private',
   });
-  const dylanDraft = store.createResource(dylan.id, {
+  const dylanDraft = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Mine',
     visibility: 'private',
   });
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
-  const diary = store.createResource(dylan.id, { spaceId: personal.id, kind: 'doc', body: 'x' });
-  const elsewhere = store.createResource(sam.id, { spaceId: other.id, kind: 'doc', body: 'y' });
+  const diary = await store.createResource(dylan.id, {
+    spaceId: personal.id,
+    kind: 'doc',
+    body: 'x',
+  });
+  const elsewhere = await store.createResource(sam.id, {
+    spaceId: other.id,
+    kind: 'doc',
+    body: 'y',
+  });
   assert.ok(store.canReadResource(codex, shared));
   // Unlike a personal agent, a seat does not act with its owner's access.
   assert.equal(store.canReadResource(codex, dylanDraft), false);

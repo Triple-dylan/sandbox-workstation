@@ -5,13 +5,13 @@
 export async function seedExample(store, meId: string) {
   // Your own space: only you ever see this.
   const mine = store.personalSpace(meId);
-  store.createResource(meId, {
+  await store.createResource(meId, {
     spaceId: mine,
     kind: 'doc',
     title: 'Ideas backlog',
     body: '# Ideas backlog\n\n- Customer story series: one team, one workflow, three numbers\n- A pricing page that answers "which plan am I" in one screen\n- Reuse the launch deck as the sales first-call deck',
   });
-  const week = store.createResource(meId, {
+  const week = await store.createResource(meId, {
     spaceId: mine,
     kind: 'canvas',
     title: 'This week',
@@ -26,12 +26,12 @@ export async function seedExample(store, meId: string) {
       style,
       parentId: week.id,
     });
-  jot(
+  await jot(
     'Decide the Team plan price before Thursday.',
     { x: 96, y: 96, width: 168, height: 168 },
     'yellow',
   );
-  jot(
+  await jot(
     'Ask sales which objection they hear most.',
     { x: 288, y: 96, width: 168, height: 168 },
     'blue',
@@ -53,19 +53,19 @@ export async function seedExample(store, meId: string) {
   const folder = (who, title) => store.createFolder(who, { spaceId, title });
   const page = (who, kind, parentId, title, body, visibility = 'space') =>
     store.createResource(who, { spaceId, kind, title, body, parentId, visibility });
-  const product = folder(jon.id, 'Product');
-  const pmm = folder(maya.id, 'Product marketing');
-  const marketing = folder(meId, 'Marketing');
+  const product = await folder(jon.id, 'Product');
+  const pmm = await folder(maya.id, 'Product marketing');
+  const marketing = await folder(meId, 'Marketing');
 
   // ---- Product
-  page(
+  await page(
     jon.id,
     'doc',
     product.id,
     'Relay 2.0 PRD',
     "# Relay 2.0 PRD\n\nRelay is a shared inbox for support teams. 2.0 is about getting a new teammate useful on day one.\n\n## Problem\n\nNew agents take about three weeks to answer without help. Leads spend that time reviewing replies instead of improving the queue.\n\n## What ships\n\n- **Suggested replies** drawn from the team's own past answers\n- **Handoff notes** written automatically when a conversation changes owner\n- **Queue view** that shows what is waiting on whom\n\n## Not in 2.0\n\nPhone support, custom reporting.\n\n## Success\n\nTime to first unassisted reply under five days for teams of 10 to 50.",
   );
-  const roadmap = page(
+  const roadmap = await page(
     jon.id,
     'sheet',
     product.id,
@@ -82,21 +82,21 @@ export async function seedExample(store, meId: string) {
   );
 
   // ---- Product marketing
-  const positioning = page(
+  const positioning = await page(
     maya.id,
     'doc',
     pmm.id,
     'Positioning and messaging',
     '# Positioning and messaging\n\n## Who it is for\n\nSupport leads at companies with 10 to 50 agents who are hiring faster than they can train.\n\n## The one line\n\nRelay 2.0 gets a new support agent answering on their own in days, not weeks.\n\n## Three messages\n\n1. **Your best answers, reused.** Suggested replies come from what your team has already said.\n2. **Nothing dropped at handoff.** Every reassignment carries a note.\n3. **See the queue, not just the ticket.** One view of what is waiting on whom.\n\n## Proof we can use\n\nBeta teams cut time to first unassisted reply from 19 days to 6. See the Relay 2.0 PRD for the measure.\n\n## Words to avoid\n\nAI-powered, revolutionary, seamless.',
   );
-  page(
+  await page(
     maya.id,
     'doc',
     pmm.id,
     'Competitive notes',
     "# Competitive notes\n\n## Frontdesk\n\nStrong reporting. No suggested replies. $29 per agent.\n\n## Loop\n\nSuggested replies from a generic model, not the team's own answers. $35 per agent.\n\n## Where we win\n\nReplies in the team's own voice, and handoff notes. Nobody else has both.\n\n## Where we lose\n\nReporting. Say so plainly and point to the roadmap.",
   );
-  const pricing = page(
+  const pricing = await page(
     meId,
     'sheet',
     pmm.id,
@@ -112,7 +112,7 @@ export async function seedExample(store, meId: string) {
       ],
     }),
   );
-  page(
+  await page(
     maya.id,
     'deck',
     pmm.id,
@@ -138,7 +138,7 @@ export async function seedExample(store, meId: string) {
   );
 
   // ---- Marketing
-  const channels = page(
+  const channels = await page(
     meId,
     'sheet',
     marketing.id,
@@ -154,14 +154,14 @@ export async function seedExample(store, meId: string) {
       ],
     }),
   );
-  const announcement = page(
+  const announcement = await page(
     maya.id,
     'doc',
     marketing.id,
     'Launch announcement',
     '# Relay 2.0: new agents answering on their own in days\n\nHiring is the easy part. Getting a new support agent to the point where they can answer without someone checking their work takes most teams about three weeks.\n\nRelay 2.0 is built to shorten that.\n\n## What is new\n\nSuggested replies come from answers your own team has already given. Handoff notes are written for you whenever a conversation changes hands. And the new queue view shows what is waiting on whom.\n\n## Availability\n\nRelay 2.0 is available to every plan on June 10.',
   );
-  page(
+  await page(
     meId,
     'doc',
     null,
@@ -202,7 +202,7 @@ export async function seedExample(store, meId: string) {
   await store.setAgentSkill(meId, scout.id, priceSkill.id, true);
 
   // Things brought in from elsewhere keep a note of where they came from.
-  store.createResource(maya.id, {
+  await store.createResource(maya.id, {
     spaceId,
     kind: 'doc',
     parentId: pmm.id,
@@ -210,7 +210,7 @@ export async function seedExample(store, meId: string) {
     body: '# Beta customer call, Harbor Support\n\n**Ana:** The handoff notes are the thing. We would pay for those alone.\n\n**Maya:** How long before a new hire answers on their own now?\n\n**Ana:** Four days for the last one. It used to be closer to three weeks.\n\n**Maya:** Anything missing?\n\n**Ana:** Reporting. I still export to a spreadsheet every Friday.',
     source: { name: 'harbor-support-call.vtt', type: 'transcript' },
   });
-  const old = store.createResource(jon.id, {
+  const old = await store.createResource(jon.id, {
     spaceId,
     kind: 'doc',
     parentId: product.id,
@@ -233,7 +233,7 @@ export async function seedExample(store, meId: string) {
   await step('Launch day', { ownerId: jon.id, due: '2027-06-10' });
 
   // ---- The launch board: one canvas that ties the three areas together
-  const board = page(meId, 'canvas', null, 'Launch board', '');
+  const board = await page(meId, 'canvas', null, 'Launch board', '');
   const on = (who, kind, body, placement, style) =>
     store.createResource(who, { spaceId, kind, body, placement, style, parentId: board.id });
   const card = (who, target, placement) =>
@@ -245,30 +245,30 @@ export async function seedExample(store, meId: string) {
       parentId: board.id,
       body: JSON.stringify({ from: from.id, to: to.id }),
     });
-  on(
+  await on(
     meId,
     'note',
     'Relay 2.0 launch · June 10',
     { x: 96, y: 56, width: 480, height: 40 },
     'heading',
   );
-  on(
+  await on(
     meId,
     'note',
     'Product ships it, product marketing says what it is, marketing gets it in front of people.',
     { x: 96, y: 104, width: 720, height: 32 },
   );
 
-  on(jon.id, 'frame', 'Product', { x: 80, y: 208, width: 368, height: 440 });
-  const cardRoadmap = card(jon.id, roadmap, { x: 104, y: 232, width: 320, height: 176 });
-  on(
+  await on(jon.id, 'frame', 'Product', { x: 80, y: 208, width: 368, height: 440 });
+  const cardRoadmap = await card(jon.id, roadmap, { x: 104, y: 232, width: 320, height: 176 });
+  await on(
     jon.id,
     'sticky',
     'Queue view is the risk. Design review Tuesday.',
     { x: 104, y: 432, width: 152, height: 152 },
     'pink',
   );
-  const ready = on(
+  const ready = await on(
     jon.id,
     'shape',
     'Feature complete May 27',
@@ -276,10 +276,15 @@ export async function seedExample(store, meId: string) {
     'ellipse',
   );
 
-  on(maya.id, 'frame', 'Product marketing', { x: 480, y: 208, width: 368, height: 440 });
-  const cardPositioning = card(maya.id, positioning, { x: 504, y: 232, width: 320, height: 176 });
-  const cardPricing = card(meId, pricing, { x: 504, y: 432, width: 320, height: 152 });
-  const priced = on(
+  await on(maya.id, 'frame', 'Product marketing', { x: 480, y: 208, width: 368, height: 440 });
+  const cardPositioning = await card(maya.id, positioning, {
+    x: 504,
+    y: 232,
+    width: 320,
+    height: 176,
+  });
+  const cardPricing = await card(meId, pricing, { x: 504, y: 432, width: 320, height: 152 });
+  const priced = await on(
     meId,
     'shape',
     'Price locked by May 30',
@@ -287,10 +292,15 @@ export async function seedExample(store, meId: string) {
     'rect',
   );
 
-  on(meId, 'frame', 'Marketing', { x: 880, y: 208, width: 368, height: 440 });
-  const cardChannels = card(meId, channels, { x: 904, y: 232, width: 320, height: 176 });
-  const cardAnnouncement = card(maya.id, announcement, { x: 904, y: 432, width: 320, height: 152 });
-  on(
+  await on(meId, 'frame', 'Marketing', { x: 880, y: 208, width: 368, height: 440 });
+  const cardChannels = await card(meId, channels, { x: 904, y: 232, width: 320, height: 176 });
+  const cardAnnouncement = await card(maya.id, announcement, {
+    x: 904,
+    y: 432,
+    width: 320,
+    height: 152,
+  });
+  await on(
     maya.id,
     'sticky',
     'Webinar date depends on the queue view shipping.',
@@ -298,12 +308,12 @@ export async function seedExample(store, meId: string) {
     'yellow',
   );
 
-  arrow(cardRoadmap, cardPositioning);
-  arrow(cardPositioning, cardChannels);
-  arrow(cardPricing, cardAnnouncement);
-  arrow(ready, cardPricing);
+  await arrow(cardRoadmap, cardPositioning);
+  await arrow(cardPositioning, cardChannels);
+  await arrow(cardPricing, cardAnnouncement);
+  await arrow(ready, cardPricing);
   void priced;
-  on(meId, 'plan', '', { x: 80, y: 688, width: 448, height: 300 });
+  await on(meId, 'plan', '', { x: 80, y: 688, width: 448, height: 300 });
 
   // ---- Conversations
   const general = store

@@ -73,27 +73,27 @@ test('api: only a live seat token gets in; a cookie or a revoked token does not'
 
 test('api: it reads pages like a member, never its owner’s or anyone’s private pages', async () => {
   const { store, seats, dylan, maya, sam, launch, other, seat, snap, get } = await setup();
-  const plan = store.createResource(maya.id, {
+  const plan = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Plan',
     body: '# Plan\n\nShip it.',
   });
-  const mayaDraft = store.createResource(maya.id, {
+  const mayaDraft = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Maya draft',
     body: 'secret',
     visibility: 'private',
   });
-  const dylanDraft = store.createResource(dylan.id, {
+  const dylanDraft = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Dylan draft',
     body: 'mine',
     visibility: 'private',
   });
-  const old = store.createResource(maya.id, {
+  const old = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Old',
@@ -101,8 +101,16 @@ test('api: it reads pages like a member, never its owner’s or anyone’s priva
   });
   await store.updateResource(maya.id, old.id, { archived: true });
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
-  const diary = store.createResource(dylan.id, { spaceId: personal.id, kind: 'doc', body: 'x' });
-  const elsewhere = store.createResource(sam.id, { spaceId: other.id, kind: 'doc', body: 'y' });
+  const diary = await store.createResource(dylan.id, {
+    spaceId: personal.id,
+    kind: 'doc',
+    body: 'x',
+  });
+  const elsewhere = await store.createResource(sam.id, {
+    spaceId: other.id,
+    kind: 'doc',
+    body: 'y',
+  });
 
   const spaces = await get('/spaces');
   assert.deepEqual(
@@ -145,7 +153,7 @@ test('api: it reads chats and finds what was sent to it', async () => {
   const chats = await get(`/spaces/${launch.id}/chats`);
   assert.ok(chats.body.some((c: any) => c.id === general.id && c.kind === 'channel'));
   // A discussion on a private page it cannot open is not listed.
-  const draft = store.createResource(maya.id, {
+  const draft = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Draft',

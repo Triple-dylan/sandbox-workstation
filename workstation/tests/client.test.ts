@@ -48,36 +48,40 @@ test('sheet formulas: sums, references, arithmetic, and errors that explain them
   assert.equal(colName(27), 'AB');
 });
 
-test('graph: folders and pages only, filters narrow it, private pages show only to their owner', () => {
+test('graph: folders and pages only, filters narrow it, private pages show only to their owner', async () => {
   const { store, dylan, maya, project, snapshot } = world();
-  const folder = store.createFolder(dylan.id, { spaceId: project.id, title: 'Vendors' });
-  const doc = store.createResource(dylan.id, {
+  const folder = await store.createFolder(dylan.id, { spaceId: project.id, title: 'Vendors' });
+  const doc = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
     title: 'Shortlist',
     body: 'See the Budget sheet.',
     parentId: folder.id,
   });
-  const sheet = store.createResource(maya.id, {
+  const sheet = await store.createResource(maya.id, {
     spaceId: project.id,
     kind: 'sheet',
     title: 'Budget sheet',
     body: '',
   });
-  const canvas = store.createResource(dylan.id, { spaceId: project.id, kind: 'canvas', body: '' });
-  store.createResource(dylan.id, {
+  const canvas = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'canvas',
+    body: '',
+  });
+  await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sticky',
     body: 'On the canvas',
     parentId: canvas.id,
   });
-  store.createResource(dylan.id, {
+  await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'embed',
     parentId: canvas.id,
     body: JSON.stringify({ resourceId: sheet.id }),
   });
-  store.createResource(dylan.id, {
+  await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
     title: 'Mine',
@@ -109,9 +113,13 @@ test('graph: folders and pages only, filters narrow it, private pages show only 
   assert.equal(graphOf(s, space, { ...noFilter, recent: true }, future).nodes.length, 1);
 });
 
-test('the agent bar names what it will look at, from what is on screen', () => {
+test('the agent bar names what it will look at, from what is on screen', async () => {
   const { store, dylan, project, snapshot } = world();
-  const page = store.createResource(dylan.id, { spaceId: project.id, kind: 'doc', body: 'x' });
+  const page = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'doc',
+    body: 'x',
+  });
   const s = snapshot(dylan.id);
   const channel = s.conversations.find((c) => c.kind === 'channel')!;
   const ui = (panes: any[], selection: string[] = [], active = 0) =>

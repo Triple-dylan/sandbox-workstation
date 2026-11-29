@@ -116,7 +116,11 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   const sam = store.createHuman('Sam');
   const project = store.createProject(priya.id, 'Northwind');
   store.addMember(priya.id, project.id, sam.id);
-  const page = store.createResource(priya.id, { spaceId: project.id, kind: 'browser', body: '' });
+  const page = await store.createResource(priya.id, {
+    spaceId: project.id,
+    kind: 'browser',
+    body: '',
+  });
   assert.equal(page.title, 'Browser');
   assert.match(page.body, /google\.com/, 'opens on Google unless the team picks another');
 

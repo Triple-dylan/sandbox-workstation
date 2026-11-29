@@ -36,10 +36,22 @@ test('export: their own pages, messages, private agent chats, agents, routines a
   const { app, store, dylan, maya, launch, general, snap } = setup();
   const personal = store.personalSpace(dylan.id)!;
   const agent = store.personalAgent(dylan.id)!;
-  const diary = store.createResource(dylan.id, { spaceId: personal, kind: 'doc', body: 'Diary' });
-  const plan = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Plan' });
-  const hers = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'Hers' });
-  const secret = store.createResource(maya.id, {
+  const diary = await store.createResource(dylan.id, {
+    spaceId: personal,
+    kind: 'doc',
+    body: 'Diary',
+  });
+  const plan = await store.createResource(dylan.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Plan',
+  });
+  const hers = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Hers',
+  });
+  const secret = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Her secret',

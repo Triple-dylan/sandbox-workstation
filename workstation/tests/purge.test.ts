@@ -42,9 +42,13 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
   const general = snap(dylan.id).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === spaceId,
   )!;
-  const page = store.createResource(dylan.id, { spaceId, kind: 'doc', body: 'Plan\nShip it' });
+  const page = await store.createResource(dylan.id, {
+    spaceId,
+    kind: 'doc',
+    body: 'Plan\nShip it',
+  });
   await store.updateResource(dylan.id, page.id, { body: 'Plan\nShip it soon' });
-  const draft = store.createResource(maya.id, {
+  const draft = await store.createResource(maya.id, {
     spaceId,
     kind: 'doc',
     body: 'Draft',

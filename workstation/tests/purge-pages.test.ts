@@ -56,7 +56,11 @@ const ago = (db: Db, ids: string[], days: number) => {
 
 test('purge pages: a deleted page stays through its grace period, then it and its history go', async () => {
   const { app, store, dylan, maya, launch, general, snap } = setup();
-  const page = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Plan\nA' });
+  const page = await store.createResource(dylan.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Plan\nA',
+  });
   await store.updateResource(dylan.id, page.id, { body: 'Plan\nB' });
   store.setGrant(dylan.id, page.id, maya.id, true);
   store.setPin(dylan.id, general.id, page.id, true);
@@ -70,7 +74,11 @@ test('purge pages: a deleted page stays through its grace period, then it and it
     { text: 'Plan', vector: new Float32Array([1, 0]) },
   ]);
   await store.setDocState(page.id, new Uint8Array([1, 2, 3]));
-  const kept = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Keep' });
+  const kept = await store.createResource(dylan.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Keep',
+  });
   await app.engine.idle();
 
   await store.deleteResource(dylan.id, page.id);
@@ -98,7 +106,11 @@ test('purge pages: a deleted page stays through its grace period, then it and it
 
 test('purge pages: arrows and cards that went with a page go too; a folder waits for what is in it', async () => {
   const { store, dylan, launch } = setup();
-  const canvas = store.createResource(dylan.id, { spaceId: launch.id, kind: 'canvas', body: '' });
+  const canvas = await store.createResource(dylan.id, {
+    spaceId: launch.id,
+    kind: 'canvas',
+    body: '',
+  });
   const piece = (body: string) =>
     store.createResource(dylan.id, {
       spaceId: launch.id,
@@ -107,9 +119,9 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
       parentId: canvas.id,
       placement: { x: 0, y: 0, width: 100, height: 100 },
     });
-  const a = piece('A');
-  const b = piece('B');
-  const arrow = store.createResource(dylan.id, {
+  const a = await piece('A');
+  const b = await piece('B');
+  const arrow = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'arrow',
     parentId: canvas.id,
@@ -121,8 +133,8 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
   assert.ok(store.resource(a.id) && store.resource(canvas.id), 'the rest of the canvas stays');
 
   // A deleted folder that still has a live page in it is kept until that page is gone too.
-  const folder = store.createFolder(dylan.id, { spaceId: launch.id, title: 'Vendors' });
-  const inside = store.createResource(dylan.id, {
+  const folder = await store.createFolder(dylan.id, { spaceId: launch.id, title: 'Vendors' });
+  const inside = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Quote',
@@ -140,7 +152,11 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
 
 test('purge pages: pages in a deleted workspace wait for the workspace purge', async () => {
   const { store, dylan, launch } = setup();
-  const page = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Old' });
+  const page = await store.createResource(dylan.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Old',
+  });
   await store.deleteResource(dylan.id, page.id);
   ago(store.db, [page.id], PURGE_AFTER_DAYS + 1);
   store.deleteProject(dylan.id, launch.id, 'Launch');

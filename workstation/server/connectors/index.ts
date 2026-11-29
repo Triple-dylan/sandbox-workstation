@@ -105,7 +105,7 @@ export class Connectors {
         syncedAt: new Date().toISOString(),
         error: null,
       };
-      const page = this.store.createResource(userId, {
+      const page = await this.store.createResource(userId, {
         spaceId: input.spaceId,
         parentId: input.parentId ?? null,
         visibility: input.visibility ?? 'space',

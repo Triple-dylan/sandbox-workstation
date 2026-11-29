@@ -52,20 +52,28 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   const { app, store, dylan, maya, launch, general, snap } = setup();
   const personal = store.personalSpace(dylan.id)!;
   const agent = store.personalAgent(dylan.id)!;
-  const diary = store.createResource(dylan.id, {
+  const diary = await store.createResource(dylan.id, {
     spaceId: personal,
     kind: 'doc',
     body: 'Diary\nsecret',
   });
-  const shared = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Plan' });
-  const draft = store.createResource(dylan.id, {
+  const shared = await store.createResource(dylan.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Plan',
+  });
+  const draft = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Draft\nnot yet',
     visibility: 'private',
   });
   store.setGrant(dylan.id, draft.id, maya.id, true);
-  const mayaPage = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'Hers' });
+  const mayaPage = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Hers',
+  });
   const said = store.postMessage(dylan.id, { conversationId: general.id, text: 'My idea' });
   const reply = store.postMessage(maya.id, {
     conversationId: general.id,
@@ -130,10 +138,14 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   assert.equal((store.db.prepare('select count(*) n from routines').get() as any).n, 0);
 });
 
-test('delete my data: a workspace others are still in must be deleted first; solo ones go with them', () => {
+test('delete my data: a workspace others are still in must be deleted first; solo ones go with them', async () => {
   const { store, dylan, maya, launch } = setup();
   const solo = store.createProject(maya.id, 'Solo');
-  const page = store.createResource(maya.id, { spaceId: solo.id, kind: 'doc', body: 'Notes' });
+  const page = await store.createResource(maya.id, {
+    spaceId: solo.id,
+    kind: 'doc',
+    body: 'Notes',
+  });
   const old = store.createProject(maya.id, 'Old');
   store.addMember(maya.id, old.id, dylan.id);
   store.deleteProject(maya.id, old.id, 'Old');
