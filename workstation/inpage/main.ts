@@ -84,10 +84,13 @@ const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = (input: RequestInfo | URL, init: RequestInit = {}) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
   if (!url.startsWith('/api')) return realFetch(input, init);
-  const first = url === '/api/join' && app.store.profiles().length === 0;
-  const done = call(init.method ?? 'GET', url, init.body as string | undefined).done;
+  if (url !== '/api/join')
+    return call(init.method ?? 'GET', url, init.body as string | undefined).done;
   // The very first person to join gets a labelled example project, so there is something to look at.
-  if (first)
+  return app.store.profiles().then((people) => {
+    const first = people.length === 0;
+    const done = call(init.method ?? 'GET', url, init.body as string | undefined).done;
+    if (!first) return done;
     return done.then(async (response) => {
       try {
         const me = await app.store.userForToken(token);
@@ -100,7 +103,7 @@ globalThis.fetch = (input: RequestInfo | URL, init: RequestInit = {}) => {
       }
       return response;
     });
-  return done;
+  });
 };
 
 globalThis.EventSource = class {

@@ -68,7 +68,7 @@ test('settings: download my data, and delete my data asks for your name, refuses
   await settings.getByRole('button', { name: 'Delete my data…' }).waitFor();
 
   // Someone else joins Rosa's workspace: she can't delete her data until she deletes it.
-  const rosa = app.store.profiles().find((p) => p.name === 'Rosa')!;
+  const rosa = (await app.store.profiles()).find((p) => p.name === 'Rosa')!;
   const garden = app.store
     .memberSpaces(rosa.id)
     .find((id) => app.store.space(id)?.name === 'Garden')!;
@@ -82,7 +82,7 @@ test('settings: download my data, and delete my data asks for your name, refuses
 
   // Someone with only their own space deletes their data and lands back at the sign-in page.
   const solo = await join('Ines');
-  const ines = app.store.profiles().find((p) => p.name === 'Ines')!;
+  const ines = (await app.store.profiles()).find((p) => p.name === 'Ines')!;
   const theirs = await openSettings(solo, 'Ines');
   // First they can download what is theirs.
   const download = theirs.getByRole('link', { name: 'Download', exact: true });

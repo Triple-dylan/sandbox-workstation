@@ -149,7 +149,7 @@ test('two presses on the same suggestion at once apply it once', async () => {
   assert.equal(first.status, 'fulfilled');
   assert.equal(second.status, 'rejected');
   assert.equal(store.goals(project.id).filter((g) => g.title === 'Book the venue').length, 1);
-  assert.equal(store.approval(approval.id)!.status, 'approved');
+  assert.equal((await store.approval(approval.id))!.status, 'approved');
   await app.close();
 });
 
@@ -1325,7 +1325,7 @@ test('hosting: a health check, an access code, and pages served with safe header
   // People are not listed to someone outside, and come back by name.
   assert.deepEqual(await (await fetch(`${base}/api/profiles`)).json(), []);
   assert.equal((await post('/api/join', { name: 'dylan', code: 'open-sesame' })).status, 200);
-  assert.equal(app.store.profiles().length, 1);
+  assert.equal((await app.store.profiles()).length, 1);
   const file = await fetch(`${base}/server.test.ts`);
   assert.match(file.headers.get('cache-control')!, /immutable/);
 });
@@ -2593,14 +2593,14 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
   // Maya has her agent draft it, in her own conversation, then sends it as she chooses.
   await store.draftAgentRequest(maya.id, request.id);
   await engine.idle();
-  assert.equal(store.agentRequest(request.id)!.status, 'drafting');
+  assert.equal((await store.agentRequest(request.id))!.status, 'drafting');
   await store.sendAgentRequest(maya.id, request.id, 'The vendor quoted $2,100.');
   const arrived = snap(dylan.id).messages.find(
     (m) => m.conversationId === mine.id && m.authorId === mayaAgent.id,
   )!;
   assert.equal(arrived.text, 'The vendor quoted $2,100.');
   assert.deepEqual(arrived.sharedFrom, { agentId: mayaAgent.id, ownerId: maya.id });
-  assert.equal(store.agentRequest(request.id)!.status, 'sent');
+  assert.equal((await store.agentRequest(request.id))!.status, 'sent');
 });
 
 test('your private chat: answers say what they read, offer replies to tap, and a follow-up revises the waiting draft', async () => {
@@ -2670,7 +2670,7 @@ test('your private chat: answers say what they read, offer replies to tap, and a
   );
   await store.decideApproval(dylan.id, drafts[1].id, 'approved', 'B3 = 3700');
   assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '3700');
-  assert.equal(store.approval(drafts[1].id)!.proposal.body, 'B3 = 3700');
+  assert.equal((await store.approval(drafts[1].id))!.proposal.body, 'B3 = 3700');
 });
 
 test('agents look after pages: a line about a cell is said once when crossed and once when back, and small fixes can be undone', async () => {
@@ -2747,7 +2747,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
   assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '3000');
   await store.undoApproval(dylan.id, applied.id);
   assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '2500');
-  assert.equal(store.approval(applied.id)!.status, 'undone');
+  assert.equal((await store.approval(applied.id))!.status, 'undone');
 
   // Only people who direct the agent can change what it looks after.
   const sam = await store.createHuman('Sam2');

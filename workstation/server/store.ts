@@ -412,10 +412,11 @@ export class Store {
 
   // ---------- identity ----------
 
-  profiles() {
-    return this.all(`select * from users where kind = 'human' order by created_at, rowid`).map(
-      toUser,
+  async profiles() {
+    const rows = await this.sql.all(
+      `select * from users where kind = 'human' order by created_at, rowid`,
     );
+    return rows.map(toUser);
   }
   user(userId: Id) {
     const row = this.get('select * from users where id = ?', userId);
@@ -1102,10 +1103,10 @@ export class Store {
       now(),
     );
     this.changed();
-    return this.agentRequest(requestId)!;
+    return (await this.agentRequest(requestId))!;
   }
-  agentRequest(requestId: Id) {
-    const r = this.get('select * from agent_requests where id = ?', requestId);
+  async agentRequest(requestId: Id) {
+    const r = await this.sql.get('select * from agent_requests where id = ?', requestId);
     return r ? toAgentRequest(r) : null;
   }
   agentRequestsFor(userId: Id) {
@@ -1117,7 +1118,7 @@ export class Store {
   }
   /** The person asked has their own agent draft an answer, privately, for them to look over. */
   async draftAgentRequest(actorId: Id, requestId: Id) {
-    const r = this.agentRequest(requestId);
+    const r = await this.agentRequest(requestId);
     if (!r || r.toUserId !== actorId) throw new AccessError('Not available.');
     if (r.status !== 'pending') throw new InputError('Already answered.');
     const chat = this.privateChat(actorId);
@@ -1134,11 +1135,11 @@ export class Store {
       requestId,
     );
     this.changed();
-    return this.agentRequest(requestId)!;
+    return (await this.agentRequest(requestId))!;
   }
   /** Sends what the person chose: it arrives in the asker's conversation, from their agent, sent by them. */
   async sendAgentRequest(actorId: Id, requestId: Id, text: string) {
-    const r = this.agentRequest(requestId);
+    const r = await this.agentRequest(requestId);
     if (!r || r.toUserId !== actorId) throw new AccessError('Not available.');
     if (r.status === 'sent' || r.status === 'declined') throw new InputError('Already answered.');
     const answer = text.trim().slice(0, 6000);
@@ -1161,10 +1162,10 @@ export class Store {
       requestId,
     );
     this.changed();
-    return this.agentRequest(requestId)!;
+    return (await this.agentRequest(requestId))!;
   }
   async declineAgentRequest(actorId: Id, requestId: Id) {
-    const r = this.agentRequest(requestId);
+    const r = await this.agentRequest(requestId);
     if (!r || r.toUserId !== actorId) throw new AccessError('Not available.');
     if (r.status === 'sent' || r.status === 'declined') throw new InputError('Already answered.');
     // Only one answer stands: a decline after it was sent, or a second decline, changes nothing.
@@ -1174,7 +1175,7 @@ export class Store {
     );
     if (!declined.changes) throw new InputError('Already answered.');
     this.changed();
-    return this.agentRequest(requestId)!;
+    return (await this.agentRequest(requestId))!;
   }
 
   // ---------- resources ----------
@@ -2501,7 +2502,7 @@ export class Store {
       now(),
     );
     this.changed();
-    return this.approval(approvalId)!;
+    return (await this.approval(approvalId))!;
   }
   // ---------- pages agents look after ----------
   /** Who may change what an agent does: its owner, or anyone in its workspace. */
@@ -2563,7 +2564,7 @@ export class Store {
     return this.deciding(approvalId, () => this.undo(actorId, approvalId));
   }
   private async undo(actorId: Id, approvalId: Id) {
-    const approval = this.approval(approvalId);
+    const approval = await this.approval(approvalId);
     if (!approval || !this.isMember(actorId, approval.spaceId))
       throw new AccessError('Not available.');
     if (approval.status !== 'approved' || !approval.proposal.undo)
@@ -2594,7 +2595,7 @@ export class Store {
       approvalId,
     );
     this.changed();
-    return this.approval(approvalId)!;
+    return (await this.approval(approvalId))!;
   }
   /** A newer draft of the same change takes the place of one still waiting. */
   async replaceApproval(approvalId: Id) {
@@ -2612,8 +2613,8 @@ export class Store {
     });
     this.changed();
   }
-  approval(approvalId: Id) {
-    const row = this.get('select * from approvals where id = ?', approvalId);
+  async approval(approvalId: Id) {
+    const row = await this.sql.get('select * from approvals where id = ?', approvalId);
     return row ? toApproval(row) : null;
   }
   async decideApproval(
@@ -2645,7 +2646,7 @@ export class Store {
     decision: 'approved' | 'declined',
     edited?: string,
   ) {
-    const approval = this.approval(approvalId);
+    const approval = await this.approval(approvalId);
     if (!approval) throw new AccessError('Not available.');
     const space = this.requireMember(actorId, approval.spaceId);
     if (this.user(actorId)?.kind !== 'human') throw new AccessError('People decide approvals.');
@@ -2810,7 +2811,7 @@ export class Store {
       error: decision === 'declined' ? 'Declined' : null,
       targetResourceId: resultResourceId,
     });
-    return this.approval(approvalId)!;
+    return (await this.approval(approvalId))!;
   }
   /** Agent-side resource write: routine context upkeep (orientation) needs no approval. */
   async agentWriteOrientation(agentId: Id, spaceId: Id, body: string) {
@@ -2831,8 +2832,8 @@ export class Store {
       updatedAt: r.updated_at,
     };
   }
-  skill(skillId: Id) {
-    const row = this.get('select * from skills where id = ? and deleted = 0', skillId);
+  async skill(skillId: Id) {
+    const row = await this.sql.get('select * from skills where id = ? and deleted = 0', skillId);
     return row ? this.toSkill(row) : null;
   }
   skillsIn(spaceId: Id) {
@@ -2863,14 +2864,14 @@ export class Store {
       now(),
     );
     this.changed();
-    return this.skill(skillId)!;
+    return (await this.skill(skillId))!;
   }
   async updateSkill(
     actorId: Id,
     skillId: Id,
     patch: { name?: string; description?: string; body?: string },
   ) {
-    const skill = this.skill(skillId);
+    const skill = await this.skill(skillId);
     if (!skill || !this.isMember(actorId, skill.spaceId)) throw new AccessError('Not available.');
     const name = patch.name === undefined ? skill.name : patch.name.trim().slice(0, 60);
     if (!name) throw new InputError('Name the skill.');
@@ -2883,10 +2884,10 @@ export class Store {
       skillId,
     );
     this.changed();
-    return this.skill(skillId)!;
+    return (await this.skill(skillId))!;
   }
   async deleteSkill(actorId: Id, skillId: Id) {
-    const skill = this.skill(skillId);
+    const skill = await this.skill(skillId);
     if (!skill || !this.isMember(actorId, skill.spaceId)) throw new AccessError('Not available.');
     await this.sql.transaction(async (tx) => {
       await tx.run('update skills set deleted = 1 where id = ?', skillId);
@@ -2897,7 +2898,7 @@ export class Store {
   /** Gives an agent a skill, or takes it away. A shared agent can only carry shared skills. */
   async setAgentSkill(actorId: Id, agentId: Id, skillId: Id, on: boolean) {
     const agent = this.manageableAgent(actorId, agentId);
-    const skill = this.skill(skillId);
+    const skill = await this.skill(skillId);
     if (!skill || !this.isMember(actorId, skill.spaceId)) throw new AccessError('Not available.');
     if (on && agent.role === 'project' && skill.spaceId !== agent.spaceId)
       throw new InputError('A shared agent can only use skills shared with its space.');

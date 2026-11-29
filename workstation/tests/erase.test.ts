@@ -120,7 +120,10 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   );
   const gone = store.user(dylan.id)!;
   assert.equal(gone.name, DELETED_NAME);
-  assert.ok(!store.profiles().some((p) => p.id === dylan.id), 'not offered as a person to be');
+  assert.ok(
+    !(await store.profiles()).some((p) => p.id === dylan.id),
+    'not offered as a person to be',
+  );
   await assert.rejects(() => store.createSession(dylan.id), /Unknown person/);
   await assert.rejects(() => store.openDm(maya.id, dylan.id), /another person/);
 

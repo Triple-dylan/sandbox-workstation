@@ -316,7 +316,7 @@ export function createApp(options: AppOptions) {
         // With an access code set, the list of people is not shown to someone who has not joined.
         accessCode || mode === 'invite'
           ? []
-          : store.profiles().map(({ id, name, color }) => ({ id, name, color })),
+          : (await store.profiles()).map(({ id, name, color }) => ({ id, name, color })),
       );
     if (path === '/api/join' && method === 'POST') {
       const input = await body(req);
@@ -341,7 +341,7 @@ export function createApp(options: AppOptions) {
           .trim()
           .toLowerCase();
         const returning = accessCode
-          ? store.profiles().find((p) => p.name.toLowerCase() === named)
+          ? (await store.profiles()).find((p) => p.name.toLowerCase() === named)
           : undefined;
         user = input.userId
           ? store.user(String(input.userId))
