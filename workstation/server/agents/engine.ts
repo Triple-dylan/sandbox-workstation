@@ -677,7 +677,7 @@ export class AgentEngine {
             ? []
             : this.retriever.search(`${request} ${trigger?.anchor?.quote ?? ''}`, pages),
         recent,
-        plan: this.store.goals(spaceId).map((g) => ({
+        plan: (await this.store.goals(spaceId)).map((g) => ({
           step: g.title,
           owner: g.ownerId ? (this.store.user(g.ownerId)?.name ?? null) : null,
           agent: g.agentId ? (this.store.user(g.agentId)?.name ?? null) : null,
@@ -817,7 +817,7 @@ export class AgentEngine {
       return;
     }
     // Someone stopped it while it was thinking: say nothing, change nothing.
-    if (this.store.job(job.id)?.status === 'failed') return;
+    if ((await this.store.job(job.id))?.status === 'failed') return;
     if (result.orientation)
       await this.store.agentWriteOrientation(agent.id, spaceId, result.orientation);
     if (result.skip || (!result.reply && !result.proposal)) {
