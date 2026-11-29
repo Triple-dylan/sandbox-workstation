@@ -1,4 +1,5 @@
 import { InputError, type Store } from './store.ts';
+import { list, oneOf } from './sql/index.ts';
 import type { Id } from '../shared/types.ts';
 
 /**
@@ -8,24 +9,26 @@ import type { Id } from '../shared/types.ts';
  * they own or added, and the names of the accounts they linked. Never a token or another person's
  * private page. Everything comes through the same access checks as the app itself.
  */
-export function exportMyData(store: Store, userId: Id) {
+export async function exportMyData(store: Store, userId: Id) {
   const me = store.user(userId);
   if (!me || me.kind !== 'human') throw new InputError('Unknown person.');
-  const db = store.db;
+  const sql = store.sql;
   const view = store.snapshot(userId, [], { id: 'export', label: 'export' });
-  const spaceIds = JSON.stringify(view.spaces.map((s) => s.id));
-  const each = '(select value from json_each(?))';
+  const spaceIds = list(
+    sql.dialect,
+    view.spaces.map((s) => s.id),
+  );
+  const each = oneOf(sql.dialect);
   const name = new Map(view.users.map((u) => [u.id, u.name]));
   const spaceName = new Map(view.spaces.map((s) => [s.id, s.name]));
 
   // Agents that answer to them: their own, and any others they made.
   const agents = (
-    db
-      .prepare(
-        `select id, name, purpose, instructions, character, created_at from users
+    (await sql.all(
+      `select id, name, purpose, instructions, character, created_at from users
          where kind = 'agent' and owner_id = ? and retired = 0 order by created_at`,
-      )
-      .all(userId) as Record<string, string | null>[]
+      userId,
+    )) as Record<string, string | null>[]
   ).map((a) => ({
     id: a.id,
     name: a.name,
@@ -41,15 +44,19 @@ export function exportMyData(store: Store, userId: Id) {
       .filter((c) => c.kind === 'agent-private' && c.participantIds.includes(userId))
       .map((c) => c.id),
   );
-  const readable = JSON.stringify(view.conversations.map((c) => c.id));
+  const readable = list(
+    sql.dialect,
+    view.conversations.map((c) => c.id),
+  );
   const messages = (
-    db
-      .prepare(
-        `select id, conversation_id, author_id, text, reply_to, created_at from messages
+    (await sql.all(
+      `select id, conversation_id, author_id, text, reply_to, created_at from messages
          where conversation_id in ${each} and (author_id = ? or conversation_id in ${each})
          order by created_at, rowid`,
-      )
-      .all(readable, userId, JSON.stringify([...privateChats])) as Record<string, string | null>[]
+      readable,
+      userId,
+      list(sql.dialect, [...privateChats]),
+    )) as Record<string, string | null>[]
   ).map((m) => ({
     id: m.id,
     conversationId: m.conversation_id,
@@ -82,12 +89,12 @@ export function exportMyData(store: Store, userId: Id) {
     }));
 
   const routines = (
-    db
-      .prepare(
-        `select id, agent_id, space_id, instruction, cadence, weekday, time, tz_offset, created_at
+    (await sql.all(
+      `select id, agent_id, space_id, instruction, cadence, weekday, time, tz_offset, created_at
          from routines where created_by = ? and space_id in ${each} order by created_at`,
-      )
-      .all(userId, spaceIds) as Record<string, string | number | null>[]
+      userId,
+      spaceIds,
+    )) as Record<string, string | number | null>[]
   ).map((r) => ({
     id: r.id,
     agent: name.get(String(r.agent_id)) ?? 'An agent',
@@ -101,12 +108,13 @@ export function exportMyData(store: Store, userId: Id) {
   }));
 
   const goals = (
-    db
-      .prepare(
-        `select id, space_id, title, due, done, owner_id, created_by, created_at from goals
+    (await sql.all(
+      `select id, space_id, title, due, done, owner_id, created_by, created_at from goals
          where (owner_id = ? or created_by = ?) and space_id in ${each} order by created_at`,
-      )
-      .all(userId, userId, spaceIds) as Record<string, string | number | null>[]
+      userId,
+      userId,
+      spaceIds,
+    )) as Record<string, string | number | null>[]
   ).map((g) => ({
     id: g.id,
     space: spaceName.get(String(g.space_id)) ?? null,
@@ -118,14 +126,16 @@ export function exportMyData(store: Store, userId: Id) {
   }));
 
   const connections = (
-    db
-      .prepare('select provider, account from connections where user_id = ? order by provider')
-      .all(userId) as { provider: string; account: string }[]
+    (await sql.all(
+      'select provider, account from connections where user_id = ? order by provider',
+      userId,
+    )) as { provider: string; account: string }[]
   ).map((c) => ({ provider: c.provider, account: c.account }));
   const emails = (
-    db
-      .prepare('select email from identities where user_id = ? and email is not null')
-      .all(userId) as { email: string }[]
+    (await sql.all(
+      'select email from identities where user_id = ? and email is not null',
+      userId,
+    )) as { email: string }[]
   ).map((r) => r.email);
 
   return {
@@ -135,11 +145,9 @@ export function exportMyData(store: Store, userId: Id) {
       name: me.name,
       color: me.color,
       emails,
-      createdAt: (
-        db.prepare('select created_at from users where id = ?').get(userId) as {
-          created_at: string;
-        }
-      ).created_at,
+      createdAt: String(
+        (await sql.get('select created_at from users where id = ?', userId))!.created_at,
+      ),
     },
     spaces: view.spaces.map((s) => ({
       id: s.id,

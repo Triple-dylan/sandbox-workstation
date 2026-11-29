@@ -28,6 +28,20 @@ export interface Sql {
 }
 
 /**
+ * A subquery for `x in ${each}` over one bound list of ids, passed with `list(...)`: a JSON array
+ * read by json_each on SQLite, a text array on Postgres. One placeholder however long the list.
+ */
+export function oneOf(dialect: Sql['dialect']) {
+  return dialect === 'postgres'
+    ? '(select unnest(cast(? as text[])))'
+    : '(select value from json_each(?))';
+}
+/** The value to bind for `oneOf`. */
+export function list(dialect: Sql['dialect'], ids: readonly string[]): Value {
+  return dialect === 'postgres' ? ids : JSON.stringify(ids);
+}
+
+/**
  * Rewrites `?` placeholders to Postgres's `$1, $2…`, leaving question marks inside quoted strings,
  * quoted names and comments alone.
  */

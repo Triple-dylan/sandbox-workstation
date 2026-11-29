@@ -83,7 +83,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
     .run(dylan.id, 'google', 'dylan@example.com', 'access-token-secret', 'refresh-secret', 0);
   await app.engine.idle();
 
-  const data = exportMyData(store, dylan.id);
+  const data = await exportMyData(store, dylan.id);
   const text = JSON.stringify(data);
   assert.equal(data.profile.name, 'Dylan');
   assert.deepEqual(data.spaces.map((s) => s.name).sort(), ['Launch', 'Personal']);
@@ -118,7 +118,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
 
   // Once they leave a workspace, what is in it is no longer theirs to read, so it is not exported.
   await store.removeMember(dylan.id, launch.id, dylan.id);
-  const later = exportMyData(store, dylan.id);
+  const later = await exportMyData(store, dylan.id);
   assert.ok(!later.pages.some((p) => p.id === plan.id));
   assert.ok(!later.messages.some((m) => m.id === said.id));
   assert.deepEqual(later.routines, []);
@@ -128,7 +128,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
 test('export: downloaded from the app as a file, only by the person signed in', async () => {
   const { app, store, dylan } = await setup();
   const agent = store.personalAgent(dylan.id)!;
-  assert.throws(() => exportMyData(store, agent.id), /Unknown person/);
+  await assert.rejects(() => exportMyData(store, agent.id), /Unknown person/);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   assert.equal((await fetch(`${base}/api/me/export`)).status, 401);

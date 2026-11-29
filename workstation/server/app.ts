@@ -356,7 +356,7 @@ export function createApp(options: AppOptions) {
     }
     // Deletes everything that is theirs and signs them out everywhere. They type their name first.
     if (path === '/api/me/export' && method === 'GET')
-      return send(res, 200, exportMyData(store, me.id), {
+      return send(res, 200, await exportMyData(store, me.id), {
         'content-disposition': `attachment; filename="my-data-${new Date().toISOString().slice(0, 10)}.json"`,
       });
     if (path === '/api/me/delete' && method === 'POST') {
