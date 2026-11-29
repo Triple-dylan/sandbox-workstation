@@ -29,9 +29,9 @@ async function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.Proces
   });
   opened.push(app);
   const { store, engine } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
-  const sam = store.createHuman('Sam');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
+  const sam = await store.createHuman('Sam');
   const project = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, project.id, maya.id);
   const snap = (userId: string) =>
@@ -207,6 +207,20 @@ test('a connection keeps its account and refresh token when a refresh leaves the
   assert.deepEqual(await store.connectionsOf(maya.id), [], 'only their own');
   await store.dropConnection(dylan.id, 'google');
   assert.equal(await store.connection(dylan.id, 'google'), null);
+});
+
+test('two people taking the same name at once: one gets it, the other is told it is taken', async () => {
+  const { store } = await setup();
+  const made = await Promise.allSettled([store.createHuman('Priya'), store.createHuman('priya')]);
+  assert.deepEqual(made.map((m) => m.status).sort(), ['fulfilled', 'rejected']);
+  const refused = made.find((m) => m.status === 'rejected') as PromiseRejectedResult;
+  assert.match(refused.reason.message, /already on this server/);
+  const priya = (made.find((m) => m.status === 'fulfilled') as PromiseFulfilledResult<any>).value;
+  const own = store.snapshot(priya.id, [], { id: 'x', label: 'x' });
+  assert.ok(
+    own.resources.some((r) => r.title === 'About you'),
+    'with their About you page',
+  );
 });
 
 test('two people opening the same chat or discussion at once get the same one', async () => {
@@ -1656,8 +1670,8 @@ test("meaning search: finds a page by what it means, embeds each page once until
   const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: model, embedder, env: {} });
   opened.push(app);
   const { store, engine } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
   const project = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, project.id, maya.id);
   const budget = await store.createResource(dylan.id, {
@@ -2736,7 +2750,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
   assert.equal(store.approval(applied.id)!.status, 'undone');
 
   // Only people who direct the agent can change what it looks after.
-  const sam = store.createHuman('Sam2');
+  const sam = await store.createHuman('Sam2');
   await assert.rejects(() => store.setWatch(sam.id, agent.id, sheet.id, 'x'), /Not available/);
   await store.dropWatch(dylan.id, agent.id, sheet.id);
   assert.equal(snap(dylan.id).watches.length, 0);

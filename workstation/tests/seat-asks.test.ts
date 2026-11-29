@@ -31,8 +31,8 @@ async function setup() {
   const port = (app.server.address() as AddressInfo).port;
   const base = `http://127.0.0.1:${port}/api/v1`;
   const { store, seats, engine, asks } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const { seat, token } = seats.create(dylan.id, { name: 'Grok', spaceId: launch.id });

@@ -189,7 +189,7 @@ test('only the people who run the server can download the newest backup', async 
     const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     const owner = await app.store.createGoogleUser('g-owner', 'Dylan', 'owner@example.com');
     const other = await app.store.createGoogleUser('g-other', 'Maya', 'maya@example.com');
-    const named = app.store.createHuman('Sam');
+    const named = await app.store.createHuman('Sam');
     const get = async (userId?: string) =>
       fetch(`${base}/api/backup`, {
         headers: userId ? { cookie: `sw_session=${await app.store.createSession(userId)}` } : {},

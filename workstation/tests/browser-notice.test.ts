@@ -50,7 +50,7 @@ test('shared browser: a tab the browser service closes is announced; one a perso
     noticeAfterMs: 0,
   });
   closing.push(() => browsers.stop());
-  const priya = store.createHuman('Priya');
+  const priya = await store.createHuman('Priya');
   const project = await store.createProject(priya.id, 'Northwind');
   const page = await store.createResource(priya.id, {
     spaceId: project.id,

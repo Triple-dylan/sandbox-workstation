@@ -72,7 +72,7 @@ test('settings: download my data, and delete my data asks for your name, refuses
   const garden = app.store
     .memberSpaces(rosa.id)
     .find((id) => app.store.space(id)?.name === 'Garden')!;
-  const ben = app.store.createHuman('Ben');
+  const ben = await app.store.createHuman('Ben');
   await app.store.addMember(rosa.id, garden, ben.id);
   await settings.getByRole('button', { name: 'Delete my data…' }).click();
   await typed.fill('Rosa');

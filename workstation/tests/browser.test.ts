@@ -112,8 +112,8 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   });
   closing.push(() => app.close());
   const { store } = app;
-  const priya = store.createHuman('Priya');
-  const sam = store.createHuman('Sam');
+  const priya = await store.createHuman('Priya');
+  const sam = await store.createHuman('Sam');
   const project = await store.createProject(priya.id, 'Northwind');
   await store.addMember(priya.id, project.id, sam.id);
   const page = await store.createResource(priya.id, {

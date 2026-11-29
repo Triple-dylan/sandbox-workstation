@@ -158,6 +158,14 @@ const messageRow = (
   json(f.read ?? null),
 ];
 /** Marks a conversation read for someone, as of now. */
+/** The page a person's agent keeps about them in their private space. */
+const ABOUT_YOU = {
+  kind: 'doc',
+  title: 'About you',
+  body: '# About you\n\nYour agent keeps this page current from what you bring into your private space and what you tell it in private chats, in any workspace. It links to the pages it makes from your sources. Only you and your agent can read it.',
+  visibility: 'private',
+  role: 'orientation',
+} as const;
 const AGENT_COUNT = `select count(*) n from users where kind = 'agent'`;
 const MEMBER = 'insert into members (space_id, user_id, role) values (?, ?, ?)';
 const READ = `insert into reads (user_id, conversation_id, last_read_at) values (?, ?, ?)
@@ -433,7 +441,7 @@ export class Store {
       n++
     )
       name = `${base} ${n}`;
-    const user = this.createHuman(name);
+    const user = await this.createHuman(name);
     await this.sql.run(
       'insert into identities (subject, user_id, email) values (?, ?, ?)',
       subject,
@@ -442,40 +450,48 @@ export class Store {
     );
     return user;
   }
-  createHuman(rawName: string) {
+  async createHuman(rawName: string) {
     const name = rawName.trim().slice(0, 40);
     if (!name) throw new InputError('A name is required.');
-    if (this.get(`select 1 from users where kind = 'human' and lower(name) = lower(?)`, name))
-      throw new InputError('That name is already on this server. Continue as that person instead.');
-    const count = Number(this.get(`select count(*) n from users where kind = 'human'`)!.n);
     const userId = id();
-    const at = now();
-    this.run(
-      'insert into users (id, name, color, kind, created_at) values (?, ?, ?, ?, ?)',
-      userId,
-      name,
-      humanColors[count % humanColors.length],
-      'human',
-      at,
-    );
-    const spaceId = id();
-    this.run(
-      'insert into spaces (id, kind, name, owner_id, created_at) values (?, ?, ?, ?, ?)',
-      spaceId,
-      'personal',
-      'Personal',
-      userId,
-      at,
-    );
-    this.run('insert into members values (?, ?, ?)', spaceId, userId, 'owner');
-    const agentId = this.createAgent(`${name}'s agent`, { ownerId: userId, role: 'personal' });
-    this.run('insert into members values (?, ?, ?)', spaceId, agentId, 'agent');
-    const conversationId = this.createConversation('agent-private', spaceId, 'Your agent', null, [
-      userId,
-      agentId,
-    ]);
-    void conversationId;
-    this.ensureAboutYou(userId);
+    await this.sql.transaction(async (tx) => {
+      // Two people taking the same name at once: the second waits, then finds it taken.
+      await lockKey(tx, `human:${name.toLowerCase()}`);
+      if (await tx.get(`select 1 from users where kind = 'human' and lower(name) = lower(?)`, name))
+        throw new InputError(
+          'That name is already on this server. Continue as that person instead.',
+        );
+      const count = Number((await tx.get(`select count(*) n from users where kind = 'human'`))!.n);
+      const at = now();
+      await tx.run(
+        'insert into users (id, name, color, kind, created_at) values (?, ?, ?, ?, ?)',
+        userId,
+        name,
+        humanColors[count % humanColors.length],
+        'human',
+        at,
+      );
+      const spaceId = id();
+      await tx.run(
+        'insert into spaces (id, kind, name, owner_id, created_at) values (?, ?, ?, ?, ?)',
+        spaceId,
+        'personal',
+        'Personal',
+        userId,
+        at,
+      );
+      await tx.run(MEMBER, spaceId, userId, 'owner');
+      const agentId = await this.addAgent(tx, `${name}'s agent`, {
+        ownerId: userId,
+        role: 'personal',
+      });
+      await tx.run(MEMBER, spaceId, agentId, 'agent');
+      await this.addConversation(tx, 'agent-private', spaceId, 'Your agent', null, [
+        userId,
+        agentId,
+      ]);
+      await this.addResource(tx, userId, { spaceId, ...ABOUT_YOU });
+    });
     this.changed();
     return this.user(userId)!;
   }
@@ -997,14 +1013,7 @@ export class Store {
     if (!spaceId) return null;
     const existing = this.resourcesIn(spaceId).find((r) => r.role === 'orientation');
     if (existing) return existing;
-    return this.insertResource(userId, {
-      spaceId,
-      kind: 'doc',
-      title: 'About you',
-      body: '# About you\n\nYour agent keeps this page current from what you bring into your private space and what you tell it in private chats, in any workspace. It links to the pages it makes from your sources. Only you and your agent can read it.',
-      visibility: 'private',
-      role: 'orientation',
-    });
+    return this.insertResource(userId, { spaceId, ...ABOUT_YOU });
   }
   personalSpace(userId: Id) {
     const row = this.get(`select id from spaces where kind = 'personal' and owner_id = ?`, userId);
@@ -1885,12 +1894,6 @@ export class Store {
       ]),
     ];
     return { conversationId, rows };
-  }
-  /** Still used where a workspace or an agent is made, which move to the async layer later. */
-  private createConversation(...args: Parameters<Store['conversationRows']>) {
-    const { conversationId, rows } = this.conversationRows(...args);
-    for (const [query, ...values] of rows) this.run(query, ...values);
-    return conversationId;
   }
   private async addConversation(tx: Sql, ...args: Parameters<Store['conversationRows']>) {
     const { conversationId, rows } = this.conversationRows(...args);
