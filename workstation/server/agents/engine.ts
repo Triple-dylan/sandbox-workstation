@@ -110,7 +110,7 @@ export class AgentEngine {
     for (const routine of await this.store.dueRoutines(at)) {
       if (!(await this.store.claimRoutine(routine, at))) continue;
       const agent = await this.store.user(routine.agentId);
-      const conversation = this.store.conversation(routine.conversationId);
+      const conversation = await this.store.conversation(routine.conversationId);
       if (!agent || !conversation) continue;
       this.track(
         this.runJob(
@@ -153,7 +153,7 @@ export class AgentEngine {
           console.error('agent message handling failed', error),
         ),
       );
-      const conversation = this.store.conversation(event.message.conversationId);
+      const conversation = await this.store.conversation(event.message.conversationId);
       if (conversation?.spaceId) this.scheduleMaintenance(conversation.spaceId);
     }
     if (event.type === 'decided') this.scheduleMaintenance(event.spaceId);
@@ -293,7 +293,7 @@ export class AgentEngine {
   private watchAsked = new Map<string, number>();
 
   private async handleMessage(message: Message) {
-    const conversation = this.store.conversation(message.conversationId)!;
+    const conversation = (await this.store.conversation(message.conversationId))!;
     // Your own agent's chat, or a one-to-one chat with a workspace agent: it answers without a tag.
     const agentInPrivate =
       conversation.kind === 'agent-private' || conversation.kind === 'dm'
@@ -507,7 +507,7 @@ export class AgentEngine {
     );
     for (const assignment of await this.store.activeAssignments(spaceId)) {
       if (/orientation|context|up to date/i.test(assignment.instruction)) continue;
-      const conversation = this.store.conversation(assignment.conversationId);
+      const conversation = await this.store.conversation(assignment.conversationId);
       const assignee = await this.store.user(assignment.agentId);
       if (!conversation || !assignee) continue;
       await this.store.touchAssignment(assignment.id);
@@ -571,9 +571,11 @@ export class AgentEngine {
               // Its owner's agent also hears the conversations in view, with its owner's access.
               ...(agent.role === 'personal' && trigger
                 ? await keep(
-                    ((await this.store.messageContext(trigger.id))?.conversationIds ?? [])
-                      .map((id) => this.store.conversation(id))
-                      .filter((c): c is Conversation => !!c && c.id !== conversation.id),
+                    (
+                      await this.store.conversationsIn(
+                        (await this.store.messageContext(trigger.id))?.conversationIds ?? [],
+                      )
+                    ).filter((c) => c.id !== conversation.id),
                     (c) => this.store.canReadConversation(agent.id, c),
                   )
                 : []),
@@ -1010,9 +1012,8 @@ export class AgentEngine {
     trigger: Message | null,
   ) {
     const looking = trigger ? await this.store.messageContext(trigger.id) : null;
-    const chats = (looking?.conversationIds ?? [])
-      .map((id) => this.store.conversation(id))
-      .filter((c): c is Conversation => !!c && c.id !== conversation?.id)
+    const chats = (await this.store.conversationsIn(looking?.conversationIds ?? []))
+      .filter((c) => c.id !== conversation?.id)
       .map((c) => (c.kind === 'channel' ? `#${c.title}` : c.title || 'a conversation'));
     return [
       ...new Set([

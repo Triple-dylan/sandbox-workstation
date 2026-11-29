@@ -162,9 +162,8 @@ export class OutsideAgent {
       spaceId,
     );
     return (
-      await keep(
-        ids.map((r) => this.store.conversation(r.id)!),
-        (c) => this.store.canReadConversation(this.agent.id, c),
+      await keep(await this.store.conversationsIn(ids.map((r) => r.id)), (c) =>
+        this.store.canReadConversation(this.agent.id, c),
       )
     ).map((c) => ({
       id: c.id,
@@ -175,7 +174,7 @@ export class OutsideAgent {
     }));
   }
   protected async readableChat(chatId: Id) {
-    const chat = this.store.conversation(chatId);
+    const chat = await this.store.conversation(chatId);
     if (!chat || !(await this.canRead(chat))) throw new AccessError('Not available.');
     return chat;
   }
@@ -227,7 +226,7 @@ export class OutsideAgent {
     );
     const out: ChatInfo[] = [];
     for (const { id } of ids) {
-      const chat = this.store.conversation(id)!;
+      const chat = (await this.store.conversation(id))!;
       if (await this.canRead(chat)) out.push(await this.dmInfo(chat));
     }
     return out;
@@ -268,9 +267,9 @@ export class OutsideAgent {
   }
   private dmIds = new Map<Id, boolean>();
   /** Everything someone says in its DM is said to it. */
-  private inMyDm(chatId: Id) {
+  private async inMyDm(chatId: Id) {
     if (!this.dmIds.has(chatId)) {
-      const chat = this.store.conversation(chatId);
+      const chat = await this.store.conversation(chatId);
       this.dmIds.set(chatId, !!chat && this.isMyDm(chat));
     }
     return this.dmIds.get(chatId)!;
@@ -298,7 +297,7 @@ export class OutsideAgent {
       replyTo: r.reply_to ?? null,
       toMe:
         r.addressed_to === this.agent.id ||
-        (r.author_id !== this.agent.id && this.inMyDm(r.conversation_id)) ||
+        (r.author_id !== this.agent.id && (await this.inMyDm(r.conversation_id))) ||
         answers.has(r.id),
       createdAt: r.created_at,
     };
@@ -330,7 +329,7 @@ export class OutsideAgent {
         ).reverse();
     const readable = new Map<Id, boolean>();
     for (const chatId of new Set(rows.map((r) => r.conversation_id))) {
-      const chat = this.store.conversation(chatId);
+      const chat = await this.store.conversation(chatId);
       readable.set(chatId, !!chat && (await this.canRead(chat)));
     }
     const kept = rows.filter((r) => readable.get(r.conversation_id));
