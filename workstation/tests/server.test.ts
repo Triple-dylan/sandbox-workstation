@@ -32,7 +32,7 @@ async function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.Proces
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const sam = store.createHuman('Sam');
-  const project = store.createProject(dylan.id, 'Launch');
+  const project = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, project.id, maya.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: runtime.id, label: runtime.label });
@@ -1431,7 +1431,7 @@ test('the bar can put a question to one of the space agents privately', async ()
   );
   assert.ok(!snap(maya.id).messages.some((m) => m.text === 'from Launch agent'));
   // Someone else's agent, or an agent of a space you are not in, cannot be reached this way.
-  const other = store.createProject(maya.id, 'Other');
+  const other = await store.createProject(maya.id, 'Other');
   await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'hello',
@@ -1658,7 +1658,7 @@ test("meaning search: finds a page by what it means, embeds each page once until
   const { store, engine } = app;
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
-  const project = store.createProject(dylan.id, 'Launch');
+  const project = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, project.id, maya.id);
   const budget = await store.createResource(dylan.id, {
     spaceId: project.id,
@@ -2482,7 +2482,7 @@ test('talking to agents: follow-ups reach them untagged, the workspace agent int
   };
   const { store, engine, dylan, maya, general, agent, project, snap } = await setup(runtime);
   // A new workspace opens with its agent saying what it does.
-  const fresh = store.createProject(dylan.id, 'Northwind');
+  const fresh = await store.createProject(dylan.id, 'Northwind');
   const intro = snap(dylan.id).messages.find(
     (m) => m.authorId === store.projectAgent(fresh.id)!.id,
   );

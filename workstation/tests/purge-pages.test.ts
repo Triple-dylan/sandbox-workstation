@@ -24,7 +24,7 @@ async function setup() {
   const { store } = app;
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
-  const launch = store.createProject(dylan.id, 'Launch');
+  const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });

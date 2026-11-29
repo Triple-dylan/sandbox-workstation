@@ -521,7 +521,7 @@ export function createApp(options: AppOptions) {
         throw new AccessError(
           'Starting workspaces is limited on this workstation. Ask for an invite.',
         );
-      return send(res, 200, store.createProject(me.id, str('name')));
+      return send(res, 200, await store.createProject(me.id, str('name')));
     }
     if (segments[0] === 'projects' && segments[2] === 'members' && method === 'POST') {
       await store.addMember(me.id, segments[1], str('userId'));

@@ -796,51 +796,50 @@ export class Store {
 
   // ---------- spaces ----------
 
-  createProject(actorId: Id, rawName: string) {
+  async createProject(actorId: Id, rawName: string) {
     const name = rawName.trim().slice(0, 60);
     if (!name) throw new InputError('A project name is required.');
     const spaceId = id();
-    const at = now();
-    this.run(
-      'insert into spaces (id, kind, name, owner_id, created_at) values (?, ?, ?, ?, ?)',
-      spaceId,
-      'project',
-      name,
-      actorId,
-      at,
-    );
-    this.run('insert into members values (?, ?, ?)', spaceId, actorId, 'owner');
-    const agentId = this.createAgent(`${name} agent`, { spaceId, role: 'project' });
-    this.run('insert into members values (?, ?, ?)', spaceId, agentId, 'agent');
-    // The workspace's own agent says what it does from the start: it is the front door for questions.
-    this.run(
-      'update users set purpose = ? where id = ?',
-      `Answers anything about ${name} and brings in the right specialist`,
-      agentId,
-    );
-    this.insertResource(agentId, {
-      spaceId,
-      kind: 'doc',
-      title: `About ${name}`,
-      body: `# ${name}\n\nWhat this workspace is for, what is happening and what has been decided. ${name} agent keeps it current as work happens.`,
-      visibility: 'space',
-      role: 'orientation',
-    });
-    const general = this.createConversation('channel', spaceId, 'general', null, []);
-    // Said as the workspace is made, so it is written the same way. A new chat has nothing to check.
     const hello = id();
-    this.run(
-      ...messageRow(
-        hello,
-        general,
+    await this.sql.transaction(async (tx) => {
+      await tx.run(
+        'insert into spaces (id, kind, name, owner_id, created_at) values (?, ?, ?, ?, ?)',
+        spaceId,
+        'project',
+        name,
+        actorId,
+        now(),
+      );
+      await tx.run(MEMBER, spaceId, actorId, 'owner');
+      const agentId = await this.addAgent(tx, `${name} agent`, { spaceId, role: 'project' });
+      await tx.run(MEMBER, spaceId, agentId, 'agent');
+      // The workspace's own agent says what it does from the start: it is the front door for questions.
+      await tx.run(
+        'update users set purpose = ? where id = ?',
+        `Answers anything about ${name} and brings in the right specialist`,
         agentId,
-        `Hi, I'm ${name} agent. Tag @${name} agent in any chat, or select something on a page and ask, and I'll answer from what's here or bring in the right specialist.\n\nTo get going: invite people from the member count at the top left, drop in a file, or make a page with the + next to Pages.`,
-      ),
-    );
-    this.changed({
-      type: 'message',
-      message: toMessage(this.get('select * from messages where id = ?', hello)!),
+      );
+      await this.addResource(tx, agentId, {
+        spaceId,
+        kind: 'doc',
+        title: `About ${name}`,
+        body: `# ${name}\n\nWhat this workspace is for, what is happening and what has been decided. ${name} agent keeps it current as work happens.`,
+        visibility: 'space',
+        role: 'orientation',
+      });
+      const general = await this.addConversation(tx, 'channel', spaceId, 'general', null, []);
+      // Said as the workspace is made, so it is written the same way. A new chat has nothing to check.
+      await tx.run(
+        ...messageRow(
+          hello,
+          general,
+          agentId,
+          `Hi, I'm ${name} agent. Tag @${name} agent in any chat, or select something on a page and ask, and I'll answer from what's here or bring in the right specialist.\n\nTo get going: invite people from the member count at the top left, drop in a file, or make a page with the + next to Pages.`,
+        ),
+      );
     });
+    const greeting = await this.sql.get('select * from messages where id = ?', hello);
+    this.changed({ type: 'message', message: toMessage(greeting!) });
     this.changed();
     return this.space(spaceId)!;
   }

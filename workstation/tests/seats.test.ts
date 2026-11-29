@@ -17,9 +17,9 @@ async function setup(runtime: AgentRuntime = scriptedRuntime) {
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const sam = store.createHuman('Sam');
-  const launch = store.createProject(dylan.id, 'Launch');
+  const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
-  const other = store.createProject(sam.id, 'Other');
+  const other = await store.createProject(sam.id, 'Other');
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: runtime.id, label: runtime.label });
   const general = snap(dylan.id).conversations.find(

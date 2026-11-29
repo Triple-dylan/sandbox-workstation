@@ -12,7 +12,7 @@ async function world() {
   const store = new Store(openDb(':memory:'));
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
-  const project = store.createProject(dylan.id, 'Launch');
+  const project = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, project.id, maya.id);
   const snapshot = (userId: string) =>
     store.snapshot(userId, [], { id: 'scripted', label: 'Scripted' });

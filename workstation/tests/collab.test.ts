@@ -23,7 +23,7 @@ test('live documents: two people typing at once both keep their words, and it su
   const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
   const { store, collab } = app;
   const dylan = store.createHuman('Dylan');
-  const project = store.createProject(dylan.id, 'Launch');
+  const project = await store.createProject(dylan.id, 'Launch');
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -112,7 +112,7 @@ test('live documents: two editors opening a document at the same moment share on
   const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
   const { store, collab } = app;
   const dylan = store.createHuman('Dylan');
-  const project = store.createProject(dylan.id, 'Launch');
+  const project = await store.createProject(dylan.id, 'Launch');
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
