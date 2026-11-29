@@ -111,7 +111,7 @@ export function createApp(options: AppOptions) {
   const seats = new Seats(store);
   // Before webhooks: an answer to a seat's ask is marked before its event goes out.
   const asks = new SeatAsks(store);
-  const webhooks = new Webhooks(store, options.webhooks);
+  const webhooks = new Webhooks(store, { ...options.webhooks, before: () => asks.settled() });
   const mcp = new Mcp(store, seats);
   const oauth = new OAuth(store, seats);
   // Chrome runs in its own service (browser-service/), never inside this app or on its machine.
