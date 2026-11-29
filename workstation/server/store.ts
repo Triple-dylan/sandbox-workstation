@@ -2722,12 +2722,12 @@ export class Store {
     this.changed();
   }
 
-  usageToday() {
+  async usageToday() {
     const day = now().slice(0, 10);
-    return Number(this.get('select tokens from usage where day = ?', day)?.tokens ?? 0);
+    return Number((await this.sql.get('select tokens from usage where day = ?', day))?.tokens ?? 0);
   }
-  addUsage(tokens: number) {
-    this.run(
+  async addUsage(tokens: number) {
+    await this.sql.run(
       'insert into usage (day, tokens) values (?, ?) on conflict (day) do update set tokens = usage.tokens + excluded.tokens',
       now().slice(0, 10),
       Math.max(0, Math.round(tokens)),
@@ -2735,9 +2735,9 @@ export class Store {
   }
 
   /** What a provider other than OpenAI (the fallback) used, per UTC day: tokens and dollars. */
-  addProviderUsage(provider: string, tokens: number, dollars: number) {
-    this.run(
-      'insert into provider_usage values (?, ?, ?, ?) on conflict (day, provider) do update set tokens = provider_usage.tokens + excluded.tokens, dollars = provider_usage.dollars + excluded.dollars',
+  async addProviderUsage(provider: string, tokens: number, dollars: number) {
+    await this.sql.run(
+      'insert into provider_usage (day, provider, tokens, dollars) values (?, ?, ?, ?) on conflict (day, provider) do update set tokens = provider_usage.tokens + excluded.tokens, dollars = provider_usage.dollars + excluded.dollars',
       now().slice(0, 10),
       provider,
       Math.max(0, Math.round(tokens)),
@@ -2745,8 +2745,8 @@ export class Store {
     );
   }
   /** Everything a provider has used since this database began. */
-  providerUsage(provider: string) {
-    const row = this.get(
+  async providerUsage(provider: string) {
+    const row = await this.sql.get(
       'select coalesce(sum(tokens), 0) as tokens, coalesce(sum(dollars), 0) as dollars from provider_usage where provider = ?',
       provider,
     );
@@ -2754,8 +2754,8 @@ export class Store {
   }
 
   /** Tokens agents used today for one space or on behalf of one person. */
-  agentUsageToday(scope: 'space' | 'person', key: Id) {
-    const row = this.get(
+  async agentUsageToday(scope: 'space' | 'person', key: Id) {
+    const row = await this.sql.get(
       'select tokens from agent_usage where day = ? and scope = ? and key = ?',
       now().slice(0, 10),
       scope,

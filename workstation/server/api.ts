@@ -320,11 +320,15 @@ export class OutsideAgent {
    * allowance left), it puts the message to one of the workspace's own agents, who answers in its
    * thread.
    */
-  post(chatId: Id, input: { text?: unknown; replyTo?: unknown; ask?: unknown }, asks?: SeatAsks) {
+  async post(
+    chatId: Id,
+    input: { text?: unknown; replyTo?: unknown; ask?: unknown },
+    asks?: SeatAsks,
+  ) {
     const chat = this.readableChat(chatId);
     const asked = input.ask !== undefined && input.ask !== null && input.ask !== '';
     if (asked && !asks) throw new InputError("Asking Sandbox's agents is not available here.");
-    const agent = asked ? asks!.check(this.agent, chat, input.ask) : null;
+    const agent = asked ? await asks!.check(this.agent, chat, input.ask) : null;
     const message = this.store.postMessage(this.agent.id, {
       conversationId: chat.id,
       text: typeof input.text === 'string' ? input.text : '',
@@ -476,7 +480,7 @@ export function bearer(header: string | string[] | undefined) {
  * Answers one /api/v1 request. `path` is the URL path, `query` its search params. Throws
  * AccessError or InputError like the rest of the API; returns the status and JSON to send.
  */
-export function outsideApi(
+export async function outsideApi(
   store: Store,
   seats: Seats,
   request: {
@@ -488,7 +492,7 @@ export function outsideApi(
   },
   webhooks?: Webhooks,
   asks?: SeatAsks,
-): { status: number; data: unknown } {
+): Promise<{ status: number; data: unknown }> {
   const agent = seats.agentForToken(bearer(request.authorization));
   if (!agent) return { status: 401, data: { error: 'Use a live agent seat token.' } };
   const outside = new OutsideAgent(store, agent);
@@ -496,7 +500,7 @@ export function outsideApi(
   const [, , version, a, b, c] = request.path.split('/');
   if (version !== 'v1') return { status: 404, data: { error: 'Not found.' } };
   const options = { since: query.get('since') ?? undefined, limit: Number(query.get('limit')) };
-  const ok = (data: unknown) => ({ status: 200, data });
+  const ok = async (data: unknown) => ({ status: 200, data: await data });
   if (method === 'GET') {
     if (a === 'me' && !b) return ok(outside.me());
     if (a === 'spaces' && !b) return ok(outside.spaces());
@@ -526,7 +530,7 @@ export function outsideApi(
   const input = request.input ?? {};
   if (method === 'POST' && a === 'chats' && b && c === 'messages')
     try {
-      return ok(outside.post(b, input, asks));
+      return await ok(outside.post(b, input, asks));
     } catch (error) {
       if (error instanceof AllowanceUsed) return { status: 429, data: { error: error.message } };
       throw error;

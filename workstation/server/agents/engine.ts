@@ -75,7 +75,7 @@ export class AgentEngine {
    * Checks the spend guardrails before a model is called. Over a daily allowance, or asking too fast,
    * the agent says so and answers nothing.
    */
-  private guard(spaceName: string, spaceId: Id, personId: Id | null) {
+  private async guard(spaceName: string, spaceId: Id, personId: Id | null) {
     const limits = this.options.limits;
     // The tests' scripted runtime costs nothing, so it is never metered or checked.
     if (!limits || this.runtime.id === 'scripted') return;
@@ -88,10 +88,10 @@ export class AgentEngine {
         );
       times.push(Date.now());
       this.recentAsks.set(personId, times);
-      if (this.store.agentUsageToday('person', personId) >= limits.personTokensPerDay)
+      if ((await this.store.agentUsageToday('person', personId)) >= limits.personTokensPerDay)
         throw new BudgetExceeded("You've used today's agent allowance. It resets at 00:00 UTC.");
     }
-    if (this.store.agentUsageToday('space', spaceId) >= limits.spaceTokensPerDay)
+    if ((await this.store.agentUsageToday('space', spaceId)) >= limits.spaceTokensPerDay)
       throw new BudgetExceeded(
         `${spaceName} has used today's agent allowance. It resets at 00:00 UTC.`,
       );
@@ -783,7 +783,7 @@ export class AgentEngine {
       const asker = trigger ? this.store.user(trigger.authorId) : null;
       const requester =
         asker && (asker.kind === 'human' || asker.role === 'outside') ? asker.id : null;
-      if (!remembered) this.guard(task.spaceName, spaceId, requester);
+      if (!remembered) await this.guard(task.spaceName, spaceId, requester);
       result = remembered ?? (await this.runtime.run(task));
       if (!remembered) {
         if (result.tokens) await this.store.addAgentUsage(spaceId, requester, result.tokens);

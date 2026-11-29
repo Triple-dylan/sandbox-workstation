@@ -263,7 +263,7 @@ export function createApp(options: AppOptions) {
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
       const { authorization } = req.headers;
       const input = method === 'GET' ? {} : await body(req);
-      const result = outsideApi(
+      const result = await outsideApi(
         store,
         seats,
         { method, path, query, authorization, input },
@@ -461,7 +461,7 @@ export function createApp(options: AppOptions) {
     const segments = path.split('/').slice(2);
     const seatResult = seatsApi(seats, me, method, segments, input);
     if (seatResult !== undefined) return send(res, 200, seatResult);
-    const askResult = seatAsksApi(asks, me, method, segments, input);
+    const askResult = await seatAsksApi(asks, me, method, segments, input);
     if (askResult !== undefined) return send(res, 200, askResult);
     if (path === '/api/presence' && method === 'POST') {
       setPresence(me.id, {

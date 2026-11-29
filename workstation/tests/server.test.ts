@@ -266,7 +266,7 @@ test('openai runtime: parses replies, records usage and says so past the daily b
     apiKey: PLACEHOLDER_KEY,
     dailyTokenLimit: 150,
     usageToday: () => usage,
-    addUsage: (t) => (usage += t),
+    addUsage: (t) => void (usage += t),
     fetch: fakeFetch,
   });
   const { app, store, engine, dylan, snap } = setup(runtime);
@@ -381,7 +381,7 @@ test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, label
     apiKey: PLACEHOLDER_KEY,
     dailyTokenLimit: 1e9,
     usageToday: () => tokens,
-    addUsage: (t) => (tokens += t),
+    addUsage: (t) => void (tokens += t),
     fetch: fakeFetch,
     sleep: async () => {},
     fallback: {
@@ -444,9 +444,9 @@ test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, label
   );
 
   // The usage store keeps the fallback's tokens and dollars.
-  store.addProviderUsage('nous', 40, 0.002);
-  store.addProviderUsage('nous', 60, 0.003);
-  const used = store.providerUsage('nous');
+  await store.addProviderUsage('nous', 40, 0.002);
+  await store.addProviderUsage('nous', 60, 0.003);
+  const used = await store.providerUsage('nous');
   assert.equal(used.tokens, 100);
   assert.ok(Math.abs(used.dollars - 0.005) < 1e-9);
   await app.close();
@@ -1421,8 +1421,11 @@ test('agent guardrails: daily allowances per person and per space, and a per-min
     (await ask(b, b.dylan.id, b.general.id, 'what is the plan', to)).runtime,
     'fake-model',
   );
-  assert.ok(b.store.agentUsageToday('space', b.project.id) >= 150, 'answer plus upkeep counted');
-  assert.equal(b.store.agentUsageToday('person', b.maya.id), 0, 'Maya has spent nothing');
+  assert.ok(
+    (await b.store.agentUsageToday('space', b.project.id)) >= 150,
+    'answer plus upkeep counted',
+  );
+  assert.equal(await b.store.agentUsageToday('person', b.maya.id), 0, 'Maya has spent nothing');
   const spaceOver = await ask(b, b.maya.id, b.general.id, 'anything else', to);
   assert.match(
     spaceOver.text,
