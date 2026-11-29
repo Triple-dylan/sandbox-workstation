@@ -299,7 +299,7 @@ test('mcp: its owner sees what the seat read and wrote, and nothing they could n
   await call('post_message', { chat_id: general.id, text: 'Read the plan.' });
   await call('read_page', { page_id: 'nope' });
 
-  const log = seats.activity(dylan.id, seat.agent.id);
+  const log = await seats.activity(dylan.id, seat.agent.id);
   assert.deepEqual(
     log.map((a) => a.tool),
     ['read_page', 'post_message', 'search', 'read_page', 'read_page', 'list_chats'],
@@ -318,7 +318,7 @@ test('mcp: its owner sees what the seat read and wrote, and nothing they could n
   assert.deepEqual(read.page, { id: plan.id, title: 'Plan' });
   assert.ok(!JSON.stringify(log).includes('Ship on Friday'), 'never what it read');
   // Only its owner sees the log.
-  assert.throws(() => seats.activity(maya.id, seat.agent.id), /Not available/);
+  await assert.rejects(() => seats.activity(maya.id, seat.agent.id), /Not available/);
 });
 
 test('mcp: a seat comments on pages it can read, pinned to text, and resolves them', async () => {
@@ -377,7 +377,9 @@ test('mcp: a seat comments on pages it can read, pinned to text, and resolves th
   assert.ok((await call('comment_on_page', { page_id: secret.id, text: 'x' })).isError);
   assert.ok((await call('list_comments', { page_id: secret.id })).isError);
   // Its owner sees the comments in What it did.
-  const did = seats.activity(dylan.id, seat.agent.id).filter((a) => a.tool === 'comment_on_page');
+  const did = (await seats.activity(dylan.id, seat.agent.id)).filter(
+    (a) => a.tool === 'comment_on_page',
+  );
   assert.equal(did.length, 4);
   assert.ok(did.every((a) => a.wrote));
 });

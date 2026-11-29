@@ -92,7 +92,7 @@ export class Mcp {
     if (req.method !== 'POST')
       return reply(405, { error: 'POST JSON-RPC to this address.' }, { allow: 'POST' });
     const auth = String(req.headers.authorization ?? '');
-    const seat = this.seats.agentForToken(auth.replace(/^Bearer\s+/i, '').trim());
+    const seat = await this.seats.agentForToken(auth.replace(/^Bearer\s+/i, '').trim());
     if (!seat)
       return reply(
         401,
@@ -181,7 +181,7 @@ export class Mcp {
         });
       try {
         const result = await tool.run(current, args);
-        log(true);
+        await log(true);
         return rpcResult(id, {
           content: [
             {
@@ -198,13 +198,13 @@ export class Mcp {
           error instanceof AccessError ||
           error instanceof InputError
         ) {
-          log(false, (error as Error).message);
+          await log(false, (error as Error).message);
           return rpcResult(id, {
             content: [{ type: 'text', text: (error as Error).message }],
             isError: true,
           });
         }
-        log(false, 'Server error.');
+        await log(false, 'Server error.');
         console.error('mcp tool failed', error);
         return rpcError(id, -32603, 'Server error.');
       }

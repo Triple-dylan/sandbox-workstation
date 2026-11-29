@@ -176,7 +176,7 @@ test('oauth: the person signs in, picks the agent, and the client gets a seat to
   assert.equal((await token(exchange)).status, 400, 'a code works once');
 
   // It is an ordinary seat token: the seat is in Launch, and the token shows on its page.
-  const seat = app.seats.mine(dylan.id)[0];
+  const seat = (await app.seats.mine(dylan.id))[0];
   assert.equal(seat.agent.name, 'Codex');
   assert.deepEqual(seat.spaceIds, [launch.id]);
   assert.deepEqual(
@@ -191,7 +191,7 @@ test('oauth: the person signs in, picks the agent, and the client gets a seat to
   assert.equal(init.status, 200);
   // Revoking it on the seat's page signs the client out.
   await app.seats.revokeToken(dylan.id, seat.agent.id, seat.tokens[0].id);
-  assert.equal(app.seats.agentForToken(access_token), null);
+  assert.equal(await app.seats.agentForToken(access_token), null);
 
   // Signing in again can pick the same agent rather than making another.
   const again = pkce();
@@ -206,8 +206,8 @@ test('oauth: the person signs in, picks the agent, and the client gets a seat to
     redirect_uri: REDIRECT,
     code_verifier: again.verifier,
   });
-  assert.equal(app.seats.agentForToken((await res.json()).access_token)?.id, seat.agent.id);
-  assert.equal(app.seats.mine(dylan.id).length, 1);
+  assert.equal((await app.seats.agentForToken((await res.json()).access_token))?.id, seat.agent.id);
+  assert.equal((await app.seats.mine(dylan.id)).length, 1);
 });
 
 test('oauth: a wrong verifier, or Cancel, gives no token', async () => {

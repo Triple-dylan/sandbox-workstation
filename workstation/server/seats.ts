@@ -124,14 +124,11 @@ export class Seats {
     create index if not exists seat_activity_agent on seat_activity (agent_id, id)`);
   }
 
-  private get(sql: string, ...args: any[]) {
-    return this.store.db.prepare(sql).get(...args) as Row | undefined;
+  private get(sql: string, ...args: Value[]) {
+    return this.store.sql.get(sql, ...args) as Promise<Row | undefined>;
   }
-  private all(sql: string, ...args: any[]) {
-    return this.store.db.prepare(sql).all(...args) as Row[];
-  }
-  private run(sql: string, ...args: any[]) {
-    this.store.db.prepare(sql).run(...args);
+  private all(sql: string, ...args: Value[]) {
+    return this.store.sql.all(sql, ...args) as Promise<Row[]>;
   }
 
   /** The seat, if this person owns it. */
@@ -164,31 +161,30 @@ export class Seats {
       return { agentId, token };
     });
     this.store.changed();
-    return { seat: this.seat(made.agentId), token: made.token };
+    return { seat: await this.seat(made.agentId), token: made.token };
   }
 
   /** Every seat this person owns, retired ones included so their history stays findable. */
-  mine(actorId: Id): Seat[] {
-    return this.all(
+  async mine(actorId: Id): Promise<Seat[]> {
+    const rows = await this.all(
       `select id from users where kind = 'agent' and role = 'outside' and owner_id = ? order by created_at, rowid`,
       actorId,
-    ).map((r) => this.seat(r.id));
+    );
+    return Promise.all(rows.map((r) => this.seat(r.id)));
   }
-  seat(agentId: Id): Seat {
+  async seat(agentId: Id): Promise<Seat> {
+    const tokens = await this.all(
+      'select * from agent_tokens where agent_id = ? and revoked = 0 order by created_at, rowid',
+      agentId,
+    );
     return {
       agent: this.store.user(agentId)!,
       spaceIds: this.spacesOf(agentId),
-      tokens: this.all(
-        'select * from agent_tokens where agent_id = ? and revoked = 0 order by created_at, rowid',
-        agentId,
-      ).map(toToken),
+      tokens: tokens.map(toToken),
     };
   }
   spacesOf(agentId: Id) {
-    return this.all(
-      `select m.space_id from members m join spaces s on s.id = m.space_id where m.user_id = ? and s.kind = 'project' and s.deleted_at is null order by s.created_at`,
-      agentId,
-    ).map((r) => r.space_id as Id);
+    return this.store.workspacesOf(agentId);
   }
 
   private checkJoin(actorId: Id, spaceId: Id) {
@@ -249,7 +245,7 @@ export class Seats {
   }
 
   /** Notes one MCP call. Only ids and a short detail are kept, never what it read or wrote. */
-  record(
+  async record(
     agentId: Id,
     entry: {
       tool: string;
@@ -262,7 +258,7 @@ export class Seats {
     },
   ) {
     const id = (v: unknown) => (typeof v === 'string' && v ? v.slice(0, 80) : null);
-    this.run(
+    await this.store.sql.run(
       'insert into seat_activity (agent_id, at, tool, wrote, ok, page_id, chat_id, space_id, detail) values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       agentId,
       now(),
@@ -274,7 +270,7 @@ export class Seats {
       id(entry.spaceId),
       typeof entry.detail === 'string' ? entry.detail.slice(0, 200) : '',
     );
-    this.run(
+    await this.store.sql.run(
       'delete from seat_activity where agent_id = ? and id <= (select id from seat_activity where agent_id = ? order by id desc limit 1 offset ?)',
       agentId,
       agentId,
@@ -286,9 +282,9 @@ export class Seats {
    * What the seat did, newest first, for its owner. A page, chat or workspace is named only when
    * the owner may see it too: a page someone opened to the seat alone shows as hidden.
    */
-  activity(actorId: Id, agentId: Id, limit = 100): SeatActivity[] {
+  async activity(actorId: Id, agentId: Id, limit = 100): Promise<SeatActivity[]> {
     this.owned(actorId, agentId);
-    const rows = this.all(
+    const rows = await this.all(
       'select * from seat_activity where agent_id = ? order by id desc limit ?',
       agentId,
       Math.min(Math.max(limit, 1), KEEP),
@@ -331,19 +327,19 @@ export class Seats {
    * Test connection, for its owner: whether it can sign in and when it last did. A token they
    * paste is matched against this seat's own, live or revoked, without counting as a sign-in.
    */
-  check(actorId: Id, agentId: Id, token?: string): SeatCheck {
+  async check(actorId: Id, agentId: Id, token?: string): Promise<SeatCheck> {
     const agent = this.owned(actorId, agentId);
-    const seat = this.seat(agentId);
+    const seat = await this.seat(agentId);
     const used = seat.tokens
       .filter((t) => t.lastUsedAt)
       .sort((a, b) => b.lastUsedAt!.localeCompare(a.lastUsedAt!))[0];
     const lastSeen = used ? { at: used.lastUsedAt!, label: used.label } : null;
-    const call = this.get(
+    const call = await this.get(
       'select at, tool, ok from seat_activity where agent_id = ? and tool != ? order by id desc limit 1',
       agentId,
       SIGN_IN,
     );
-    const turned = this.get(
+    const turned = await this.get(
       'select at, detail from seat_activity where agent_id = ? and tool = ? order by id desc limit 1',
       agentId,
       SIGN_IN,
@@ -372,7 +368,7 @@ export class Seats {
     };
     if (token !== undefined) {
       const row = token.trim().startsWith(TOKEN_PREFIX)
-        ? this.get(
+        ? await this.get(
             'select agent_id, label, revoked from agent_tokens where token_hash = ?',
             hash(token.trim()),
           )
@@ -390,8 +386,8 @@ export class Seats {
    * Notes a sign-in turned away for a token that once worked, so its owner sees why it stopped.
    * Retries are noted once a minute at most, so a stuck agent doesn't fill its log.
    */
-  private refused(agentId: Id, detail: string) {
-    const last = this.get(
+  private async refused(agentId: Id, detail: string) {
+    const last = await this.get(
       'select at, tool, detail from seat_activity where agent_id = ? order by id desc limit 1',
       agentId,
     );
@@ -401,13 +397,13 @@ export class Seats {
       Date.now() - Date.parse(last.at) < 60_000
     )
       return;
-    this.record(agentId, { tool: SIGN_IN, wrote: false, ok: false, detail });
+    await this.record(agentId, { tool: SIGN_IN, wrote: false, ok: false, detail });
   }
 
   /** The seat a token signs in as, while it is live and the seat is not retired. */
-  agentForToken(token: string | undefined | null) {
+  async agentForToken(token: string | undefined | null) {
     if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
-    const row = this.get(
+    const row = await this.get(
       'select id, agent_id, label, revoked from agent_tokens where token_hash = ?',
       hash(token),
     );
@@ -415,7 +411,7 @@ export class Seats {
     const agent = this.store.user(row.agent_id);
     if (!agent || agent.kind !== 'agent' || agent.role !== 'outside') return null;
     if (agent.retired || row.revoked) {
-      this.refused(
+      await this.refused(
         agent.id,
         agent.retired ? 'It is retired.' : `The token "${row.label}" was revoked.`,
       );
@@ -423,7 +419,11 @@ export class Seats {
     }
     const owner = agent.ownerId ? this.store.user(agent.ownerId) : null;
     if (!owner) return null;
-    this.run('update agent_tokens set last_used_at = ? where id = ?', now(), row.id);
+    await this.store.sql.run(
+      'update agent_tokens set last_used_at = ? where id = ?',
+      now(),
+      row.id,
+    );
     return agent;
   }
 }

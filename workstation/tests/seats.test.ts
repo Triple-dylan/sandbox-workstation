@@ -34,14 +34,14 @@ test('seats: a token is shown once, only its hash is kept, and it stops when rev
   assert.equal(seat.agent.role, 'outside');
   assert.equal(seat.agent.ownerId, dylan.id);
   assert.match(token.token, /^sbx_[\w-]{40,}$/);
-  assert.equal(seats.agentForToken(token.token)?.id, seat.agent.id);
+  assert.equal((await seats.agentForToken(token.token))?.id, seat.agent.id);
   const stored = store.db.prepare('select * from agent_tokens').all() as any[];
   assert.equal(stored.length, 1);
   assert.ok(!JSON.stringify(stored).includes(token.token), 'the token itself is never stored');
-  assert.equal(seats.agentForToken('sbx_not-a-real-token'), null);
-  assert.equal(seats.agentForToken(undefined), null);
+  assert.equal(await seats.agentForToken('sbx_not-a-real-token'), null);
+  assert.equal(await seats.agentForToken(undefined), null);
   // Listing never shows a token again; it notes when one was last used.
-  const listed = seats.mine(dylan.id)[0];
+  const listed = (await seats.mine(dylan.id))[0];
   assert.ok(!JSON.stringify(listed).includes(token.token));
   assert.ok(listed.tokens[0].lastUsedAt);
   // Only the owner makes or revokes tokens.
@@ -49,12 +49,12 @@ test('seats: a token is shown once, only its hash is kept, and it stops when rev
   const second = await seats.newToken(dylan.id, seat.agent.id, 'Laptop');
   await assert.rejects(() => seats.revokeToken(maya.id, seat.agent.id, second.id), /Not available/);
   await seats.revokeToken(dylan.id, seat.agent.id, second.id);
-  assert.equal(seats.agentForToken(second.token), null);
-  assert.equal(seats.agentForToken(token.token)?.id, seat.agent.id);
+  assert.equal(await seats.agentForToken(second.token), null);
+  assert.equal((await seats.agentForToken(token.token))?.id, seat.agent.id);
   // Retiring stops every token.
   await assert.rejects(() => seats.retire(maya.id, seat.agent.id));
   await seats.retire(dylan.id, seat.agent.id);
-  assert.equal(seats.agentForToken(token.token), null);
+  assert.equal(await seats.agentForToken(token.token), null);
   await assert.rejects(() => seats.newToken(dylan.id, seat.agent.id, 'again'), /retired/);
 });
 
@@ -62,7 +62,7 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
   const { store, seats, dylan, maya, sam, launch, other, snap } = await setup();
   const { seat } = await seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   const codex = seat.agent.id;
-  assert.deepEqual(seats.seat(codex).spaceIds, [launch.id]);
+  assert.deepEqual((await seats.seat(codex)).spaceIds, [launch.id]);
   const shared = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
@@ -117,7 +117,7 @@ test('seats: only the owner brings a seat into spaces they are in; the owner or 
   await assert.rejects(() => seats.create(dylan.id, { name: 'X', spaceId: personal.id }), /shared/);
   await assert.rejects(() => seats.create(dylan.id, { name: '  ' }), /name/);
   const mine = (await seats.create(maya.id, { name: 'Hermes' })).seat.agent.id;
-  assert.deepEqual(seats.seat(mine).spaceIds, []);
+  assert.deepEqual((await seats.seat(mine)).spaceIds, []);
   await assert.rejects(() => seats.join(dylan.id, mine, launch.id), /Not available/);
   await seats.join(maya.id, mine, launch.id);
   assert.ok(store.isMember(mine, launch.id));
@@ -219,7 +219,7 @@ test('http: seat routes need the owner signed in and the app header', async () =
     headers: { ...h, cookie },
   });
   assert.equal(revoked.status, 200);
-  assert.equal(app.seats.agentForToken(extra.token), null);
+  assert.equal(await app.seats.agentForToken(extra.token), null);
   const log = await fetch(`${base}/api/seats/${made.seat.agent.id}/activity`, {
     headers: { cookie },
   });
@@ -229,9 +229,10 @@ test('http: seat routes need the owner signed in and the app header', async () =
     (await log.json()).map((a: any) => [a.tool, a.ok, a.detail]),
     [['sign_in', false, 'The token "Laptop" was revoked.']],
   );
-  app.seats.agentForToken(extra.token);
+  await app.seats.agentForToken(extra.token);
   assert.equal(
-    app.seats.activity(app.store.user(made.seat.agent.ownerId!)!.id, made.seat.agent.id).length,
+    (await app.seats.activity(app.store.user(made.seat.agent.ownerId!)!.id, made.seat.agent.id))
+      .length,
     1,
     'retries are noted once a minute',
   );
@@ -259,9 +260,9 @@ test('http: seat routes need the owner signed in and the app header', async () =
     label: 'First token',
   });
   assert.equal((await check({ token: 'sbx_nope' })).pasted.state, 'not-this-agent');
-  assert.equal(app.seats.seat(made.seat.agent.id).tokens[0].lastUsedAt, null);
+  assert.equal((await app.seats.seat(made.seat.agent.id)).tokens[0].lastUsedAt, null);
   // Once the live token signs in, it is connected.
-  assert.ok(app.seats.agentForToken(made.token.token));
+  assert.ok(await app.seats.agentForToken(made.token.token));
   result = await check();
   assert.equal(result.state, 'connected');
   assert.equal(result.lastSeen.label, 'First token');

@@ -63,7 +63,7 @@ test('api: only a live seat token gets in; a cookie or a revoked token does not'
   assert.equal(me.body.agent.name, 'Codex');
   assert.equal(me.body.owner.name, 'Dylan');
   assert.equal(me.body.spaces.length, 1);
-  await seats.revokeToken(dylan.id, seat.agent.id, seats.seat(seat.agent.id).tokens[0].id);
+  await seats.revokeToken(dylan.id, seat.agent.id, (await seats.seat(seat.agent.id)).tokens[0].id);
   assert.equal((await get('/me', token.token)).status, 401);
   assert.equal(
     (await get('/nothing-here', (await seats.newToken(dylan.id, seat.agent.id, 'b')).token)).status,
