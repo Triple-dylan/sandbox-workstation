@@ -91,7 +91,7 @@ test('mcp: signs in only with a live seat token, and speaks MCP', async () => {
   assert.equal((await rpc('nope')).body.error.code, -32601);
 
   // Revoked or retired, the token stops at once.
-  seats.retire(dylan.id, seat.agent.id);
+  await seats.retire(dylan.id, seat.agent.id);
   assert.equal((await rpc('ping')).status, 401);
 });
 
@@ -153,7 +153,7 @@ test('mcp: a seat reads what its workspaces share and nothing private', async ()
   assert.ok(!found.includes(secret.id) && !found.includes(other.id));
   assert.ok((await call('list_pages', { workspace_id: elsewhere.id })).isError);
   // Opened to it by name, a private page can be read.
-  store.setGrant(dylan.id, secret.id, (await call('whoami')).data.id, true);
+  await store.setGrant(dylan.id, secret.id, (await call('whoami')).data.id, true);
   assert.equal((await call('read_page', { page_id: secret.id })).isError, false);
 });
 
@@ -289,7 +289,7 @@ test('mcp: its owner sees what the seat read and wrote, and nothing they could n
     body: 'Private',
     visibility: 'private',
   });
-  store.setGrant(maya.id, notes.id, seat.agent.id, true);
+  await store.setGrant(maya.id, notes.id, seat.agent.id, true);
   const general = (await call('list_chats', { workspace_id: launch.id })).data.find(
     (c: any) => c.title === '#general',
   );

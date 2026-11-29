@@ -459,7 +459,7 @@ export function createApp(options: AppOptions) {
     const input = method === 'GET' ? {} : await body(req);
     const str = (key: string) => (typeof input[key] === 'string' ? (input[key] as string) : '');
     const segments = path.split('/').slice(2);
-    const seatResult = seatsApi(seats, me, method, segments, input);
+    const seatResult = await seatsApi(seats, me, method, segments, input);
     if (seatResult !== undefined) return send(res, 200, seatResult);
     const askResult = await seatAsksApi(asks, me, method, segments, input);
     if (askResult !== undefined) return send(res, 200, askResult);
@@ -533,7 +533,7 @@ export function createApp(options: AppOptions) {
       segments[3] &&
       method === 'DELETE'
     ) {
-      store.removeMember(me.id, segments[1], segments[3]);
+      await store.removeMember(me.id, segments[1], segments[3]);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'projects' && segments[2] === 'owner' && !segments[3] && method === 'POST')
@@ -543,7 +543,7 @@ export function createApp(options: AppOptions) {
         handOverProject(store, me.id, segments[1], str('userId'), str('confirm')),
       );
     if (segments[0] === 'projects' && segments[1] && !segments[2] && method === 'PATCH')
-      return send(res, 200, store.renameProject(me.id, segments[1], str('name')));
+      return send(res, 200, await store.renameProject(me.id, segments[1], str('name')));
     if (segments[0] === 'projects' && segments[1] && !segments[2] && method === 'DELETE') {
       store.deleteProject(me.id, segments[1], str('confirm'));
       return send(res, 200, { ok: true });
@@ -631,7 +631,7 @@ export function createApp(options: AppOptions) {
       segments[2] === 'grants' &&
       method === 'POST'
     ) {
-      store.setGrant(me.id, segments[1], str('userId'), input.on !== false);
+      await store.setGrant(me.id, segments[1], str('userId'), input.on !== false);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'resources' && segments[1] && segments[2] === 'cells' && method === 'POST')
@@ -804,7 +804,7 @@ export function createApp(options: AppOptions) {
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'agents' && segments[1] && segments[2] === 'retire' && method === 'POST')
-      return send(res, 200, store.retireAgent(me.id, segments[1]));
+      return send(res, 200, await store.retireAgent(me.id, segments[1]));
     if (segments[0] === 'goals' && segments[1] && method === 'DELETE') {
       await store.deleteGoal(me.id, segments[1]);
       return send(res, 200, { ok: true });
@@ -813,7 +813,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.updateAgent(me.id, segments[1], {
+        await store.updateAgent(me.id, segments[1], {
           ...(typeof input.name === 'string' ? { name: input.name } : {}),
           ...(typeof input.purpose === 'string' ? { purpose: input.purpose } : {}),
           ...(typeof input.instructions === 'string' ? { instructions: input.instructions } : {}),

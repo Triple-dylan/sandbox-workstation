@@ -504,7 +504,18 @@ export class Store {
     return agentId;
   }
   /** A personal agent is edited by its owner; a project agent by any member of that project. */
-  updateAgent(
+  /** An agent this person may change: a workspace agent of theirs, or their own agent. */
+  private manageableAgent(actorId: Id, agentId: Id) {
+    const agent = this.user(agentId);
+    if (!agent || agent.kind !== 'agent') throw new AccessError('Not available.');
+    const allowed =
+      agent.role === 'project'
+        ? !!agent.spaceId && this.isMember(actorId, agent.spaceId)
+        : agent.ownerId === actorId;
+    if (!allowed) throw new AccessError('Not available.');
+    return agent;
+  }
+  async updateAgent(
     actorId: Id,
     agentId: Id,
     patch: {
@@ -516,60 +527,64 @@ export class Store {
       approvals?: string;
     },
   ) {
-    const agent = this.user(agentId);
-    if (!agent || agent.kind !== 'agent') throw new AccessError('Not available.');
-    const allowed =
-      agent.role === 'project'
-        ? !!agent.spaceId && this.isMember(actorId, agent.spaceId)
-        : agent.ownerId === actorId;
-    if (!allowed) throw new AccessError('Not available.');
+    const agent = this.manageableAgent(actorId, agentId);
     const name = patch.name === undefined ? agent.name : patch.name.trim().slice(0, 40);
     if (!name) throw new InputError('Give the agent a name.');
-    this.run(
-      'update users set name = ?, purpose = ?, instructions = ? where id = ?',
-      name,
-      (patch.purpose ?? agent.purpose ?? '').slice(0, 300),
-      (patch.instructions ?? agent.instructions ?? '').slice(0, 4000),
-      agentId,
-    );
-    if (patch.approvals && ['ask', 'small', 'plan'].includes(patch.approvals))
-      this.run('update users set approvals = ? where id = ?', patch.approvals, agentId);
-    if (typeof patch.hue === 'number' && Number.isFinite(patch.hue)) {
-      const hue = ((Math.round(patch.hue) % 360) + 360) % 360;
-      this.run(
-        'update users set character = ?, color = ? where id = ?',
-        json({ ...(agent.character ?? { shape: 'round', eyes: 'dot' }), hue }),
-        `hsl(${hue} 35% 45%)`,
+    const hue =
+      typeof patch.hue === 'number' && Number.isFinite(patch.hue)
+        ? ((Math.round(patch.hue) % 360) + 360) % 360
+        : null;
+    const form =
+      patch.form && (AGENT_FORMS as readonly string[]).includes(patch.form) ? patch.form : null;
+    await this.sql.transaction(async (tx) => {
+      await tx.run(
+        'update users set name = ?, purpose = ?, instructions = ? where id = ?',
+        name,
+        (patch.purpose ?? agent.purpose ?? '').slice(0, 300),
+        (patch.instructions ?? agent.instructions ?? '').slice(0, 4000),
         agentId,
       );
-    }
-    if (patch.form && (AGENT_FORMS as readonly string[]).includes(patch.form)) {
-      const current = this.user(agentId)!.character ?? { hue: 210, shape: 'round', eyes: 'dot' };
-      this.run(
-        'update users set character = ? where id = ?',
-        json({ ...current, form: patch.form }),
-        agentId,
-      );
-    }
+      if (patch.approvals && ['ask', 'small', 'plan'].includes(patch.approvals))
+        await tx.run('update users set approvals = ? where id = ?', patch.approvals, agentId);
+      if (hue !== null)
+        await tx.run(
+          'update users set character = ?, color = ? where id = ?',
+          json({ ...(agent.character ?? { shape: 'round', eyes: 'dot' }), hue }),
+          `hsl(${hue} 35% 45%)`,
+          agentId,
+        );
+      if (form) {
+        const current =
+          hue !== null
+            ? { ...(agent.character ?? { shape: 'round', eyes: 'dot' }), hue }
+            : (agent.character ?? { hue: 210, shape: 'round', eyes: 'dot' });
+        await tx.run(
+          'update users set character = ? where id = ?',
+          json({ ...current, form }),
+          agentId,
+        );
+      }
+    });
     this.changed();
     return this.user(agentId)!;
   }
   /** Retiring stops new work and ongoing responsibilities; the agent's history stays readable. */
-  retireAgent(actorId: Id, agentId: Id) {
-    this.updateAgent(actorId, agentId, {});
-    const agent = this.user(agentId);
+  async retireAgent(actorId: Id, agentId: Id) {
+    const agent = this.manageableAgent(actorId, agentId);
     // Every workspace keeps its own agent: it is the workspace's front door.
     if (
-      agent?.role === 'project' &&
+      agent.role === 'project' &&
       agent.spaceId &&
       this.projectAgent(agent.spaceId)?.id === agentId
     )
       throw new InputError(
         'A workspace always keeps its own agent. You can rename it or change how it works.',
       );
-    this.run('update users set retired = 1 where id = ?', agentId);
-    this.run('update assignments set active = 0 where agent_id = ?', agentId);
-    this.run('update goals set agent_id = null where agent_id = ?', agentId);
+    await this.sql.transaction(async (tx) => {
+      await tx.run('update users set retired = 1 where id = ?', agentId);
+      await tx.run('update assignments set active = 0 where agent_id = ?', agentId);
+      await tx.run('update goals set agent_id = null where agent_id = ?', agentId);
+    });
     this.changed();
     return this.user(agentId)!;
   }
@@ -719,7 +734,7 @@ export class Store {
     );
   }
   /** The owner opens a private page to one more person or agent in the same space, or closes it again. */
-  setGrant(actorId: Id, resourceId: Id, userId: Id, on: boolean) {
+  async setGrant(actorId: Id, resourceId: Id, userId: Id, on: boolean) {
     const resource = this.resource(resourceId);
     if (!resource || resource.ownerId !== actorId)
       throw new AccessError('Only the owner can do this.');
@@ -727,12 +742,17 @@ export class Store {
     if (!who || !this.isMember(userId, resource.spaceId))
       throw new InputError('They are not in this space.');
     if (on)
-      this.run(
+      await this.sql.run(
         'insert into grants (resource_id, user_id) values (?, ?) on conflict do nothing',
         resourceId,
         userId,
       );
-    else this.run('delete from grants where resource_id = ? and user_id = ?', resourceId, userId);
+    else
+      await this.sql.run(
+        'delete from grants where resource_id = ? and user_id = ?',
+        resourceId,
+        userId,
+      );
     this.changed();
   }
   canReadConversation(userId: Id, conversation: Conversation) {
@@ -830,19 +850,21 @@ export class Store {
       throw new AccessError(`Only the person who started ${space.name} can do that.`);
     return space;
   }
-  renameProject(actorId: Id, spaceId: Id, rawName: string) {
+  async renameProject(actorId: Id, spaceId: Id, rawName: string) {
     const space = this.ownedProject(actorId, spaceId);
     const name = rawName.trim().slice(0, 60);
     if (!name) throw new InputError('A workspace needs a name.');
     if (name === space.name) return this.space(spaceId)!;
-    this.run('update spaces set name = ? where id = ?', name, spaceId);
     // Names that were made from the old one follow it; anything renamed by hand stays as it is.
     const agent = this.projectAgent(spaceId);
-    if (agent?.name === `${space.name} agent`)
-      this.run('update users set name = ? where id = ?', `${name} agent`, agent.id);
     const about = this.resourcesIn(spaceId).find((r) => r.role === 'orientation');
-    if (about?.title === `About ${space.name}`)
-      this.run('update resources set title = ? where id = ?', `About ${name}`, about.id);
+    await this.sql.transaction(async (tx) => {
+      await tx.run('update spaces set name = ? where id = ?', name, spaceId);
+      if (agent?.name === `${space.name} agent`)
+        await tx.run('update users set name = ? where id = ?', `${name} agent`, agent.id);
+      if (about?.title === `About ${space.name}`)
+        await tx.run('update resources set title = ? where id = ?', `About ${name}`, about.id);
+    });
     this.changed();
     return this.space(spaceId)!;
   }
@@ -851,7 +873,7 @@ export class Store {
    * shared with the workspace and their messages stay; nothing in it is readable by them, or by
    * their own agent, from now on, because every read checks membership first.
    */
-  removeMember(actorId: Id, spaceId: Id, userId: Id) {
+  async removeMember(actorId: Id, spaceId: Id, userId: Id) {
     const space = this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Your private space cannot be changed.');
     if (userId !== actorId) this.ownedProject(actorId, spaceId);
@@ -859,13 +881,12 @@ export class Store {
       throw new InputError(
         `You started ${space.name}, so you can't leave it. Delete it instead if it is done.`,
       );
-    const member = this.get(
-      'select role from members where space_id = ? and user_id = ?',
+    const left = await this.sql.run(
+      `delete from members where space_id = ? and user_id = ? and role <> 'agent'`,
       spaceId,
       userId,
     );
-    if (!member || member.role === 'agent') throw new InputError('They are not in this workspace.');
-    this.run('delete from members where space_id = ? and user_id = ?', spaceId, userId);
+    if (!left.changes) throw new InputError('They are not in this workspace.');
     this.changed();
   }
   /**
@@ -2816,8 +2837,7 @@ export class Store {
   }
   /** Gives an agent a skill, or takes it away. A shared agent can only carry shared skills. */
   async setAgentSkill(actorId: Id, agentId: Id, skillId: Id, on: boolean) {
-    this.updateAgent(actorId, agentId, {});
-    const agent = this.user(agentId)!;
+    const agent = this.manageableAgent(actorId, agentId);
     const skill = this.skill(skillId);
     if (!skill || !this.isMember(actorId, skill.spaceId)) throw new AccessError('Not available.');
     if (on && agent.role === 'project' && skill.spaceId !== agent.spaceId)

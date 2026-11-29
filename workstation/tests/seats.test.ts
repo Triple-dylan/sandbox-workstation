@@ -28,7 +28,7 @@ function setup(runtime: AgentRuntime = scriptedRuntime) {
   return { app, store, seats, engine, dylan, maya, sam, launch, other, snap, general };
 }
 
-test('seats: a token is shown once, only its hash is kept, and it stops when revoked or retired', () => {
+test('seats: a token is shown once, only its hash is kept, and it stops when revoked or retired', async () => {
   const { store, seats, dylan, maya } = setup();
   const { seat, token } = seats.create(dylan.id, { name: 'Claude Code', purpose: 'Codes' });
   assert.equal(seat.agent.role, 'outside');
@@ -52,8 +52,8 @@ test('seats: a token is shown once, only its hash is kept, and it stops when rev
   assert.equal(seats.agentForToken(second.token), null);
   assert.equal(seats.agentForToken(token.token)?.id, seat.agent.id);
   // Retiring stops every token.
-  assert.throws(() => seats.retire(maya.id, seat.agent.id));
-  seats.retire(dylan.id, seat.agent.id);
+  await assert.rejects(() => seats.retire(maya.id, seat.agent.id));
+  await seats.retire(dylan.id, seat.agent.id);
   assert.equal(seats.agentForToken(token.token), null);
   assert.throws(() => seats.newToken(dylan.id, seat.agent.id, 'again'), /retired/);
 });
@@ -98,7 +98,7 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
   assert.equal(store.canReadResource(codex, diary), false);
   assert.equal(store.canReadResource(codex, elsewhere), false);
   // A private page can be opened to it by name, as to a person.
-  store.setGrant(dylan.id, dylanDraft.id, codex, true);
+  await store.setGrant(dylan.id, dylanDraft.id, codex, true);
   assert.ok(store.canReadResource(codex, dylanDraft));
   // Teammates see it as a member of the workspace.
   assert.ok(snap(maya.id).users.some((u) => u.id === codex));
@@ -106,7 +106,7 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
   assert.ok(!snap(sam.id).users.some((u) => u.id === codex));
 });
 
-test('seats: only the owner brings a seat into spaces they are in; the owner or space owner takes it out', () => {
+test('seats: only the owner brings a seat into spaces they are in; the owner or space owner takes it out', async () => {
   const { store, seats, dylan, maya, sam, launch, other, snap } = setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
   assert.throws(
@@ -129,8 +129,8 @@ test('seats: only the owner brings a seat into spaces they are in; the owner or 
   seats.leave(maya.id, mine, launch.id);
   assert.equal(store.isMember(mine, launch.id), false);
   // Its owner edits its name and purpose; nobody else does.
-  assert.equal(store.updateAgent(maya.id, mine, { name: 'Hermes 2' }).name, 'Hermes 2');
-  assert.throws(() => store.updateAgent(dylan.id, mine, { name: 'Taken' }));
+  assert.equal((await store.updateAgent(maya.id, mine, { name: 'Hermes 2' })).name, 'Hermes 2');
+  await assert.rejects(() => store.updateAgent(dylan.id, mine, { name: 'Taken' }));
 });
 
 test('seats: a message to a seat waits for it; Sandbox never answers in its place', async () => {
