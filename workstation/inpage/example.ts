@@ -186,13 +186,13 @@ export async function seedExample(store, meId: string) {
     spaceId,
   });
   // Skills: ways of working, written once and given to the agents that should work that way.
-  const copySkill = store.createSkill(maya.id, {
+  const copySkill = await store.createSkill(maya.id, {
     spaceId,
     name: 'Launch copy',
     description: 'When asked to write or edit announcement or web copy',
     body: '1. Lead with the customer problem, not the feature.\n2. Use the one line from Positioning and messaging as written.\n3. One claim per paragraph, each traceable to a page.\n4. Never use the words listed under "Words to avoid".',
   });
-  const priceSkill = store.createSkill(meId, {
+  const priceSkill = await store.createSkill(meId, {
     spaceId,
     name: 'Competitor price check',
     description: 'When asked how our pricing compares',
@@ -220,7 +220,7 @@ export async function seedExample(store, meId: string) {
   store.updateResource(jon.id, old.id, { archived: true });
 
   const step = async (title: string, patch = {}) => {
-    const goal = store.createGoal(meId, { spaceId, title });
+    const goal = await store.createGoal(meId, { spaceId, title });
     await store.updateGoal(meId, goal.id, patch);
   };
   await step('Lock positioning', { ownerId: maya.id, due: '2027-05-16', done: true });

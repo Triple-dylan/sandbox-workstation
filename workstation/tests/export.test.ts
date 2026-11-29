@@ -64,8 +64,8 @@ test('export: their own pages, messages, private agent chats, agents, routines a
     tzOffset: 0,
     conversationId: general.id,
   });
-  store.createGoal(dylan.id, { spaceId: launch.id, title: 'Ship' });
-  store.createGoal(maya.id, { spaceId: launch.id, title: 'Her step' });
+  await store.createGoal(dylan.id, { spaceId: launch.id, title: 'Ship' });
+  await store.createGoal(maya.id, { spaceId: launch.id, title: 'Her step' });
   store.db
     .prepare('insert into connections values (?, ?, ?, ?, ?, ?)')
     .run(dylan.id, 'google', 'dylan@example.com', 'access-token-secret', 'refresh-secret', 0);

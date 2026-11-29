@@ -746,7 +746,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.createSkill(me.id, {
+        await store.createSkill(me.id, {
           spaceId: str('spaceId'),
           name: str('name'),
           description: str('description'),
@@ -775,7 +775,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.createGoal(me.id, {
+        await store.createGoal(me.id, {
           spaceId: str('spaceId'),
           title: str('title'),
           sourceMessageId: str('sourceMessageId') || null,
@@ -909,12 +909,12 @@ export function createApp(options: AppOptions) {
         return send(res, 200, store.declineAgentRequest(me.id, segments[1]));
     }
     if (segments[0] === 'approvals' && segments[1] && segments[2] === 'undo' && method === 'POST')
-      return send(res, 200, store.undoApproval(me.id, segments[1]));
+      return send(res, 200, await store.undoApproval(me.id, segments[1]));
     if (segments[0] === 'approvals' && segments[1] && method === 'POST')
       return send(
         res,
         200,
-        store.decideApproval(
+        await store.decideApproval(
           me.id,
           segments[1],
           input.decision === 'approved' ? 'approved' : 'declined',
@@ -922,7 +922,7 @@ export function createApp(options: AppOptions) {
         ),
       );
     if (segments[0] === 'jobs' && segments[1] && segments[2] === 'stop' && method === 'POST') {
-      store.stopJob(me.id, segments[1]);
+      await store.stopJob(me.id, segments[1]);
       return send(res, 200, { ok: true });
     }
     if (path === '/api/routines' && method === 'POST')

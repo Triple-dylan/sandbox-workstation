@@ -113,11 +113,40 @@ test('situation 1: a workspace instruction runs a job and proposes shared work f
     !view.resources.some((r) => r.title === 'Launch brief'),
     'nothing changes before approval',
   );
-  store.decideApproval(maya.id, approval.id, 'approved');
+  await store.decideApproval(maya.id, approval.id, 'approved');
   const doc = snap(dylan.id).resources.find((r) => r.title === 'Launch brief')!;
   assert.equal(doc.visibility, 'space');
   assert.equal(doc.ownerId, agent.id);
-  assert.throws(() => store.decideApproval(dylan.id, approval.id, 'declined'), /Already decided/);
+  await assert.rejects(
+    () => store.decideApproval(dylan.id, approval.id, 'declined'),
+    /Already decided/,
+  );
+  await app.close();
+});
+
+test('two presses on the same suggestion at once apply it once', async () => {
+  const { app, store, dylan, maya, project, general, agent } = setup();
+  const job = await store.createJob({
+    agentId: agent.id,
+    spaceId: project.id,
+    conversationId: general.id,
+    kind: 'instruction',
+    request: 'Add a step',
+    runtime: 'scripted',
+  });
+  const approval = await store.createApproval(job, {
+    kind: 'add-step',
+    title: 'Book the venue',
+    body: '',
+  });
+  const [first, second] = await Promise.allSettled([
+    store.decideApproval(dylan.id, approval.id, 'approved'),
+    store.decideApproval(maya.id, approval.id, 'approved'),
+  ]);
+  assert.equal(first.status, 'fulfilled');
+  assert.equal(second.status, 'rejected');
+  assert.equal(store.goals(project.id).filter((g) => g.title === 'Book the venue').length, 1);
+  assert.equal(store.approval(approval.id)!.status, 'approved');
   await app.close();
 });
 
@@ -539,14 +568,14 @@ test('an agent asked for in conversation joins the roster only after a person ap
   const approval = snap(dylan.id).approvals.find((a) => a.proposal.kind === 'create-agent')!;
   assert.equal(approval.proposal.title, 'Courier');
   assert.equal(store.projectAgents(project.id).length, 1);
-  store.decideApproval(dylan.id, approval.id, 'approved');
+  await store.decideApproval(dylan.id, approval.id, 'approved');
   const added = store.projectAgents(project.id).find((a) => a.name === 'Courier')!;
   assert.equal(added.purpose, 'track deliveries');
 });
 
 test('goals: lightweight steps that only members can see or change', async () => {
   const { store, dylan, maya, sam, project, agent, snap } = setup();
-  const goal = store.createGoal(dylan.id, { spaceId: project.id, title: 'Choose packaging' });
+  const goal = await store.createGoal(dylan.id, { spaceId: project.id, title: 'Choose packaging' });
   const updated = await store.updateGoal(maya.id, goal.id, {
     ownerId: maya.id,
     agentId: agent.id,
@@ -603,7 +632,7 @@ test('pins point at a message; a pin of a private conversation never becomes sha
       body: JSON.stringify({ messageId: whisper.id }),
     }),
   );
-  const step = store.createGoal(dylan.id, {
+  const step = await store.createGoal(dylan.id, {
     spaceId: project.id,
     title: 'between us',
     sourceMessageId: whisper.id,
@@ -839,7 +868,7 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
   const approval = snap(maya.id).approvals.find((a) => a.id === reply.approvalId)!;
   assert.equal(approval.proposal.kind, 'edit-doc');
   assert.equal(approval.proposal.resourceId, page.id);
-  store.decideApproval(maya.id, approval.id, 'approved');
+  await store.decideApproval(maya.id, approval.id, 'approved');
   assert.match(store.resource(page.id)!.body, /\$61 for 50 boxes/);
   assert.equal(store.resource(page.id)!.updatedBy, agent.id);
   store.resolveMessage(maya.id, comment.id, true);
@@ -854,7 +883,10 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
   await engine.idle();
   store.updateResource(dylan.id, page.id, { body: '# Shortlist\n\nAll change.' });
   const second = snap(dylan.id).messages.find((m) => m.replyTo === again.id)!;
-  assert.throws(() => store.decideApproval(dylan.id, second.approvalId!, 'approved'), /changed/);
+  await assert.rejects(
+    () => store.decideApproval(dylan.id, second.approvalId!, 'approved'),
+    /changed/,
+  );
 });
 
 test('your own agent: answers from what you are looking at, hands work on, and keeps it private', async () => {
@@ -923,9 +955,9 @@ test('your own agent: answers from what you are looking at, hands work on, and k
   const other = snap(maya.id);
   assert.ok(!other.messages.some((m) => m.conversationId === mine.id));
   assert.ok(!other.approvals.some((a) => a.id === relayed.approvalId));
-  assert.throws(() => store.decideApproval(maya.id, relayed.approvalId!, 'approved'));
+  await assert.rejects(() => store.decideApproval(maya.id, relayed.approvalId!, 'approved'));
   // Accepting it makes a page that is private to the person who asked.
-  const decided = store.decideApproval(dylan.id, relayed.approvalId!, 'approved');
+  const decided = await store.decideApproval(dylan.id, relayed.approvalId!, 'approved');
   const made = store.resource(decided.resultResourceId!)!;
   assert.equal(made.visibility, 'private');
   assert.equal(made.ownerId, dylan.id);
@@ -949,7 +981,7 @@ test('a removed item can be brought back by the person who removed it', async ()
 test('retiring an agent stops its work and keeps its history', async () => {
   const { store, dylan, project, general, snap } = setup();
   const scout = store.newAgent(dylan.id, { name: 'Scout', spaceId: project.id });
-  const goal = store.createGoal(dylan.id, { spaceId: project.id, title: 'Compare quotes' });
+  const goal = await store.createGoal(dylan.id, { spaceId: project.id, title: 'Compare quotes' });
   await store.updateGoal(dylan.id, goal.id, { agentId: scout.id });
   store.retireAgent(dylan.id, scout.id);
   assert.equal(snap(dylan.id).users.find((u) => u.id === scout.id)?.retired, true);
@@ -973,7 +1005,7 @@ test('skills: written once, given to agents, shared ones stay with their space',
     },
   };
   const { store, engine, dylan, maya, sam, project, general, agent, snap } = setup(runtime);
-  const skill = store.createSkill(maya.id, {
+  const skill = await store.createSkill(maya.id, {
     spaceId: project.id,
     name: 'Launch copy',
     description: 'When asked to write announcement copy',
@@ -989,7 +1021,7 @@ test('skills: written once, given to agents, shared ones stay with their space',
   assert.deepEqual(snap(maya.id).users.find((u) => u.id === agent.id)!.skillIds, [skill.id]);
   // A private skill belongs to its owner and cannot be put on a shared agent.
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
-  const own = store.createSkill(dylan.id, {
+  const own = await store.createSkill(dylan.id, {
     spaceId: personal.id,
     name: 'My voice',
     body: 'Short.',
@@ -1027,7 +1059,7 @@ test('skills: written once, given to agents, shared ones stay with their space',
   });
   await engine.idle();
   const reply = snap(dylan.id).messages.find((m) => m.replyTo === ask.id)!;
-  store.decideApproval(maya.id, reply.approvalId!, 'approved');
+  await store.decideApproval(maya.id, reply.approvalId!, 'approved');
   const learned = snap(dylan.id).skills.find((s) => s.name === 'Price check')!;
   assert.equal(learned.spaceId, project.id);
   assert.ok(
@@ -1982,8 +2014,8 @@ test('stopping your agent mid-answer: nothing is said or changed, and only peopl
     (j) => j.conversationId === mine.id && j.status === 'running',
   )!;
   assert.ok(job);
-  assert.throws(() => store.stopJob(maya.id, job.id), 'not Maya’s to stop');
-  store.stopJob(dylan.id, job.id);
+  await assert.rejects(() => store.stopJob(maya.id, job.id), 'not Maya’s to stop');
+  await store.stopJob(dylan.id, job.id);
   release();
   await engine.idle();
   assert.ok(!snap(dylan.id).messages.some((m) => m.text === 'too late'));
@@ -2142,7 +2174,7 @@ test('sheet ops: an agent asks for a pivot of the chosen cells; code writes it; 
     'nothing written yet',
   );
 
-  store.decideApproval(dylan.id, approval.id, 'approved');
+  await store.decideApproval(dylan.id, approval.id, 'approved');
   const made = readSheet(store.resource(sheet.id)!.body).rows;
   assert.deepEqual(
     [0, 1, 2, 3].map((r) => [made[r][3], evaluate(made, r, 4)]),
@@ -2153,7 +2185,7 @@ test('sheet ops: an agent asks for a pivot of the chosen cells; code writes it; 
       ['Total', '175'],
     ],
   );
-  store.undoApproval(dylan.id, approval.id);
+  await store.undoApproval(dylan.id, approval.id);
   const undone = readSheet(store.resource(sheet.id)!.body).rows;
   assert.deepEqual(
     undone.map((r) => r.slice(0, 2)),
@@ -2202,13 +2234,13 @@ test('sheet ops: a suggested filter is set for everyone when kept, and undo clea
   });
   await engine.idle();
   const approval = snap(dylan.id).approvals.find((a) => a.proposal.kind === 'sheet-ops')!;
-  store.decideApproval(dylan.id, approval.id, 'approved');
+  await store.decideApproval(dylan.id, approval.id, 'approved');
   assert.deepEqual(readSheet(store.resource(sheet.id)!.body).filter, {
     range: { top: 1, left: 0, bottom: 3, right: 1 },
     col: 0,
     test: 'North',
   });
-  store.undoApproval(dylan.id, approval.id);
+  await store.undoApproval(dylan.id, approval.id);
   assert.equal(readSheet(store.resource(sheet.id)!.body).filter, null);
 });
 
@@ -2245,7 +2277,7 @@ test('sheet changes: an agent proposes cells by sheet title, a person applies th
   await engine.idle();
   const approval = snap(dylan.id).approvals.find((a) => a.proposal.kind === 'edit-cells')!;
   assert.equal(approval.proposal.resourceId, sheet.id);
-  store.decideApproval(dylan.id, approval.id, 'approved');
+  await store.decideApproval(dylan.id, approval.id, 'approved');
   const rows = JSON.parse(store.resource(sheet.id)!.body).rows;
   assert.equal(rows[2][1], '2800');
   assert.equal(rows[4][0], 'Note');
@@ -2441,11 +2473,11 @@ test('your private chat: answers say what they read, offer replies to tap, and a
   );
 
   // Edited before accepting: what the person wrote is what is applied.
-  assert.throws(
+  await assert.rejects(
     () => store.decideApproval(dylan.id, drafts[1].id, 'approved', 'travel 3700'),
     /one change per line/,
   );
-  store.decideApproval(dylan.id, drafts[1].id, 'approved', 'B3 = 3700');
+  await store.decideApproval(dylan.id, drafts[1].id, 'approved', 'B3 = 3700');
   assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '3700');
   assert.equal(store.approval(drafts[1].id)!.proposal.body, 'B3 = 3700');
 });
@@ -2522,7 +2554,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
   const applied = snap(dylan.id).approvals.find((a) => a.proposal.body === 'B3 = 3000')!;
   assert.equal(applied.status, 'approved');
   assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '3000');
-  store.undoApproval(dylan.id, applied.id);
+  await store.undoApproval(dylan.id, applied.id);
   assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '2500');
   assert.equal(store.approval(applied.id)!.status, 'undone');
 
@@ -2690,7 +2722,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
   );
   const offer = store.messages(mine.id, 20).find((m) => m.approvalId)!;
   assert.equal(offer.text, 'I made a page from the supplier notes.');
-  store.decideApproval(dylan.id, offer.approvalId!, 'approved');
+  await store.decideApproval(dylan.id, offer.approvalId!, 'approved');
   const made = snap(dylan.id).resources.find((r) => r.title === 'Suppliers')!;
   assert.equal(made.spaceId, personal);
   assert.equal(made.visibility, 'private');
