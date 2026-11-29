@@ -158,6 +158,8 @@ const messageRow = (
   json(f.read ?? null),
 ];
 /** Marks a conversation read for someone, as of now. */
+const AGENT_COUNT = `select count(*) n from users where kind = 'agent'`;
+const MEMBER = 'insert into members (space_id, user_id, role) values (?, ?, ?)';
 const READ = `insert into reads (user_id, conversation_id, last_read_at) values (?, ?, ?)
   on conflict (user_id, conversation_id) do update set last_read_at = excluded.last_read_at`;
 /**
@@ -477,30 +479,45 @@ export class Store {
     this.changed();
     return this.user(userId)!;
   }
-  createAgent(
+  /** A new agent's row; its look follows how many agents there are already. */
+  private agentRow(
     name: string,
     scope: { ownerId?: Id; spaceId?: Id; role: 'personal' | 'project' | 'outside' },
-  ) {
+    taken: number,
+  ): { agentId: Id; row: [string, ...Value[]] } {
     const agentId = id();
-    const taken = Number(this.get(`select count(*) n from users where kind = 'agent'`)!.n);
     const character: Character = {
       form: AGENT_FORMS[(taken * 4 + 1) % AGENT_FORMS.length],
       hue: (taken * 137 + 20) % 360,
       shape: shapes[Math.floor(Math.random() * shapes.length)],
       eyes: eyes[Math.floor(Math.random() * eyes.length)],
     };
-    this.run(
-      'insert into users (id, name, color, kind, character, owner_id, space_id, role, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    return {
       agentId,
-      name,
-      `hsl(${character.hue} 35% 45%)`,
-      'agent',
-      json(character),
-      scope.ownerId ?? null,
-      scope.spaceId ?? null,
-      scope.role,
-      now(),
-    );
+      row: [
+        'insert into users (id, name, color, kind, character, owner_id, space_id, role, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        agentId,
+        name,
+        `hsl(${character.hue} 35% 45%)`,
+        'agent',
+        json(character),
+        scope.ownerId ?? null,
+        scope.spaceId ?? null,
+        scope.role,
+        now(),
+      ],
+    };
+  }
+  createAgent(name: string, scope: Parameters<Store['agentRow']>[1]) {
+    const taken = Number(this.get(AGENT_COUNT)!.n);
+    const { agentId, row } = this.agentRow(name, scope, taken);
+    this.run(...row);
+    return agentId;
+  }
+  private async addAgent(tx: Sql, name: string, scope: Parameters<Store['agentRow']>[1]) {
+    const taken = Number((await tx.get(AGENT_COUNT))!.n);
+    const { agentId, row } = this.agentRow(name, scope, taken);
+    await tx.run(...row);
     return agentId;
   }
   /** A personal agent is edited by its owner; a project agent by any member of that project. */
@@ -927,7 +944,7 @@ export class Store {
    * Adds an agent to the roster. In a project it is shared with every member; otherwise it is
    * private to the person who made it and gets its own private conversation.
    */
-  newAgent(
+  async newAgent(
     actorId: Id,
     input: { name: string; purpose?: string; instructions?: string; spaceId?: Id | null },
   ) {
@@ -936,22 +953,25 @@ export class Store {
       .slice(0, 40);
     if (!name) throw new InputError('Give the agent a name.');
     const space = input.spaceId ? this.requireMember(actorId, input.spaceId) : null;
-    let agentId: Id;
-    if (space?.kind === 'project') {
-      agentId = this.createAgent(name, { spaceId: space.id, role: 'project' });
-      this.run('insert into members values (?, ?, ?)', space.id, agentId, 'agent');
-    } else {
-      const personal = this.personalSpace(actorId)!;
-      agentId = this.createAgent(name, { ownerId: actorId, role: 'personal' });
-      this.run('insert into members values (?, ?, ?)', personal, agentId, 'agent');
-      this.createConversation('agent-private', personal, name, null, [actorId, agentId]);
-    }
-    this.run(
-      'update users set purpose = ?, instructions = ? where id = ?',
-      String(input.purpose ?? '').slice(0, 300),
-      String(input.instructions ?? '').slice(0, 4000),
-      agentId,
-    );
+    const personal = space?.kind === 'project' ? null : this.personalSpace(actorId)!;
+    const agentId = await this.sql.transaction(async (tx) => {
+      let agentId: Id;
+      if (!personal) {
+        agentId = await this.addAgent(tx, name, { spaceId: space!.id, role: 'project' });
+        await tx.run(MEMBER, space!.id, agentId, 'agent');
+      } else {
+        agentId = await this.addAgent(tx, name, { ownerId: actorId, role: 'personal' });
+        await tx.run(MEMBER, personal, agentId, 'agent');
+        await this.addConversation(tx, 'agent-private', personal, name, null, [actorId, agentId]);
+      }
+      await tx.run(
+        'update users set purpose = ?, instructions = ? where id = ?',
+        String(input.purpose ?? '').slice(0, 300),
+        String(input.instructions ?? '').slice(0, 4000),
+        agentId,
+      );
+      return agentId;
+    });
     this.changed();
     return this.user(agentId)!;
   }
@@ -2737,7 +2757,7 @@ export class Store {
     }
     // An agent asked for by conversation joins the roster only once a person approves it.
     if (decision === 'approved' && approval.proposal.kind === 'create-agent')
-      this.newAgent(actorId, {
+      await this.newAgent(actorId, {
         name: approval.proposal.title,
         purpose: approval.proposal.body,
         spaceId: space.kind === 'project' ? space.id : null,

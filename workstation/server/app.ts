@@ -741,7 +741,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.newAgent(me.id, {
+        await store.newAgent(me.id, {
           name: str('name'),
           purpose: str('purpose'),
           instructions: str('instructions'),
