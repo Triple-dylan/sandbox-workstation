@@ -27,7 +27,12 @@ function storeQueries() {
   for (const file of FILES) {
     const source = readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8');
     for (const m of source.matchAll(/(['`])((?:select|insert|update|delete|with)\s[\s\S]*?)\1/gi))
-      queries.add(m[2].replace(/\$\{[^}]*\}/g, '?'));
+      queries.add(
+        m[2]
+          // A list of ids, as oneOf() writes it on Postgres.
+          .replace(/\$\{each\}/g, '(select unnest(cast(? as text[])))')
+          .replace(/\$\{[^}]*\}/g, '?'),
+      );
   }
   return [...queries];
 }

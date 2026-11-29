@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { createApp } from '../server/app.ts';
-import { numberPlaceholders } from '../server/sql/index.ts';
+import { list, numberPlaceholders, oneOf } from '../server/sql/index.ts';
 import { openSql } from '../server/sql/open.ts';
 import { backends, freshPostgres, freshPostgresUrl, postgresUrl } from './postgres-helper.ts';
 
@@ -16,6 +16,21 @@ test('placeholders become $1, $2 outside strings, quoted names and comments', ()
 
 for (const [name, open] of backends)
   describe(`${name} backend`, () => {
+    test('a list of ids binds as one value, empty or not', async () => {
+      const sql = await open();
+      const insert = `insert into sessions (token, user_id) values (?, ?)`;
+      for (const token of ['a', 'b', 'c']) await sql.run(insert, token, 'u1');
+      const pick = async (ids: string[]) =>
+        (
+          await sql.all(
+            `select token from sessions where token in ${oneOf(sql.dialect)} order by token`,
+            list(sql.dialect, ids),
+          )
+        ).map((r) => r.token);
+      assert.deepEqual(await pick(['c', 'a', 'zzz']), ['a', 'c']);
+      assert.deepEqual(await pick([]), []);
+      await sql.close();
+    });
     test('reads and writes with ? placeholders and says what changed', async () => {
       const sql = await open();
       const insert = `insert into sessions (token, user_id) values (?, ?)`;
