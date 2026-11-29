@@ -222,9 +222,9 @@ export class Seats {
   }
 
   /** Retiring stops it for good: every token stops working and it leaves its workspaces' work. */
-  retire(actorId: Id, agentId: Id) {
+  async retire(actorId: Id, agentId: Id) {
     this.owned(actorId, agentId);
-    this.store.retireAgent(actorId, agentId);
+    await this.store.retireAgent(actorId, agentId);
     this.run('update agent_tokens set revoked = 1 where agent_id = ?', agentId);
     this.store.changed();
     return this.seat(agentId);

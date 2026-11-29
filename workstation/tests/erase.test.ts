@@ -68,7 +68,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
     body: 'Draft\nnot yet',
     visibility: 'private',
   });
-  store.setGrant(dylan.id, draft.id, maya.id, true);
+  await store.setGrant(dylan.id, draft.id, maya.id, true);
   const mayaPage = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',

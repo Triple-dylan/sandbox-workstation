@@ -642,12 +642,15 @@ test('roster: project agents are shared, personal agents stay with their owner, 
     ),
   );
   // Any member edits a project agent; only the owner edits a personal one; outsiders edit neither.
-  assert.equal(store.updateAgent(maya.id, scout.id, { name: 'Scout 2', hue: 400 }).name, 'Scout 2');
-  assert.equal(store.user(scout.id)!.character!.hue, 40);
-  assert.throws(() => store.updateAgent(maya.id, mine.id, { name: 'Taken' }));
-  assert.throws(() => store.updateAgent(sam.id, scout.id, { name: 'Taken' }));
   assert.equal(
-    store.updateAgent(dylan.id, mine.id, { instructions: 'Be brief.' }).instructions,
+    (await store.updateAgent(maya.id, scout.id, { name: 'Scout 2', hue: 400 })).name,
+    'Scout 2',
+  );
+  assert.equal(store.user(scout.id)!.character!.hue, 40);
+  await assert.rejects(() => store.updateAgent(maya.id, mine.id, { name: 'Taken' }));
+  await assert.rejects(() => store.updateAgent(sam.id, scout.id, { name: 'Taken' }));
+  assert.equal(
+    (await store.updateAgent(dylan.id, mine.id, { instructions: 'Be brief.' })).instructions,
     'Be brief.',
   );
 });
@@ -898,15 +901,15 @@ test('a private page can be opened to one person or agent without sharing it wit
   });
   const can = (userId: string) => snap(userId).resources.some((r) => r.id === page.id);
   assert.equal(can(maya.id), false);
-  assert.throws(() => store.setGrant(maya.id, page.id, maya.id, true), /owner/);
-  assert.throws(() => store.setGrant(dylan.id, page.id, sam.id, true), /not in this space/);
-  store.setGrant(dylan.id, page.id, maya.id, true);
+  await assert.rejects(() => store.setGrant(maya.id, page.id, maya.id, true), /owner/);
+  await assert.rejects(() => store.setGrant(dylan.id, page.id, sam.id, true), /not in this space/);
+  await store.setGrant(dylan.id, page.id, maya.id, true);
   assert.equal(can(maya.id), true);
   assert.deepEqual(snap(dylan.id).resources.find((r) => r.id === page.id)!.grants, [maya.id]);
   assert.equal(store.canReadResource(agent.id, page), false);
-  store.setGrant(dylan.id, page.id, agent.id, true);
+  await store.setGrant(dylan.id, page.id, agent.id, true);
   assert.equal(store.canReadResource(agent.id, page), true);
-  store.setGrant(dylan.id, page.id, maya.id, false);
+  await store.setGrant(dylan.id, page.id, maya.id, false);
   assert.equal(can(maya.id), false);
 });
 
@@ -1111,7 +1114,7 @@ test('retiring an agent stops its work and keeps its history', async () => {
   const scout = store.newAgent(dylan.id, { name: 'Scout', spaceId: project.id });
   const goal = await store.createGoal(dylan.id, { spaceId: project.id, title: 'Compare quotes' });
   await store.updateGoal(dylan.id, goal.id, { agentId: scout.id });
-  store.retireAgent(dylan.id, scout.id);
+  await store.retireAgent(dylan.id, scout.id);
   assert.equal(snap(dylan.id).users.find((u) => u.id === scout.id)?.retired, true);
   assert.ok(!store.addressableAgents(dylan.id, general).some((a) => a.id === scout.id));
   assert.equal(snap(dylan.id).goals[0].agentId, null);
@@ -2478,7 +2481,7 @@ test('talking to agents: follow-ups reach them untagged, the workspace agent int
     (m) => m.authorId === store.projectAgent(fresh.id)!.id,
   );
   assert.match(intro!.text, /Tag @Northwind agent/);
-  assert.throws(
+  await assert.rejects(
     () => store.retireAgent(dylan.id, store.projectAgent(fresh.id)!.id),
     /keeps its own agent/,
   );
@@ -2710,7 +2713,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
   assert.equal(feed().length, 2);
 
   // "Small fixes without asking": made at once, and undone by a person.
-  store.updateAgent(dylan.id, agent.id, { approvals: 'small' });
+  await store.updateAgent(dylan.id, agent.id, { approvals: 'small' });
   const general = snap(dylan.id).conversations.find((c) => c.kind === 'channel')!;
   await store.postMessage(dylan.id, {
     conversationId: general.id,
@@ -2768,19 +2771,22 @@ test('workspaces: the owner renames, removes people and deletes; anyone else can
   });
 
   // Only the owner manages the workspace.
-  assert.throws(() => store.renameProject(maya.id, project.id, 'Mine now'), /Only the person/);
-  assert.throws(() => store.removeMember(maya.id, project.id, sam.id), /Only the person/);
+  await assert.rejects(
+    () => store.renameProject(maya.id, project.id, 'Mine now'),
+    /Only the person/,
+  );
+  await assert.rejects(() => store.removeMember(maya.id, project.id, sam.id), /Only the person/);
   assert.throws(() => store.deleteProject(maya.id, project.id, 'Launch'), /Only the person/);
 
   // Renaming carries the names made from the old one.
-  store.renameProject(dylan.id, project.id, 'Spring launch');
+  await store.renameProject(dylan.id, project.id, 'Spring launch');
   const renamed = snap(maya.id);
   assert.equal(renamed.spaces.find((x) => x.id === project.id)?.name, 'Spring launch');
   assert.ok(renamed.users.some((u) => u.name === 'Spring launch agent'));
   assert.ok(renamed.resources.some((r) => r.title === 'About Spring launch'));
 
   // Removed: nothing in the workspace is readable any more.
-  store.removeMember(dylan.id, project.id, sam.id);
+  await store.removeMember(dylan.id, project.id, sam.id);
   const gone = snap(sam.id);
   assert.ok(!gone.spaces.some((x) => x.id === project.id));
   assert.ok(!gone.resources.some((r) => r.id === budget.id));
@@ -2790,8 +2796,11 @@ test('workspaces: the owner renames, removes people and deletes; anyone else can
   );
 
   // Leaving is open to members; the owner deletes instead.
-  assert.throws(() => store.removeMember(dylan.id, project.id, dylan.id), /Delete it instead/);
-  store.removeMember(maya.id, project.id, maya.id);
+  await assert.rejects(
+    () => store.removeMember(dylan.id, project.id, dylan.id),
+    /Delete it instead/,
+  );
+  await store.removeMember(maya.id, project.id, maya.id);
   assert.ok(!snap(maya.id).spaces.some((x) => x.id === project.id));
 
   // Deleting needs the exact name, then closes it to everyone and stops its invite link.

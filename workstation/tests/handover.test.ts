@@ -34,18 +34,18 @@ function setup() {
   return { app, store, dylan, maya, sam, launch, role };
 }
 
-test('hand over: the owner gives the workspace to someone in it, and becomes a member', () => {
+test('hand over: the owner gives the workspace to someone in it, and becomes a member', async () => {
   const { store, dylan, maya, launch, role } = setup();
   const given = handOverProject(store, dylan.id, launch.id, maya.id, ' Launch ');
   assert.equal(given.ownerId, maya.id);
   assert.equal(role(maya.id), 'owner');
   assert.equal(role(dylan.id), 'member');
   // What only an owner may do is now Maya's, and no longer Dylan's.
-  assert.throws(() => store.renameProject(dylan.id, launch.id, 'Mine'), /Only the person/);
-  assert.equal(store.renameProject(maya.id, launch.id, 'Launch 2').name, 'Launch 2');
-  assert.throws(() => store.removeMember(maya.id, launch.id, maya.id), /can't leave it/);
+  await assert.rejects(() => store.renameProject(dylan.id, launch.id, 'Mine'), /Only the person/);
+  assert.equal((await store.renameProject(maya.id, launch.id, 'Launch 2')).name, 'Launch 2');
+  await assert.rejects(() => store.removeMember(maya.id, launch.id, maya.id), /can't leave it/);
   // Dylan can now leave like anyone else.
-  store.removeMember(dylan.id, launch.id, dylan.id);
+  await store.removeMember(dylan.id, launch.id, dylan.id);
   assert.equal(store.isMember(dylan.id, launch.id), false);
   assert.equal(store.isMember(maya.id, launch.id), true);
 });

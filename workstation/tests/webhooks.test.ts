@@ -156,7 +156,7 @@ test('webhooks: a failed delivery is retried; a revoked token or retired seat st
   await store.postMessage(maya.id, { conversationId: general.id, text: 'three' });
   await settle();
   assert.equal(got.length, 3);
-  seats.retire(dylan.id, seat.agent.id);
+  await seats.retire(dylan.id, seat.agent.id);
   await store.postMessage(maya.id, { conversationId: general.id, text: 'four' });
   await settle();
   assert.equal(got.length, 3);

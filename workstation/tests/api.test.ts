@@ -139,7 +139,7 @@ test('api: it reads pages like a member, never its owner’s or anyone’s priva
   assert.equal((await get(`/spaces/${personal.id}/pages`)).status, 403);
 
   // A private page opened to it by name is readable, as for a person.
-  store.setGrant(dylan.id, dylanDraft.id, seat.agent.id, true);
+  await store.setGrant(dylan.id, dylanDraft.id, seat.agent.id, true);
   assert.equal((await get(`/pages/${dylanDraft.id}`)).body.body, 'mine');
 
   // Taken out of the workspace, it reads nothing there.

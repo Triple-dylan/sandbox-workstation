@@ -117,7 +117,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
   assert.ok(!text.includes(secret.id));
 
   // Once they leave a workspace, what is in it is no longer theirs to read, so it is not exported.
-  store.removeMember(dylan.id, launch.id, dylan.id);
+  await store.removeMember(dylan.id, launch.id, dylan.id);
   const later = exportMyData(store, dylan.id);
   assert.ok(!later.pages.some((p) => p.id === plan.id));
   assert.ok(!later.messages.some((m) => m.id === said.id));

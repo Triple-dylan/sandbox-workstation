@@ -45,7 +45,7 @@ export async function seedExample(store, meId: string) {
   store.addMember(meId, spaceId, jon.id);
   const keeper = store.projectAgent(spaceId);
   if (keeper)
-    store.updateAgent(meId, keeper.id, {
+    await store.updateAgent(meId, keeper.id, {
       name: 'Keeper',
       purpose: 'Keep this space organised and its orientation current',
     });

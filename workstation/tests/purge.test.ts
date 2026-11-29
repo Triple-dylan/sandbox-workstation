@@ -54,7 +54,7 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
     body: 'Draft',
     visibility: 'private',
   });
-  store.setGrant(maya.id, draft.id, dylan.id, true);
+  await store.setGrant(maya.id, draft.id, dylan.id, true);
   const message = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: 'Looks good',
