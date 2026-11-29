@@ -18,9 +18,9 @@ async function setup() {
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const sam = store.createHuman('Sam');
-  const launch = store.createProject(dylan.id, 'Launch');
+  const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
-  store.createProject(sam.id, 'Other');
+  await store.createProject(sam.id, 'Other');
   const { seat, token } = seats.create(dylan.id, { name: 'Hermes', spaceId: launch.id });
   const call = async (method: string, path: string, data?: unknown) => {
     const res = await fetch(base + path, {

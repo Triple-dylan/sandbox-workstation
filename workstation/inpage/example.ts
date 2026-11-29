@@ -39,7 +39,7 @@ export async function seedExample(store, meId: string) {
 
   const maya = store.createHuman('Maya (example)');
   const jon = store.createHuman('Jon (example)');
-  const project = store.createProject(meId, 'Relay 2.0 launch (example)');
+  const project = await store.createProject(meId, 'Relay 2.0 launch (example)');
   const spaceId = project.id;
   await store.addMember(meId, spaceId, maya.id);
   await store.addMember(meId, spaceId, jon.id);

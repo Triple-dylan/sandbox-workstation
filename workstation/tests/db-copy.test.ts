@@ -15,7 +15,7 @@ test(
     const store = new Store(db);
     const dylan = store.createHuman('Dylan');
     const maya = store.createHuman('Maya');
-    const project = store.createProject(dylan.id, 'Launch');
+    const project = await store.createProject(dylan.id, 'Launch');
     await store.addMember(dylan.id, project.id, maya.id);
     const vector = new Float32Array(512).fill(1 / Math.sqrt(512));
     const lite = passageVectors(sqliteSql(db));

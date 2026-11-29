@@ -23,7 +23,7 @@ async function setup() {
   const { store } = app;
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
-  const launch = store.createProject(maya.id, 'Launch');
+  const launch = await store.createProject(maya.id, 'Launch');
   await store.addMember(maya.id, launch.id, dylan.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
@@ -140,13 +140,13 @@ test('delete my data: their own things go, what they shared stays as a deleted p
 
 test('delete my data: a workspace others are still in must be deleted first; solo ones go with them', async () => {
   const { store, dylan, maya, launch } = await setup();
-  const solo = store.createProject(maya.id, 'Solo');
+  const solo = await store.createProject(maya.id, 'Solo');
   const page = await store.createResource(maya.id, {
     spaceId: solo.id,
     kind: 'doc',
     body: 'Notes',
   });
-  const old = store.createProject(maya.id, 'Old');
+  const old = await store.createProject(maya.id, 'Old');
   await store.addMember(maya.id, old.id, dylan.id);
   await store.deleteProject(maya.id, old.id, 'Old');
   assert.throws(

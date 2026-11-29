@@ -27,9 +27,9 @@ async function setup() {
   const { store } = app;
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
-  const launch = store.createProject(dylan.id, 'Launch');
+  const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
-  const keep = store.createProject(maya.id, 'Keep');
+  const keep = await store.createProject(maya.id, 'Keep');
   await store.addMember(maya.id, keep.id, dylan.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
@@ -205,7 +205,7 @@ test('purge: the server purges on start, using its environment', async () => {
   try {
     const first = createApp({ dbPath, staticDir: null, runtime: scriptedRuntime });
     const dylan = first.store.createHuman('Dylan');
-    const launch = first.store.createProject(dylan.id, 'Launch');
+    const launch = await first.store.createProject(dylan.id, 'Launch');
     await first.store.deleteProject(dylan.id, launch.id, 'Launch');
     ago(first.store.db, launch.id, 10);
     await first.close();

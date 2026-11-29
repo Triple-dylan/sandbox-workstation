@@ -41,7 +41,7 @@ async function setup() {
   const { store, seats, webhooks } = app;
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
-  const launch = store.createProject(dylan.id, 'Launch');
+  const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const { seat, token } = seats.create(dylan.id, { name: 'Grok', spaceId: launch.id });
   const general = store
