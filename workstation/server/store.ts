@@ -1723,19 +1723,20 @@ export class Store {
   }
   /** Set by the connector module: pushes a linked sheet's changed cells to Excel or Google Sheets. */
   syncOut?: (resourceId: Id, edits: { row: number; col: number; value: string }[]) => void;
-  revisions(actorId: Id, resourceId: Id) {
+  async revisions(actorId: Id, resourceId: Id) {
     const resource = this.resource(resourceId);
     if (!resource || !this.canReadResource(actorId, resource))
       throw new AccessError('Not available.');
-    return this.all(
+    const rows = await this.sql.all(
       'select * from revisions where resource_id = ? order by created_at desc, rowid desc',
       resourceId,
-    ).map((r) => ({
-      id: r.id,
-      title: r.title,
-      body: r.body,
-      authorId: r.author_id,
-      createdAt: r.created_at,
+    );
+    return rows.map((r) => ({
+      id: String(r.id),
+      title: String(r.title),
+      body: String(r.body),
+      authorId: String(r.author_id),
+      createdAt: String(r.created_at),
     }));
   }
 
@@ -1761,7 +1762,7 @@ export class Store {
     } as Conversation;
   }
   /** Pins a page along the top of a channel, or takes it down. */
-  setPin(actorId: Id, conversationId: Id, resourceId: Id, on: boolean) {
+  async setPin(actorId: Id, conversationId: Id, resourceId: Id, on: boolean) {
     const conversation = this.conversation(conversationId);
     const resource = this.resource(resourceId);
     if (!conversation || !this.canReadConversation(actorId, conversation))
@@ -1769,13 +1770,13 @@ export class Store {
     if (!resource || !this.canReadResource(actorId, resource) || resource.visibility !== 'space')
       throw new InputError('Only shared pages can be pinned.');
     if (on)
-      this.run(
+      await this.sql.run(
         'insert into channel_pins (conversation_id, resource_id) values (?, ?) on conflict do nothing',
         conversationId,
         resourceId,
       );
     else
-      this.run(
+      await this.sql.run(
         'delete from channel_pins where conversation_id = ? and resource_id = ?',
         conversationId,
         resourceId,
@@ -1783,12 +1784,16 @@ export class Store {
     this.changed();
   }
   /** Marks a comment dealt with, or reopens it. Anyone who can read the conversation may. */
-  resolveMessage(actorId: Id, messageId: Id, resolved: boolean) {
-    const row = this.get('select conversation_id from messages where id = ?', messageId);
-    const conversation = row && this.conversation(row.conversation_id);
+  async resolveMessage(actorId: Id, messageId: Id, resolved: boolean) {
+    const row = await this.sql.get('select conversation_id from messages where id = ?', messageId);
+    const conversation = row && this.conversation(String(row.conversation_id));
     if (!conversation || !this.canReadConversation(actorId, conversation))
       throw new AccessError('Not available.');
-    this.run('update messages set resolved = ? where id = ?', resolved ? 1 : 0, messageId);
+    await this.sql.run(
+      'update messages set resolved = ? where id = ?',
+      resolved ? 1 : 0,
+      messageId,
+    );
     this.changed(
       conversation.spaceId ? { type: 'decided', spaceId: conversation.spaceId } : undefined,
     );

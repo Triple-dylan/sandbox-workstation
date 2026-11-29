@@ -174,7 +174,11 @@ test('a browser page keeps what it has open, quietly and only when it changes', 
   assert.equal(store.version, before + 1, 'the same tabs again change nothing');
   await store.setBrowserBody(doc.id, body);
   assert.equal(store.resource(doc.id)!.body, 'Notes', 'only a browser page takes it');
-  assert.equal(store.revisions(dylan.id, browser.id).length, 1, 'browsing is not a new version');
+  assert.equal(
+    (await store.revisions(dylan.id, browser.id)).length,
+    1,
+    'browsing is not a new version',
+  );
 });
 
 test('a connection keeps its account and refresh token when a refresh leaves them out', async () => {
@@ -294,7 +298,7 @@ test('situation 5: delegating ongoing work creates an assignment that keeps cont
   });
   await engine.idle();
   // Marking a message Decided is enough on its own to bring the summary up to date.
-  store.resolveMessage(dylan.id, decision.id, true);
+  await store.resolveMessage(dylan.id, decision.id, true);
   await new Promise((resolve) => setTimeout(resolve, 20));
   await engine.idle();
   const orientation = snap(dylan.id).resources.find((r) => r.role === 'orientation')!;
@@ -892,7 +896,7 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
       ],
     }),
   });
-  store.setPin(maya.id, general.id, sheet.id, true);
+  await store.setPin(maya.id, general.id, sheet.id, true);
   assert.deepEqual(snap(dylan.id).conversations.find((c) => c.id === general.id)!.pinnedIds, [
     sheet.id,
   ]);
@@ -902,8 +906,8 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
     body: 'x',
     visibility: 'private',
   });
-  assert.throws(() => store.setPin(dylan.id, general.id, secret.id, true), /shared/);
-  assert.throws(() => store.setPin(sam.id, general.id, sheet.id, true), /Not available/);
+  await assert.rejects(() => store.setPin(dylan.id, general.id, secret.id, true), /shared/);
+  await assert.rejects(() => store.setPin(sam.id, general.id, sheet.id, true), /Not available/);
   // Part of a page inside a message; never a private page in a shared conversation.
   const said = await store.postMessage(dylan.id, {
     conversationId: general.id,
@@ -968,7 +972,7 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
   await store.decideApproval(maya.id, approval.id, 'approved');
   assert.match(store.resource(page.id)!.body, /\$61 for 50 boxes/);
   assert.equal(store.resource(page.id)!.updatedBy, agent.id);
-  store.resolveMessage(maya.id, comment.id, true);
+  await store.resolveMessage(maya.id, comment.id, true);
   assert.equal(snap(dylan.id).messages.find((m) => m.id === comment.id)!.resolved, true);
   // If the text has moved on, the suggestion says so instead of guessing.
   const again = await store.postMessage(dylan.id, {
@@ -2157,7 +2161,7 @@ test('a message marked decided reaches the agent as settled', async () => {
     conversationId: general.id,
     text: 'Team is $32.',
   });
-  store.resolveMessage(dylan.id, price.id, true);
+  await store.resolveMessage(dylan.id, price.id, true);
   await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'what did we decide?',

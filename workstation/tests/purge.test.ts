@@ -61,7 +61,7 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
   });
   await store.toggleReaction(dylan.id, message.id, '👍');
   await store.markRead(dylan.id, general.id);
-  store.setPin(dylan.id, general.id, page.id, true);
+  await store.setPin(dylan.id, general.id, page.id, true);
   store.createChannel(dylan.id, spaceId, 'design');
   store.openDiscussion(dylan.id, page.id);
   const agent = store.projectAgent(spaceId)!;

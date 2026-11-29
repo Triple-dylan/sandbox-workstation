@@ -158,7 +158,7 @@ const cases: Case[] = [
         conversationId: s.general.id,
         text: 'Final call: the Team plan launches at $29 per seat, not $32.',
       });
-      s.store.resolveMessage(s.dylan.id, decided.id, true);
+      await s.store.resolveMessage(s.dylan.id, decided.id, true);
       const m = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'What price are we launching the Team plan at?',

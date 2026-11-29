@@ -605,7 +605,7 @@ export function createApp(options: AppOptions) {
       segments[2] === 'resolve' &&
       method === 'POST'
     ) {
-      store.resolveMessage(me.id, segments[1], input.resolved !== false);
+      await store.resolveMessage(me.id, segments[1], input.resolved !== false);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'messages' && segments[1] && !segments[2] && method === 'DELETE') {
@@ -622,7 +622,7 @@ export function createApp(options: AppOptions) {
       segments[2] === 'pins' &&
       method === 'POST'
     ) {
-      store.setPin(me.id, segments[1], str('resourceId'), input.on !== false);
+      await store.setPin(me.id, segments[1], str('resourceId'), input.on !== false);
       return send(res, 200, { ok: true });
     }
     if (
@@ -872,7 +872,7 @@ export function createApp(options: AppOptions) {
       return send(res, 200, await store.restoreResource(me.id, segments[1]));
     if (segments[0] === 'resources' && segments[1]) {
       if (segments[2] === 'revisions' && method === 'GET')
-        return send(res, 200, store.revisions(me.id, segments[1]));
+        return send(res, 200, await store.revisions(me.id, segments[1]));
       // A live editor's save from a history that has since been replaced is dropped.
       if (
         method === 'PATCH' &&
