@@ -177,6 +177,34 @@ test('a browser page keeps what it has open, quietly and only when it changes', 
   assert.equal(store.revisions(dylan.id, browser.id).length, 1, 'browsing is not a new version');
 });
 
+test('a connection keeps its account and refresh token when a refresh leaves them out', async () => {
+  const { store, dylan, maya } = setup();
+  await store.saveConnection(dylan.id, 'google', {
+    account: 'dylan@example.com',
+    access: 'a1',
+    refresh: 'r1',
+    expiresAt: 1,
+  });
+  await store.saveConnection(dylan.id, 'google', {
+    account: '',
+    access: 'a2',
+    refresh: null,
+    expiresAt: 2,
+  });
+  assert.deepEqual(await store.connection(dylan.id, 'google'), {
+    account: 'dylan@example.com',
+    access: 'a2',
+    refresh: 'r1',
+    expiresAt: 2,
+  });
+  assert.deepEqual(await store.connectionsOf(dylan.id), [
+    { provider: 'google', account: 'dylan@example.com' },
+  ]);
+  assert.deepEqual(await store.connectionsOf(maya.id), [], 'only their own');
+  await store.dropConnection(dylan.id, 'google');
+  assert.equal(await store.connection(dylan.id, 'google'), null);
+});
+
 test('situation 2: a private ask is answered privately using what the asker can see', async () => {
   const { app, store, engine, dylan, maya, snap } = setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;

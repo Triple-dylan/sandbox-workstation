@@ -35,8 +35,8 @@ export class Connectors {
     for (const p of this.pending.values()) clearTimeout(p.timer);
   }
 
-  info(userId: Id): ConnectorInfo[] {
-    const mine = this.store.connectionsOf(userId);
+  async info(userId: Id): Promise<ConnectorInfo[]> {
+    const mine = await this.store.connectionsOf(userId);
     return this.providers.map((p) => ({
       id: p.id,
       name: p.name,
@@ -65,19 +65,19 @@ export class Connectors {
     if (!started || started.userId !== userId || started.provider !== providerId)
       throw new AccessError('That sign-in link has expired. Try connecting again.');
     const p = this.provider(providerId);
-    this.store.saveConnection(userId, p.id, await p.exchange(code, redirect));
+    await this.store.saveConnection(userId, p.id, await p.exchange(code, redirect));
   }
-  disconnect(userId: Id, providerId: string) {
-    this.store.dropConnection(userId, providerId);
+  async disconnect(userId: Id, providerId: string) {
+    await this.store.dropConnection(userId, providerId);
   }
 
   private async token(userId: Id, p: Provider) {
-    const c = this.store.connection(userId, p.id);
+    const c = await this.store.connection(userId, p.id);
     if (!c) throw new InputError(`Connect ${p.name} first.`);
     if (c.expiresAt - 60_000 > Date.now()) return c.access;
     if (!c.refresh) throw new InputError(`Your ${p.name} sign-in has ended. Connect it again.`);
     const fresh = await p.refresh(c.refresh);
-    this.store.saveConnection(userId, p.id, fresh);
+    await this.store.saveConnection(userId, p.id, fresh);
     return fresh.access;
   }
 

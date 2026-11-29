@@ -412,7 +412,7 @@ export function createApp(options: AppOptions) {
         ...store.snapshot(me.id, [...presence.values()], runtimeInfo),
         signIn: mode,
         mayStartWorkspace: await mayStartWorkspace(me.id),
-        connectors: connectors.info(me.id),
+        connectors: await connectors.info(me.id),
       });
     if (segments0(path) === 'connect' && method === 'GET') {
       const [, , , provider, step] = path.split('/');
@@ -702,7 +702,7 @@ export function createApp(options: AppOptions) {
       }
     }
     if (segments[0] === 'connections' && segments[1] && method === 'DELETE') {
-      connectors.disconnect(me.id, segments[1]);
+      await connectors.disconnect(me.id, segments[1]);
       return send(res, 200, { ok: true });
     }
     if (path === '/api/sheets/link' && method === 'POST')
