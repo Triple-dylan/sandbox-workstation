@@ -26,7 +26,7 @@ async function setup() {
   await store.addMember(maya.id, launch.id, dylan.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
-  const general = snap(maya.id).conversations.find(
+  const general = (await snap(maya.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
   return { app, store, dylan, maya, launch, general, snap };
@@ -59,11 +59,11 @@ test('export: their own pages, messages, private agent chats, agents, routines a
   });
   const said = await store.postMessage(dylan.id, { conversationId: general.id, text: 'My idea' });
   await store.postMessage(maya.id, { conversationId: general.id, text: 'Her reply' });
-  const own = snap(dylan.id).conversations.find(
+  const own = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'agent-private' && c.participantIds.includes(agent.id),
   )!;
   await store.postMessage(dylan.id, { conversationId: own.id, text: 'Remind me about the plan' });
-  const mayaOwn = snap(maya.id).conversations.find(
+  const mayaOwn = (await snap(maya.id)).conversations.find(
     (c) => c.kind === 'agent-private' && c.participantIds.includes(maya.id),
   )!;
   await store.postMessage(maya.id, { conversationId: mayaOwn.id, text: 'Her private ask' });

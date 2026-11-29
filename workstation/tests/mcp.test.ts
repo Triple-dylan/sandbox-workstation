@@ -248,14 +248,14 @@ test('mcp: a seat at work shows on the page it says, and stops when done', async
     kind: 'doc',
     body: 'Plan',
   });
-  const activity = () =>
-    store
-      .snapshot(maya.id, [], { id: 'scripted', label: 'Scripted' })
-      .activity.filter((a) => a.agentId === seat.agent.id);
-  assert.equal(activity().length, 0);
+  const activity = async () =>
+    (await store.snapshot(maya.id, [], { id: 'scripted', label: 'Scripted' })).activity.filter(
+      (a) => a.agentId === seat.agent.id,
+    );
+  assert.equal((await activity()).length, 0);
   await call('working_on', { page_id: plan.id, note: 'Reading the plan' });
   assert.deepEqual(
-    activity().map((a) => [a.resourceId, a.status]),
+    (await activity()).map((a) => [a.resourceId, a.status]),
     [[plan.id, 'working']],
   );
   // Saying it again moves it rather than adding a second.
@@ -266,11 +266,11 @@ test('mcp: a seat at work shows on the page it says, and stops when done', async
   });
   await call('working_on', { page_id: other.id });
   assert.deepEqual(
-    activity().map((a) => a.resourceId),
+    (await activity()).map((a) => a.resourceId),
     [other.id],
   );
   await call('working_on', { done: true });
-  assert.equal(activity().length, 0);
+  assert.equal((await activity()).length, 0);
   assert.ok((await call('working_on', {})).isError);
 });
 

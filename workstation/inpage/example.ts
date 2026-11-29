@@ -316,9 +316,9 @@ export async function seedExample(store, meId: string) {
   await on(meId, 'plan', '', { x: 80, y: 688, width: 448, height: 300 });
 
   // ---- Conversations
-  const general = store
-    .snapshot(meId, [], { id: 'x', label: 'x' })
-    .conversations.find((c) => c.kind === 'channel' && c.spaceId === spaceId);
+  const general = (await store.snapshot(meId, [], { id: 'x', label: 'x' })).conversations.find(
+    (c) => c.kind === 'channel' && c.spaceId === spaceId,
+  );
   const launch = await store.createChannel(maya.id, spaceId, 'launch');
   const feedback = await store.createChannel(jon.id, spaceId, 'beta-feedback');
   const say = (who, conversationId, text, extra = {}) =>

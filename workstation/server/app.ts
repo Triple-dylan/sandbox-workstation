@@ -414,7 +414,7 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/api/snapshot' && method === 'GET')
       return send(res, 200, {
-        ...store.snapshot(me.id, [...presence.values()], runtimeInfo),
+        ...(await store.snapshot(me.id, [...presence.values()], runtimeInfo)),
         signIn: mode,
         mayStartWorkspace: await mayStartWorkspace(me.id),
         connectors: await connectors.info(me.id),

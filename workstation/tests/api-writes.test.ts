@@ -24,7 +24,7 @@ async function setup() {
   const { seat, token } = await seats.create(dylan.id, { name: 'Hermes', spaceId: launch.id });
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
   const call = async (method: string, path: string, data?: unknown) => {
@@ -52,7 +52,7 @@ test('api writes: it speaks in chats as itself, never in ones it cannot read', a
   assert.equal(said.status, 200);
   assert.equal(said.body.author.name, 'Hermes');
   assert.equal(said.body.replyTo, ask.id);
-  const seen = snap(maya.id).messages.find((m) => m.id === said.body.id)!;
+  const seen = (await snap(maya.id)).messages.find((m) => m.id === said.body.id)!;
   assert.equal(seen.authorId, seat.agent.id, 'teammates see it from the seat');
   assert.equal((await call('POST', `/chats/${general.id}/messages`, { text: '  ' })).status, 400);
   const draft = await store.createResource(maya.id, {
@@ -122,7 +122,7 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
     visibility: 'private',
   });
   assert.equal((await call('PATCH', `/pages/${secret.id}`, { body: 'x' })).status, 403);
-  const about = snap(maya.id).resources.find(
+  const about = (await snap(maya.id)).resources.find(
     (r) => r.spaceId === launch.id && r.role === 'orientation',
   )!;
   assert.equal((await call('PATCH', `/pages/${about.id}`, { body: 'x' })).status, 403);

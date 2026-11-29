@@ -39,7 +39,7 @@ async function setup() {
 /** A workspace with something in nearly every table: pages, chats, reactions, agents, skills. */
 async function fill(s: Awaited<ReturnType<typeof setup>>, spaceId: string) {
   const { store, dylan, maya, snap } = s;
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === spaceId,
   )!;
   const page = await store.createResource(dylan.id, {
@@ -160,14 +160,14 @@ test('purge: workspaces still in use and everyone’s own spaces are untouched',
         (t) => [t.name, (db.prepare(`select * from ${t.name}`).all() as any[]).length],
       ),
     );
-  const before = snap(maya.id);
+  const before = await snap(maya.id);
   await store.deleteProject(dylan.id, launch.id, 'Launch');
   ago(store.db, launch.id, PURGE_AFTER_DAYS + 5);
   const counts = tables(store.db);
   await purgeDeletedWorkspaces(store.sql);
   const afterCounts = tables(store.db);
   assert.ok(afterCounts.resources < counts.resources);
-  const after = snap(maya.id);
+  const after = await snap(maya.id);
   // Maya's view is what it was once Launch was closed: Keep and her own space, all their pages.
   assert.deepEqual(
     after.spaces.map((x) => x.name),

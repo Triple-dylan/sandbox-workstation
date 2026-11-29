@@ -38,7 +38,7 @@ async function setup() {
   const { seat, token } = await seats.create(dylan.id, { name: 'Grok', spaceId: launch.id });
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: metered.id, label: metered.label });
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
   const workspaceAgent = store.projectAgent(launch.id)!;
@@ -120,11 +120,12 @@ test('seat asks: it asks the workspace agent, and the answer comes back to it', 
   assert.equal(used.body.tokensPerDay, 40_000);
 
   // A plain message starts nothing.
-  const before = store.snapshot(maya.id, [], { id: 'metered', label: 'Metered' }).messages.length;
+  const before = (await store.snapshot(maya.id, [], { id: 'metered', label: 'Metered' })).messages
+    .length;
   await call('POST', `/chats/${general.id}/messages`, { text: 'Thanks.' });
   await engine.idle();
   assert.equal(
-    store.snapshot(maya.id, [], { id: 'metered', label: 'Metered' }).messages.length,
+    (await store.snapshot(maya.id, [], { id: 'metered', label: 'Metered' })).messages.length,
     before + 1,
   );
 });

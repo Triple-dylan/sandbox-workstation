@@ -3106,11 +3106,17 @@ export class Store {
 
   // ---------- snapshot ----------
 
-  snapshot(userId: Id, presence: Presence[], runtime: Snapshot['runtime']): Snapshot {
+  async snapshot(
+    userId: Id,
+    presence: Presence[],
+    runtime: Snapshot['runtime'],
+  ): Promise<Snapshot> {
     const me = this.user(userId)!;
-    const spaces = this.all(
-      'select s.* from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
-      userId,
+    const spaces = (
+      await this.sql.all(
+        'select s.* from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
+        userId,
+      )
     ).map(
       (r) =>
         ({
@@ -3124,16 +3130,18 @@ export class Store {
         }) as Space,
     );
     const spaceIds = new Set(spaces.map((s) => s.id));
-    const members = this.all('select * from members')
+    const members = (await this.sql.all('select * from members'))
       .filter((m) => spaceIds.has(m.space_id))
       .map((m) => ({ spaceId: m.space_id, userId: m.user_id, role: m.role }) as Member);
     const grants = new Map<Id, Id[]>();
-    for (const g of this.all('select resource_id, user_id from grants'))
+    for (const g of await this.sql.all('select resource_id, user_id from grants'))
       grants.set(g.resource_id, [...(grants.get(g.resource_id) ?? []), g.user_id]);
     const resources = spaces
       .flatMap((s) => this.readableResources(userId, s.id))
       .map((r) => (grants.has(r.id) ? { ...r, grants: grants.get(r.id) } : r));
-    const conversations = this.all('select id from conversations order by created_at, rowid')
+    const conversations = (
+      await this.sql.all('select id from conversations order by created_at, rowid')
+    )
       .map((r) => this.conversation(r.id)!)
       .filter((c) => this.canReadConversation(userId, c));
     const conversationIds = new Set(conversations.map((c) => c.id));
@@ -3143,14 +3151,14 @@ export class Store {
       ...conversations.flatMap((c) => c.participantIds),
     ]);
     const given = new Map<Id, Id[]>();
-    for (const row of this.all(
+    for (const row of await this.sql.all(
       'select a.agent_id, a.skill_id from agent_skills a join skills s on s.id = a.skill_id where s.deleted = 0',
     ))
       given.set(row.agent_id, [...(given.get(row.agent_id) ?? []), row.skill_id]);
     // Everyone's own agent is known to the people they share a space with: its name and look, never
     // its purpose or instructions.
     const teammates = new Set(members.map((m) => m.userId));
-    const users = this.all('select * from users')
+    const users = (await this.sql.all('select * from users'))
       .map(toUser)
       .filter(
         (u) =>
@@ -3169,15 +3177,19 @@ export class Store {
             ? { ...u, skillIds: given.get(u.id) ?? [] }
             : { ...u, purpose: '', instructions: '', skillIds: [] },
       );
-    const jobs = this.all('select * from jobs order by created_at desc, rowid desc limit 500')
+    const jobs = (
+      await this.sql.all('select * from jobs order by created_at desc, rowid desc limit 500')
+    )
       .map(toJob)
       .filter(
         (j) =>
           spaceIds.has(j.spaceId) && (!j.conversationId || conversationIds.has(j.conversationId)),
       );
     const resourceIds = new Set(resources.map((r) => r.id));
-    const activity = this.all(
-      `select * from jobs where status in ('queued', 'running', 'awaiting_approval') and kind != 'maintenance' order by created_at desc limit 100`,
+    const activity = (
+      await this.sql.all(
+        `select * from jobs where status in ('queued', 'running', 'awaiting_approval') and kind != 'maintenance' order by created_at desc limit 100`,
+      )
     )
       .map(toJob)
       .filter((j) => spaceIds.has(j.spaceId))
@@ -3196,14 +3208,14 @@ export class Store {
     for (const job of jobs)
       if (job.targetResourceId && !resourceIds.has(job.targetResourceId))
         job.targetResourceId = null;
-    const assignments = this.all('select * from assignments')
+    const assignments = (await this.sql.all('select * from assignments'))
       .map(toAssignment)
       .filter((a) => conversationIds.has(a.conversationId));
-    const routines = this.all('select * from routines order by created_at')
+    const routines = (await this.sql.all('select * from routines order by created_at'))
       .map(toRoutine)
       .filter((r) => conversationIds.has(r.conversationId));
-    const approvals = this.all(
-      'select * from approvals order by created_at desc, rowid desc limit 200',
+    const approvals = (
+      await this.sql.all('select * from approvals order by created_at desc, rowid desc limit 200')
     )
       .map(toApproval)
       // A suggestion made in a private conversation is seen only by the people in it.
@@ -3215,9 +3227,12 @@ export class Store {
         );
       });
     const lastRead = Object.fromEntries(
-      this.all('select conversation_id, last_read_at from reads where user_id = ?', userId).map(
-        (r) => [r.conversation_id, r.last_read_at],
-      ),
+      (
+        await this.sql.all(
+          'select conversation_id, last_read_at from reads where user_id = ?',
+          userId,
+        )
+      ).map((r) => [r.conversation_id, r.last_read_at]),
     );
     const visiblePresence = presence
       .filter((p) => p.userId !== userId && (!p.spaceId || spaceIds.has(p.spaceId)))
@@ -3242,7 +3257,7 @@ export class Store {
       routines,
       approvals,
       agentRequests: this.agentRequestsFor(userId),
-      watches: this.all('select * from watches order by created_at')
+      watches: (await this.sql.all('select * from watches order by created_at'))
         .map(toWatch)
         .filter(
           (w) =>

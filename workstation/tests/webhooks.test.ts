@@ -44,9 +44,9 @@ async function setup() {
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const { seat, token } = await seats.create(dylan.id, { name: 'Grok', spaceId: launch.id });
-  const general = store
-    .snapshot(dylan.id, [], { id: scriptedRuntime.id, label: scriptedRuntime.label })
-    .conversations.find((c) => c.kind === 'channel' && c.spaceId === launch.id)!;
+  const general = (
+    await store.snapshot(dylan.id, [], { id: scriptedRuntime.id, label: scriptedRuntime.label })
+  ).conversations.find((c) => c.kind === 'channel' && c.spaceId === launch.id)!;
   const call = async (method: string, path: string, data?: unknown, as = token.token) => {
     const res = await fetch(base + path, {
       method,

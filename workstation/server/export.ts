@@ -13,7 +13,7 @@ export async function exportMyData(store: Store, userId: Id) {
   const me = store.user(userId);
   if (!me || me.kind !== 'human') throw new InputError('Unknown person.');
   const sql = store.sql;
-  const view = store.snapshot(userId, [], { id: 'export', label: 'export' });
+  const view = await store.snapshot(userId, [], { id: 'export', label: 'export' });
   const spaceIds = list(
     sql.dialect,
     view.spaces.map((s) => s.id),
