@@ -58,7 +58,7 @@ test('shared browser: a tab the browser service closes is announced; one a perso
     body: '',
   });
   // A Browser page starts on a search engine; this one had two tabs open last time.
-  store.setBrowserBody(page.id, {
+  await store.setBrowserBody(page.id, {
     tabs: [
       { url: `${url}/a`, title: '' },
       { url: `${url}/b`, title: '' },

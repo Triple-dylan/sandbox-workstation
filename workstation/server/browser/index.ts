@@ -126,7 +126,7 @@ export class SharedBrowsers {
     const starting = (async () => {
       const browser = await this.browser();
       // Sign-ins are kept in this app's database per workspace, and brought back each time.
-      const saved = this.store.browserState(spaceId);
+      const saved = await this.store.browserState(spaceId);
       const context = await browser.newContext({
         viewport: { width: WIDTH, height: HEIGHT },
         acceptDownloads: false,
@@ -161,7 +161,7 @@ export class SharedBrowsers {
     const ws = await this.workspaces.get(spaceId)?.catch(() => null);
     if (!ws) return;
     const state = await ws.context.storageState().catch(() => null);
-    if (state) this.store.setBrowserState(spaceId, JSON.stringify(state));
+    if (state) await this.store.setBrowserState(spaceId, JSON.stringify(state));
   }
 
   private dropRoom(resourceId: Id) {
@@ -317,7 +317,7 @@ export class SharedBrowsers {
         .replace(/\n{3,}/g, '\n\n')
         .slice(0, 20_000),
     };
-    this.store.setBrowserBody(room.resourceId, body);
+    await this.store.setBrowserBody(room.resourceId, body);
     this.state(room);
     void this.saveSignIns(room.spaceId);
   }
@@ -351,7 +351,7 @@ export class SharedBrowsers {
     if (input.t === 'engine') {
       const resource = this.store.resource(room.resourceId);
       if (resource && input.engine in SEARCH_ENGINES)
-        this.store.setBrowserBody(room.resourceId, {
+        await this.store.setBrowserBody(room.resourceId, {
           ...readBrowser(resource.body),
           engine: input.engine,
         });

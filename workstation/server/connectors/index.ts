@@ -142,7 +142,7 @@ export class Connectors {
     }
   }
   private async pullAll() {
-    for (const id of this.store.linkedSheets().slice(0, 50)) await this.pull(id);
+    for (const id of (await this.store.linkedSheets()).slice(0, 50)) await this.pull(id);
   }
 
   /** Edits made here go out to the original, gathered for half a second. */

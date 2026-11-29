@@ -153,6 +153,30 @@ test('two presses on the same suggestion at once apply it once', async () => {
   await app.close();
 });
 
+test('a browser page keeps what it has open, quietly and only when it changes', async () => {
+  const { store, dylan, project } = setup();
+  const browser = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'browser',
+    body: '',
+  });
+  const doc = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'doc',
+    body: 'Notes',
+  });
+  const body = { tabs: [{ url: 'https://example.com/', title: 'Example' }], active: 0, text: '' };
+  const before = store.version;
+  await store.setBrowserBody(browser.id, body);
+  assert.deepEqual(JSON.parse(store.resource(browser.id)!.body).tabs, body.tabs);
+  assert.equal(store.version, before + 1);
+  await store.setBrowserBody(browser.id, body);
+  assert.equal(store.version, before + 1, 'the same tabs again change nothing');
+  await store.setBrowserBody(doc.id, body);
+  assert.equal(store.resource(doc.id)!.body, 'Notes', 'only a browser page takes it');
+  assert.equal(store.revisions(dylan.id, browser.id).length, 1, 'browsing is not a new version');
+});
+
 test('situation 2: a private ask is answered privately using what the asker can see', async () => {
   const { app, store, engine, dylan, maya, snap } = setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
