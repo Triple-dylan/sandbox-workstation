@@ -6,7 +6,13 @@ import type { Id } from '../shared/types.ts';
  * it, remove people and delete it; the old owner stays in it as an ordinary member and can leave.
  * Typing the workspace's name confirms it, since only the new owner can hand it back.
  */
-export function handOverProject(store: Store, actorId: Id, spaceId: Id, toId: Id, confirm: string) {
+export async function handOverProject(
+  store: Store,
+  actorId: Id,
+  spaceId: Id,
+  toId: Id,
+  confirm: string,
+) {
   const space = store.requireMember(actorId, spaceId);
   if (space.kind !== 'project') throw new InputError('Your private space cannot be handed over.');
   if (space.ownerId !== actorId)
@@ -17,25 +23,28 @@ export function handOverProject(store: Store, actorId: Id, spaceId: Id, toId: Id
     throw new InputError(`Choose someone who is in ${space.name}.`);
   if (confirm.trim() !== space.name)
     throw new InputError(`Type ${space.name} exactly to hand it to ${to.name}.`);
-  const db = store.db;
-  // All three together, or none: a workspace always has exactly one owner.
-  db.exec('savepoint hand_over');
-  try {
-    db.prepare('update spaces set owner_id = ? where id = ?').run(toId, spaceId);
-    db.prepare(`update members set role = 'member' where space_id = ? and user_id = ?`).run(
+  // All three together, or none: a workspace always has exactly one owner. It changes hands only
+  // if it is still the actor's, so two hand-overs at once cannot both win.
+  await store.sql.transaction(async (tx) => {
+    const moved = await tx.run(
+      'update spaces set owner_id = ? where id = ? and owner_id = ?',
+      toId,
       spaceId,
       actorId,
     );
-    db.prepare(`update members set role = 'owner' where space_id = ? and user_id = ?`).run(
+    if (!moved.changes)
+      throw new AccessError(`Only the person who started ${space.name} can do that.`);
+    await tx.run(
+      `update members set role = 'member' where space_id = ? and user_id = ?`,
+      spaceId,
+      actorId,
+    );
+    await tx.run(
+      `update members set role = 'owner' where space_id = ? and user_id = ?`,
       spaceId,
       toId,
     );
-    db.exec('release hand_over');
-  } catch (error) {
-    db.exec('rollback to hand_over');
-    db.exec('release hand_over');
-    throw error;
-  }
+  });
   store.changed();
   return store.space(spaceId)!;
 }

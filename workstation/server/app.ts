@@ -540,7 +540,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        handOverProject(store, me.id, segments[1], str('userId'), str('confirm')),
+        await handOverProject(store, me.id, segments[1], str('userId'), str('confirm')),
       );
     if (segments[0] === 'projects' && segments[1] && !segments[2] && method === 'PATCH')
       return send(res, 200, await store.renameProject(me.id, segments[1], str('name')));
