@@ -36,7 +36,7 @@ async function setup() {
 
 test('hand over: the owner gives the workspace to someone in it, and becomes a member', async () => {
   const { store, dylan, maya, launch, role } = await setup();
-  const given = handOverProject(store, dylan.id, launch.id, maya.id, ' Launch ');
+  const given = await handOverProject(store, dylan.id, launch.id, maya.id, ' Launch ');
   assert.equal(given.ownerId, maya.id);
   assert.equal(role(maya.id), 'owner');
   assert.equal(role(dylan.id), 'member');
@@ -53,20 +53,35 @@ test('hand over: the owner gives the workspace to someone in it, and becomes a m
 test('hand over: only the owner, only to a person in it, and only after typing its name', async () => {
   const { store, dylan, maya, sam, launch, role } = await setup();
   const agent = store.projectAgent(launch.id)!;
-  assert.throws(
+  await assert.rejects(
     () => handOverProject(store, maya.id, launch.id, maya.id, 'Launch'),
     /Only the person/,
   );
-  assert.throws(() => handOverProject(store, sam.id, launch.id, sam.id, 'Launch'), /Not a member/);
-  assert.throws(() => handOverProject(store, dylan.id, launch.id, sam.id, 'Launch'), /who is in/);
-  assert.throws(() => handOverProject(store, dylan.id, launch.id, agent.id, 'Launch'), /who is in/);
-  assert.throws(() => handOverProject(store, dylan.id, launch.id, dylan.id, 'Launch'), /already/);
-  assert.throws(
+  await assert.rejects(
+    () => handOverProject(store, sam.id, launch.id, sam.id, 'Launch'),
+    /Not a member/,
+  );
+  await assert.rejects(
+    () => handOverProject(store, dylan.id, launch.id, sam.id, 'Launch'),
+    /who is in/,
+  );
+  await assert.rejects(
+    () => handOverProject(store, dylan.id, launch.id, agent.id, 'Launch'),
+    /who is in/,
+  );
+  await assert.rejects(
+    () => handOverProject(store, dylan.id, launch.id, dylan.id, 'Launch'),
+    /already/,
+  );
+  await assert.rejects(
     () => handOverProject(store, dylan.id, launch.id, maya.id, 'launch'),
     /Type Launch exactly to hand it to Maya/,
   );
   const personal = store.personalSpace(dylan.id)!;
-  assert.throws(() => handOverProject(store, dylan.id, personal, maya.id, 'x'), /private space/);
+  await assert.rejects(
+    () => handOverProject(store, dylan.id, personal, maya.id, 'x'),
+    /private space/,
+  );
   assert.equal(store.space(launch.id)!.ownerId, dylan.id, 'nothing changed');
   assert.equal(role(dylan.id), 'owner');
   assert.equal(role(maya.id), 'member');
@@ -96,4 +111,19 @@ test('hand over: from the app, with its own header', async () => {
   assert.equal(done.status, 200);
   assert.equal(((await done.json()) as { ownerId: string }).ownerId, maya.id);
   assert.equal(store.space(launch.id)!.ownerId, maya.id);
+});
+
+test('hand over: two at once, only one goes through', async () => {
+  const { store, dylan, maya, launch, role } = await setup();
+  const both = await Promise.allSettled([
+    handOverProject(store, dylan.id, launch.id, maya.id, 'Launch'),
+    handOverProject(store, dylan.id, launch.id, maya.id, 'Launch'),
+  ]);
+  assert.deepEqual(
+    both.map((r) => r.status),
+    ['fulfilled', 'rejected'],
+  );
+  assert.equal(store.space(launch.id)!.ownerId, maya.id);
+  assert.equal(role(maya.id), 'owner');
+  assert.equal(role(dylan.id), 'member');
 });
