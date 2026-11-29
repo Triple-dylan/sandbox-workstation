@@ -349,7 +349,7 @@ test('mcp: a seat comments on pages it can read, pinned to text, and resolves th
   assert.equal(made.data.from, 'Codex');
   assert.deepEqual(made.data.about, { pageId: plan.id, quote: 'Ship on Friday' });
   // It lands in the page's own discussion, where people see it beside the page.
-  const discussion = store.openDiscussion(maya.id, plan.id);
+  const discussion = await store.openDiscussion(maya.id, plan.id);
   assert.equal(made.data.chatId, discussion.id);
   const answer = await store.postMessage(maya.id, {
     conversationId: discussion.id,

@@ -159,7 +159,7 @@ test('api: it reads chats and finds what was sent to it', async () => {
     body: 'Draft',
     visibility: 'private',
   });
-  const hiddenTalk = store.openDiscussion(maya.id, draft.id);
+  const hiddenTalk = await store.openDiscussion(maya.id, draft.id);
   assert.ok(
     !(await get(`/spaces/${launch.id}/chats`)).body.some((c: any) => c.id === hiddenTalk.id),
   );

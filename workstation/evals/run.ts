@@ -127,7 +127,7 @@ const cases: Case[] = [
     name: 'proposes an exact edit to highlighted text',
     async run() {
       const s = await space();
-      const feed = s.store.openDiscussion(s.dylan.id, s.pricing.id);
+      const feed = await s.store.openDiscussion(s.dylan.id, s.pricing.id);
       const m = await s.store.postMessage(s.dylan.id, {
         conversationId: feed.id,
         text: 'Change this to $61 for 50 boxes.',

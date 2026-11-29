@@ -388,13 +388,13 @@ export class Mcp {
       messageId: message.id,
     };
   }
-  private whereToSuggest(seat: User, page: Resource | null, spaceId: Id, chatId: unknown) {
+  private async whereToSuggest(seat: User, page: Resource | null, spaceId: Id, chatId: unknown) {
     if (typeof chatId === 'string' && chatId) {
       const c = this.conversation(seat, chatId);
       if (c.spaceId !== spaceId) throw new ToolError('That chat is in another workspace.');
       return c;
     }
-    const c = page ? this.store.openDiscussion(seat.id, page.id) : this.general(spaceId);
+    const c = page ? await this.store.openDiscussion(seat.id, page.id) : this.general(spaceId);
     if (!c) throw new ToolError('Name a chat_id to put the suggestion in.');
     return c;
   }
@@ -655,7 +655,7 @@ export class Mcp {
           const quote = typeof args.quote === 'string' ? args.quote.trim() : '';
           if (quote && page.kind === 'doc' && !plain(page.body).includes(plain(quote)))
             throw new ToolError('That text is not on the page. Quote it exactly, from read_page.');
-          const discussion = this.store.openDiscussion(seat.id, page.id);
+          const discussion = await this.store.openDiscussion(seat.id, page.id);
           const message = await this.store.postMessage(
             seat.id,
             {
@@ -723,7 +723,7 @@ export class Mcp {
           },
           ['page_id', 'find', 'replace'],
         ),
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const page = this.page(seat, required(args, 'page_id'));
           if (page.kind !== 'doc')
             throw new ToolError('suggest_edit is for documents. Use suggest_cells for sheets.');
@@ -734,7 +734,7 @@ export class Mcp {
             throw new ToolError('That text is not in the page. Read it again and copy it exactly.');
           return this.suggest(seat, {
             spaceId: page.spaceId,
-            conversation: this.whereToSuggest(seat, page, page.spaceId, args.chat_id),
+            conversation: await this.whereToSuggest(seat, page, page.spaceId, args.chat_id),
             proposal: {
               kind: 'edit-doc',
               title: find,
@@ -759,7 +759,7 @@ export class Mcp {
           },
           ['page_id', 'changes'],
         ),
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const page = this.page(seat, required(args, 'page_id'));
           if (page.kind !== 'sheet') throw new ToolError('suggest_cells is for sheets.');
           const changes = required(args, 'changes');
@@ -767,7 +767,7 @@ export class Mcp {
             throw new ToolError('Write one change per line, like B3 = 2800.');
           return this.suggest(seat, {
             spaceId: page.spaceId,
-            conversation: this.whereToSuggest(seat, page, page.spaceId, args.chat_id),
+            conversation: await this.whereToSuggest(seat, page, page.spaceId, args.chat_id),
             proposal: { kind: 'edit-cells', title: page.title, body: changes, resourceId: page.id },
             note: text(args.note, 500),
           });
@@ -788,11 +788,11 @@ export class Mcp {
           },
           ['workspace_id', 'title', 'body'],
         ),
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const space = this.space(seat, required(args, 'workspace_id'));
           return this.suggest(seat, {
             spaceId: space.id,
-            conversation: this.whereToSuggest(seat, null, space.id, args.chat_id),
+            conversation: await this.whereToSuggest(seat, null, space.id, args.chat_id),
             proposal: {
               kind: 'create-doc',
               title: required(args, 'title').slice(0, 120),

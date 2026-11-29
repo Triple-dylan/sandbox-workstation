@@ -139,7 +139,7 @@ test('seat asks: only workspace agents, never in a DM, and only within its allow
   assert.equal((await ask(mayasAgent.id)).status, 400, "not someone's own agent");
   assert.equal((await ask(seat.agent.id)).status, 400, 'not a seat');
   assert.equal((await ask('made-up')).status, 400);
-  const dm = store.openDm(maya.id, seat.agent.id);
+  const dm = await store.openDm(maya.id, seat.agent.id);
   assert.equal((await ask(workspaceAgent.id, dm.id)).status, 400, 'not in a DM');
 
   // Two asks use 30k of its 40k; the third still goes through, and after that it is turned away.

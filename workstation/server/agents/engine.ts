@@ -222,7 +222,7 @@ export class AgentEngine {
       const where =
         agent.role === 'personal' && agent.ownerId
           ? this.store.privateChat(agent.ownerId)
-          : this.store.openDiscussion(agent.id, page.id);
+          : await this.store.openDiscussion(agent.id, page.id);
       if (!where) continue;
       const line = cellLine(w.rule);
       if (line && page.kind === 'sheet') {

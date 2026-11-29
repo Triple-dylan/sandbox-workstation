@@ -81,7 +81,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
     replyTo: said.id,
   });
   await store.toggleReaction(dylan.id, reply.id, '👍');
-  const dm = store.openDm(maya.id, dylan.id);
+  const dm = await store.openDm(maya.id, dylan.id);
   await store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi Dylan' });
   await store.postMessage(dylan.id, { conversationId: dm.id, text: 'Hi Maya, my number is 555' });
   await store.markRead(dylan.id, general.id);
@@ -122,7 +122,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   assert.equal(gone.name, DELETED_NAME);
   assert.ok(!store.profiles().some((p) => p.id === dylan.id), 'not offered as a person to be');
   await assert.rejects(() => store.createSession(dylan.id), /Unknown person/);
-  assert.throws(() => store.openDm(maya.id, dylan.id), /another person/);
+  await assert.rejects(() => store.openDm(maya.id, dylan.id), /another person/);
 
   // What Maya sees: the shared page still there as a deleted person's, her own words kept.
   const view = snap(maya.id);

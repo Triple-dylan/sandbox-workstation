@@ -319,8 +319,8 @@ export async function seedExample(store, meId: string) {
   const general = store
     .snapshot(meId, [], { id: 'x', label: 'x' })
     .conversations.find((c) => c.kind === 'channel' && c.spaceId === spaceId);
-  const launch = store.createChannel(maya.id, spaceId, 'launch');
-  const feedback = store.createChannel(jon.id, spaceId, 'beta-feedback');
+  const launch = await store.createChannel(maya.id, spaceId, 'launch');
+  const feedback = await store.createChannel(jon.id, spaceId, 'beta-feedback');
   const say = (who, conversationId, text, extra = {}) =>
     store.postMessage(who, { conversationId, text, ...extra });
   if (general) {
@@ -368,7 +368,7 @@ export async function seedExample(store, meId: string) {
   await say(maya.id, feedback.id, 'Quote we can use: "My new hire answered alone on day four."');
 
   // Comments sit beside the text they are about.
-  const feed = store.openDiscussion(jon.id, positioning.id);
+  const feed = await store.openDiscussion(jon.id, positioning.id);
   const comment = await say(
     jon.id,
     feed.id,
@@ -384,7 +384,7 @@ export async function seedExample(store, meId: string) {
     replyTo: comment.id,
   });
 
-  const dm = store.openDm(maya.id, meId);
+  const dm = await store.openDm(maya.id, meId);
   await say(
     maya.id,
     dm.id,
