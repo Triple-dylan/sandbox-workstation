@@ -77,7 +77,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi Dylan' });
   store.postMessage(dylan.id, { conversationId: dm.id, text: 'Hi Maya, my number is 555' });
   store.markRead(dylan.id, general.id);
-  store.createRoutine(dylan.id, {
+  await store.createRoutine(dylan.id, {
     agentId: store.projectAgent(launch.id)!.id,
     instruction: 'Remind me on Fridays',
     cadence: 'weekly',

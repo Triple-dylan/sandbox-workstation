@@ -60,7 +60,10 @@ export class AgentEngine {
   ) {
     this.vectors = options.embedder ? new VectorIndex(store, options.embedder) : null;
     // Routines are checked twice a minute; the clock never keeps the process alive on its own.
-    this.clock = setInterval(() => this.runDueRoutines(), 30_000);
+    this.clock = setInterval(
+      () => this.track(this.runDueRoutines().catch((error) => console.error('routines', error))),
+      30_000,
+    );
     this.clock.unref?.();
     this.store = store;
     this.runtime = runtime;
@@ -102,9 +105,9 @@ export class AgentEngine {
     }
   }
   /** Starts every routine whose time has come. Marked as run first, so a slow answer never repeats. */
-  runDueRoutines(at = new Date()) {
-    for (const routine of this.store.dueRoutines(at)) {
-      this.store.touchRoutine(routine.id, at);
+  async runDueRoutines(at = new Date()) {
+    for (const routine of await this.store.dueRoutines(at)) {
+      if (!(await this.store.claimRoutine(routine, at))) continue;
       const agent = this.store.user(routine.agentId);
       const conversation = this.store.conversation(routine.conversationId);
       if (!agent || !conversation) continue;

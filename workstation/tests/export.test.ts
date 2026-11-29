@@ -55,7 +55,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
     (c) => c.kind === 'agent-private' && c.participantIds.includes(maya.id),
   )!;
   store.postMessage(maya.id, { conversationId: mayaOwn.id, text: 'Her private ask' });
-  store.createRoutine(dylan.id, {
+  await store.createRoutine(dylan.id, {
     agentId: store.projectAgent(launch.id)!.id,
     instruction: 'Sum up Fridays',
     cadence: 'weekly',

@@ -929,7 +929,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.createRoutine(me.id, {
+        await store.createRoutine(me.id, {
           agentId: str('agentId'),
           instruction: str('instruction'),
           cadence: str('cadence'),
@@ -940,11 +940,11 @@ export function createApp(options: AppOptions) {
         }),
       );
     if (segments[0] === 'routines' && segments[1] && method === 'DELETE') {
-      store.deleteRoutine(me.id, segments[1]);
+      await store.deleteRoutine(me.id, segments[1]);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'assignments' && segments[2] === 'stop' && method === 'POST') {
-      store.stopAssignment(me.id, segments[1]);
+      await store.stopAssignment(me.id, segments[1]);
       return send(res, 200, { ok: true });
     }
     return send(res, 404, { error: 'Not found.' });
