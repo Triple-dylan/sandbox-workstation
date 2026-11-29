@@ -544,7 +544,7 @@ export async function outsideApi(
   if (webhooks && a === 'webhooks' && method === 'POST' && !b)
     return ok(webhooks.add(agent.id, bearer(request.authorization)!, input.url));
   if (webhooks && a === 'webhooks' && method === 'DELETE' && b && !c) {
-    webhooks.remove(agent.id, b);
+    await webhooks.remove(agent.id, b);
     return ok({ ok: true });
   }
   return { status: 404, data: { error: 'Not found.' } };

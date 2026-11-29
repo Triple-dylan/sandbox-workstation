@@ -141,8 +141,8 @@ test('webhooks: a failed delivery is retried; a revoked token or retired seat st
   await store.postMessage(maya.id, { conversationId: general.id, text: 'one' });
   await settle();
   assert.equal(got.length, 2, 'tried again after the 500');
-  assert.equal(webhooks.list(seat.agent.id)[0].lastStatus, 200);
-  assert.equal(webhooks.list(seat.agent.id)[0].lastError, null);
+  assert.equal((await webhooks.list(seat.agent.id))[0].lastStatus, 200);
+  assert.equal((await webhooks.list(seat.agent.id))[0].lastError, null);
   // The token that made it is revoked: it stops, even though the seat has another token.
   const spare = await seats.newToken(dylan.id, seat.agent.id, 'spare');
   const first = (await seats.seat(seat.agent.id)).tokens.find((t) => t.label === 'First token')!;
