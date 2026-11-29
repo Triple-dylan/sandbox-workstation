@@ -155,7 +155,12 @@ export class AgentEngine {
       this.scheduleMaintenance(event.resource.spaceId);
       this.consolidateSource(event.resource, event.actorId);
     }
-    if (event.type === 'resource') this.scheduleWatch(event.resource.id, event.actorId);
+    if (event.type === 'resource')
+      this.track(
+        this.scheduleWatch(event.resource.id, event.actorId).catch((error) =>
+          console.error('watch failed', error),
+        ),
+      );
   }
 
   private consolidated = new Set<Id>();
@@ -189,8 +194,8 @@ export class AgentEngine {
   }
 
   /** A watched page changed: its agents check their line once the edits settle. */
-  private scheduleWatch(resourceId: Id, actorId: Id) {
-    const watchers = this.store.watchersOf(resourceId).filter((w) => w.agentId !== actorId);
+  private async scheduleWatch(resourceId: Id, actorId: Id) {
+    const watchers = (await this.store.watchersOf(resourceId)).filter((w) => w.agentId !== actorId);
     if (!watchers.length) return;
     const key = `watch:${resourceId}`;
     clearTimeout(this.timers.get(key));
@@ -216,7 +221,7 @@ export class AgentEngine {
   private async checkWatches(resourceId: Id) {
     const page = this.store.resource(resourceId);
     if (!page) return;
-    for (const w of this.store.watchersOf(resourceId)) {
+    for (const w of await this.store.watchersOf(resourceId)) {
       const agent = this.store.user(w.agentId);
       if (!agent || agent.retired || !this.store.canReadResource(agent.id, page)) continue;
       const where =
@@ -488,7 +493,7 @@ export class AgentEngine {
       null,
       spaceId,
     );
-    for (const assignment of this.store.activeAssignments(spaceId)) {
+    for (const assignment of await this.store.activeAssignments(spaceId)) {
       if (/orientation|context|up to date/i.test(assignment.instruction)) continue;
       const conversation = this.store.conversation(assignment.conversationId);
       const assignee = this.store.user(assignment.agentId);
@@ -505,7 +510,7 @@ export class AgentEngine {
     }
   }
 
-  buildTask(
+  async buildTask(
     agent: User,
     kind: JobKind,
     request: string,
@@ -514,7 +519,7 @@ export class AgentEngine {
     trigger: Message | null,
     relay = false,
     focusOn: Id[] = [],
-  ): AgentTask {
+  ): Promise<AgentTask> {
     const space = this.store.space(spaceId)!;
     // Your agent answers from every space you're in, but keeps "About you" from your private space only.
     const spaces =
@@ -610,7 +615,7 @@ export class AgentEngine {
       .map((a) => ({ name: a.name, purpose: a.purpose ?? '' }))
       .concat(
         agent.role === 'personal'
-          ? this.teammateAgents(agent, colleagueSpace).map((a) => {
+          ? (await this.teammateAgents(agent, colleagueSpace)).map((a) => {
               const who = this.store.user(a.ownerId!)?.name ?? 'Their owner';
               return {
                 name: a.name,
@@ -628,9 +633,11 @@ export class AgentEngine {
         purpose: agent.purpose ?? '',
         approvals: agent.approvals ?? 'ask',
         instructions: agent.instructions ?? '',
-        skills: this.store
-          .skillsOf(agent.id)
-          .map((s) => ({ name: s.name, when: s.description, steps: s.body })),
+        skills: (await this.store.skillsOf(agent.id)).map((s) => ({
+          name: s.name,
+          when: s.description,
+          steps: s.body,
+        })),
       },
       spaceName: space.name,
       requester: trigger ? (this.store.user(trigger.authorId)?.name ?? null) : null,
@@ -677,7 +684,7 @@ export class AgentEngine {
           due: g.due,
           done: g.done,
         })),
-        members: this.store.membersOf(spaceId),
+        members: await this.store.membersOf(spaceId),
         pinned: resources
           .filter((r) => r.pinned && r.spaceId === spaceId)
           .slice(0, 6)
@@ -736,7 +743,7 @@ export class AgentEngine {
       runtime: this.runtime.id,
     });
     await this.store.setJob(job.id, 'running');
-    const task = this.buildTask(
+    const task = await this.buildTask(
       agent,
       kind,
       request,
@@ -909,7 +916,7 @@ export class AgentEngine {
       // A teammate's own agent is reached through the teammate: it becomes a request to them.
       const teammate =
         agent.role === 'personal'
-          ? this.teammateAgents(agent, where).find((a) => a.name.toLowerCase() === name)
+          ? (await this.teammateAgents(agent, where)).find((a) => a.name.toLowerCase() === name)
           : undefined;
       if (teammate?.ownerId)
         await this.store.createAgentRequest(agent.id, {
@@ -986,10 +993,9 @@ export class AgentEngine {
   }
 
   /** Teammates' own agents in a workspace: reachable from your agent, through the teammate. */
-  private teammateAgents(agent: User, spaceId: Id): User[] {
+  private async teammateAgents(agent: User, spaceId: Id): Promise<User[]> {
     const owner = this.store.principal(agent.id);
-    return this.store
-      .people(spaceId)
+    return (await this.store.people(spaceId))
       .filter((u) => u.id !== owner)
       .map((u) => this.store.personalAgent(u.id))
       .filter((a): a is User => !!a);

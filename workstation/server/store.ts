@@ -756,11 +756,6 @@ export class Store {
       who,
     );
   }
-  grantsOf(resourceId: Id) {
-    return this.all('select user_id from grants where resource_id = ?', resourceId).map(
-      (r) => r.user_id as Id,
-    );
-  }
   /** The owner opens a private page to one more person or agent in the same space, or closes it again. */
   async setGrant(actorId: Id, resourceId: Id, userId: Id, on: boolean) {
     const resource = this.resource(resourceId);
@@ -1021,17 +1016,19 @@ export class Store {
     return this.user(agentId)!;
   }
   /** The people in a space. */
-  people(spaceId: Id) {
-    return this.all(
+  async people(spaceId: Id) {
+    const rows = await this.sql.all(
       "select u.* from members m join users u on u.id = m.user_id where m.space_id = ? and u.kind = 'human'",
       spaceId,
-    ).map(toUser);
+    );
+    return rows.map(toUser);
   }
-  membersOf(spaceId: Id) {
-    return this.all(
+  async membersOf(spaceId: Id) {
+    const rows = await this.sql.all(
       'select u.name, u.kind from members m join users u on u.id = m.user_id where m.space_id = ?',
       spaceId,
-    ).map((r) => ({ name: r.name as string, kind: r.kind as 'human' | 'agent' }));
+    );
+    return rows.map((r) => ({ name: r.name as string, kind: r.kind as 'human' | 'agent' }));
   }
   /**
    * Your private space works like a workspace: what you bring in and say privately is the raw
@@ -1166,11 +1163,16 @@ export class Store {
     this.changed();
     return this.agentRequest(requestId)!;
   }
-  declineAgentRequest(actorId: Id, requestId: Id) {
+  async declineAgentRequest(actorId: Id, requestId: Id) {
     const r = this.agentRequest(requestId);
     if (!r || r.toUserId !== actorId) throw new AccessError('Not available.');
     if (r.status === 'sent' || r.status === 'declined') throw new InputError('Already answered.');
-    this.run("update agent_requests set status = 'declined' where id = ?", requestId);
+    // Only one answer stands: a decline after it was sent, or a second decline, changes nothing.
+    const declined = await this.sql.run(
+      "update agent_requests set status = 'declined' where id = ? and status not in ('sent', 'declined')",
+      requestId,
+    );
+    if (!declined.changes) throw new InputError('Already answered.');
     this.changed();
     return this.agentRequest(requestId)!;
   }
@@ -2356,20 +2358,22 @@ export class Store {
       (await this.sql.get('select * from assignments where id = ?', assignmentId))!,
     );
   }
-  activeAssignments(spaceId: Id) {
-    return this.all('select * from assignments where space_id = ? and active = 1', spaceId).map(
-      toAssignment,
+  async activeAssignments(spaceId: Id) {
+    const rows = await this.sql.all(
+      'select * from assignments where space_id = ? and active = 1',
+      spaceId,
     );
+    return rows.map(toAssignment);
   }
-  assignment(assignmentId: Id) {
-    const row = this.get('select * from assignments where id = ?', assignmentId);
+  async assignment(assignmentId: Id) {
+    const row = await this.sql.get('select * from assignments where id = ?', assignmentId);
     return row ? toAssignment(row) : null;
   }
   async touchAssignment(assignmentId: Id) {
     await this.sql.run('update assignments set last_run_at = ? where id = ?', now(), assignmentId);
   }
   async stopAssignment(actorId: Id, assignmentId: Id) {
-    const assignment = this.assignment(assignmentId);
+    const assignment = await this.assignment(assignmentId);
     const conversation = assignment && this.conversation(assignment.conversationId);
     if (!assignment || !conversation || !this.canReadConversation(actorId, conversation))
       throw new AccessError('Not available.');
@@ -2539,8 +2543,9 @@ export class Store {
     );
     this.changed();
   }
-  watchersOf(resourceId: Id) {
-    return this.all('select * from watches where resource_id = ?', resourceId).map((r) => ({
+  async watchersOf(resourceId: Id) {
+    const rows = await this.sql.all('select * from watches where resource_id = ?', resourceId);
+    return rows.map((r) => ({
       ...toWatch(r),
       lastState: r.last_state ? String(r.last_state) : null,
     }));
@@ -2910,11 +2915,12 @@ export class Store {
       );
     this.changed();
   }
-  skillsOf(agentId: Id) {
-    return this.all(
+  async skillsOf(agentId: Id) {
+    const rows = await this.sql.all(
       'select s.* from agent_skills a join skills s on s.id = a.skill_id where a.agent_id = ? and s.deleted = 0 order by lower(s.name)',
       agentId,
-    ).map((r) => this.toSkill(r));
+    );
+    return rows.map((r) => this.toSkill(r));
   }
 
   // ---------- goals ----------

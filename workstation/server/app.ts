@@ -917,7 +917,7 @@ export function createApp(options: AppOptions) {
       if (segments[2] === 'send')
         return send(res, 200, await store.sendAgentRequest(me.id, segments[1], str('text')));
       if (segments[2] === 'decline')
-        return send(res, 200, store.declineAgentRequest(me.id, segments[1]));
+        return send(res, 200, await store.declineAgentRequest(me.id, segments[1]));
     }
     if (segments[0] === 'approvals' && segments[1] && segments[2] === 'undo' && method === 'POST')
       return send(res, 200, await store.undoApproval(me.id, segments[1]));

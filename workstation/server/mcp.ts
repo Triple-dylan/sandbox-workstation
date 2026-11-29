@@ -453,12 +453,12 @@ export class Mcp {
         description: 'The workspaces you are a member of, with who is in each.',
         inputSchema: obj({}),
         readOnly: true,
-        run: (seat) =>
-          this.spacesOf(seat).map((s) => ({
-            id: s.id,
-            name: s.name,
-            members: this.store.membersOf(s.id),
-          })),
+        run: async (seat) => {
+          const out = [];
+          for (const s of this.spacesOf(seat))
+            out.push({ id: s.id, name: s.name, members: await this.store.membersOf(s.id) });
+          return out;
+        },
       },
       {
         name: 'list_pages',
