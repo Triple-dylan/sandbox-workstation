@@ -185,17 +185,22 @@ export function createApp(options: AppOptions) {
   }, 25_000);
   // Deleted workspaces and pages are purged for good once their grace period is over, and dead
   // invite and sign-in links are cleared out: now, then every few hours.
-  const purge = () => {
+  let purging: Promise<void> = Promise.resolve();
+  const purgeOnce = async () => {
     try {
       const afterDays = purgeAfterDays(env);
-      const purged = purgeDeletedWorkspaces(store.db, { afterDays });
+      const purged = await purgeDeletedWorkspaces(store.sql, { afterDays });
       if (purged.length) console.log(`Purged ${purged.length} deleted workspace(s).`);
-      const pages = purgeDeletedPages(store.db, { afterDays });
+      const pages = await purgeDeletedPages(store.sql, { afterDays });
       if (pages.length) console.log(`Purged ${pages.length} deleted page(s).`);
-      clearDeadLinks(store.db);
+      await clearDeadLinks(store.sql);
     } catch (error) {
       console.error('purge failed', error);
     }
+  };
+  // One purge at a time; close() waits for the one under way.
+  const purge = () => {
+    purging = purging.then(purgeOnce);
   };
   purge();
   const purgeTimer = setInterval(purge, PURGE_EVERY_MS);
@@ -360,7 +365,7 @@ export function createApp(options: AppOptions) {
         'content-disposition': `attachment; filename="my-data-${new Date().toISOString().slice(0, 10)}.json"`,
       });
     if (path === '/api/me/delete' && method === 'POST') {
-      deleteMyData(store, me.id, String((await body(req)).confirm ?? ''));
+      await deleteMyData(store, me.id, String((await body(req)).confirm ?? ''));
       for (const [stream, userId] of streams) if (userId === me.id) stream.end();
       return send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; Max-Age=0; Path=/` });
     }
@@ -1040,6 +1045,8 @@ export function createApp(options: AppOptions) {
     asks,
     mcp,
     runtime,
+    /** Waits for the purge under way, such as the one each start runs. */
+    purged: () => purging,
     async close() {
       if (closed) return;
       closed = true;
@@ -1054,6 +1061,7 @@ export function createApp(options: AppOptions) {
       await browsers.stop();
       for (const res of streams.keys()) res.end();
       await new Promise((resolve) => server.close(resolve));
+      await purging;
       store.db.close();
     },
   };

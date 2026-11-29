@@ -135,14 +135,18 @@ test('purge: a deleted workspace stays through its grace period, then everything
     filled.job.id,
   ];
   await store.deleteProject(dylan.id, launch.id, 'Launch');
-  assert.deepEqual(purgeDeletedWorkspaces(store.db), [], 'not on the day it is deleted');
+  assert.deepEqual(await purgeDeletedWorkspaces(store.sql), [], 'not on the day it is deleted');
   ago(store.db, launch.id, PURGE_AFTER_DAYS - 1);
-  assert.deepEqual(purgeDeletedWorkspaces(store.db), [], 'nor a day before the grace period ends');
+  assert.deepEqual(
+    await purgeDeletedWorkspaces(store.sql),
+    [],
+    'nor a day before the grace period ends',
+  );
   assert.ok(leftovers(store.db, [launch.id]).length > 0, 'its rows are still there');
   ago(store.db, launch.id, PURGE_AFTER_DAYS);
-  assert.deepEqual(purgeDeletedWorkspaces(store.db), [launch.id]);
+  assert.deepEqual(await purgeDeletedWorkspaces(store.sql), [launch.id]);
   assert.deepEqual(leftovers(store.db, ids), [], 'nothing anywhere still names it');
-  assert.deepEqual(purgeDeletedWorkspaces(store.db), [], 'a second run finds nothing');
+  assert.deepEqual(await purgeDeletedWorkspaces(store.sql), [], 'a second run finds nothing');
 });
 
 test('purge: workspaces still in use and everyone’s own spaces are untouched', async () => {
@@ -160,7 +164,7 @@ test('purge: workspaces still in use and everyone’s own spaces are untouched',
   await store.deleteProject(dylan.id, launch.id, 'Launch');
   ago(store.db, launch.id, PURGE_AFTER_DAYS + 5);
   const counts = tables(store.db);
-  purgeDeletedWorkspaces(store.db);
+  await purgeDeletedWorkspaces(store.sql);
   const afterCounts = tables(store.db);
   assert.ok(afterCounts.resources < counts.resources);
   const after = snap(maya.id);
@@ -184,7 +188,7 @@ test('purge: workspaces still in use and everyone’s own spaces are untouched',
   store.db
     .prepare('update spaces set created_at = ? where id = ?')
     .run(new Date(Date.now() - 400 * DAY).toISOString(), keep.id);
-  assert.deepEqual(purgeDeletedWorkspaces(store.db), []);
+  assert.deepEqual(await purgeDeletedWorkspaces(store.sql), []);
 });
 
 test('purge: the grace period comes from PURGE_AFTER_DAYS, and 0 purges straight away', async () => {
@@ -195,8 +199,8 @@ test('purge: the grace period comes from PURGE_AFTER_DAYS, and 0 purges straight
   assert.equal(purgeAfterDays({ PURGE_AFTER_DAYS: '-3' }), PURGE_AFTER_DAYS);
   const { store, dylan, launch } = await setup();
   await store.deleteProject(dylan.id, launch.id, 'Launch');
-  assert.deepEqual(purgeDeletedWorkspaces(store.db, { afterDays: 7 }), []);
-  assert.deepEqual(purgeDeletedWorkspaces(store.db, { afterDays: 0 }), [launch.id]);
+  assert.deepEqual(await purgeDeletedWorkspaces(store.sql, { afterDays: 7 }), []);
+  assert.deepEqual(await purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), [launch.id]);
 });
 
 test('purge: the server purges on start, using its environment', async () => {
@@ -211,6 +215,7 @@ test('purge: the server purges on start, using its environment', async () => {
     await first.close();
     // Ten days is inside the default grace period, so a restart keeps it.
     const second = createApp({ dbPath, staticDir: null, runtime: scriptedRuntime, env: {} });
+    await second.purged();
     assert.ok(second.store.space(launch.id));
     await second.close();
     // With a week's grace, the next start purges it.
@@ -220,6 +225,7 @@ test('purge: the server purges on start, using its environment', async () => {
       runtime: scriptedRuntime,
       env: { PURGE_AFTER_DAYS: '7' },
     });
+    await third.purged();
     assert.equal(third.store.space(launch.id), null);
     assert.ok(third.store.personalSpace(dylan.id), 'their own space stays');
     await third.close();
@@ -237,9 +243,9 @@ test('purge: a purge that fails part way leaves the workspace as it was', async 
   store.db.exec(
     `create trigger keep_space before delete on spaces begin select raise(abort, 'kept'); end`,
   );
-  assert.throws(() => purgeDeletedWorkspaces(store.db, { afterDays: 0 }), /kept/);
+  await assert.rejects(() => purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), /kept/);
   assert.equal(rows(), before, 'its pages are all still there');
   assert.ok(store.space(launch.id));
   store.db.exec('drop trigger keep_space');
-  assert.deepEqual(purgeDeletedWorkspaces(store.db, { afterDays: 0 }), [launch.id]);
+  assert.deepEqual(await purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), [launch.id]);
 });

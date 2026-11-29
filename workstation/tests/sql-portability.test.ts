@@ -17,6 +17,10 @@ const FILES = [
   'oauth.ts',
   'api.ts',
   'changes.ts',
+  'handover.ts',
+  'export.ts',
+  'erase.ts',
+  'purge.ts',
 ];
 const postgresUrl = process.env.TEST_DATABASE_URL;
 if (process.env.CI && !postgresUrl) throw new Error('CI must set TEST_DATABASE_URL');
