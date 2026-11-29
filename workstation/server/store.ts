@@ -109,6 +109,9 @@ const toUser = (r: Row): User => ({
  * On Postgres, holds the rows a transaction read until it ends, so a change worked out from them
  * is not lost to another saved meanwhile. SQLite has only one writer, so it needs nothing.
  */
+/** Marks a conversation read for someone, as of now. */
+const READ = `insert into reads (user_id, conversation_id, last_read_at) values (?, ?, ?)
+  on conflict (user_id, conversation_id) do update set last_read_at = excluded.last_read_at`;
 const lockingRead = (tx: Sql, query: string) =>
   tx.dialect === 'postgres' ? `${query} for update` : query;
 
@@ -2015,18 +2018,24 @@ export class Store {
       json(extra.read?.length ? extra.read : null),
     );
     const message = toMessage(this.get('select * from messages where id = ?', messageId)!);
-    if (actor.kind === 'human') this.markRead(actorId, conversation.id);
+    if (actor.kind === 'human') this.run(READ, actorId, conversation.id, now());
     this.changed({ type: 'message', message });
     return message;
   }
   /** Takes back something you said: only its author can, and only for a few minutes. */
-  deleteMessage(actorId: Id, messageId: Id) {
-    const row = this.get('select * from messages where id = ?', messageId);
+  async deleteMessage(actorId: Id, messageId: Id) {
+    const row = await this.sql.get('select * from messages where id = ?', messageId);
     if (!row || row.author_id !== actorId) throw new AccessError('Not available.');
-    if (Date.now() - Date.parse(row.created_at) > 10 * 60_000)
+    if (Date.now() - Date.parse(String(row.created_at)) > 10 * 60_000)
       throw new InputError('It has been up too long to take back. Reply instead.');
-    this.run('delete from reactions where message_id = ?', messageId);
-    this.run('delete from messages where id = ? or reply_to = ?', messageId, messageId);
+    await this.sql.transaction(async (tx) => {
+      await tx.run(
+        'delete from reactions where message_id in (select id from messages where id = ? or reply_to = ?)',
+        messageId,
+        messageId,
+      );
+      await tx.run('delete from messages where id = ? or reply_to = ?', messageId, messageId);
+    });
     this.changed();
   }
   messages(conversationId: Id, limit = 300) {
@@ -2048,39 +2057,37 @@ export class Store {
           : m;
       });
   }
-  toggleReaction(actorId: Id, messageId: Id, emoji: string) {
-    const row = this.get('select conversation_id from messages where id = ?', messageId);
-    const conversation = row && this.conversation(row.conversation_id);
+  /** Adds a reaction, or takes it back if they had already made it. */
+  async toggleReaction(actorId: Id, messageId: Id, emoji: string) {
+    const row = await this.sql.get('select conversation_id from messages where id = ?', messageId);
+    const conversation = row && this.conversation(String(row.conversation_id));
     if (!conversation || !this.canReadConversation(actorId, conversation))
       throw new AccessError('Not available.');
     if (!(REACTIONS as readonly string[]).includes(emoji))
       throw new InputError('Unknown reaction.');
-    const has = this.get(
-      'select 1 from reactions where message_id = ? and user_id = ? and emoji = ?',
-      messageId,
-      actorId,
-      emoji,
-    );
-    if (has)
-      this.run(
+    await this.sql.transaction(async (tx) => {
+      const taken = await tx.run(
         'delete from reactions where message_id = ? and user_id = ? and emoji = ?',
         messageId,
         actorId,
         emoji,
       );
-    else this.run('insert into reactions values (?, ?, ?)', messageId, actorId, emoji);
+      if (!taken.changes)
+        await tx.run(
+          `insert into reactions (message_id, user_id, emoji) values (?, ?, ?)
+           on conflict (message_id, user_id, emoji) do nothing`,
+          messageId,
+          actorId,
+          emoji,
+        );
+    });
     this.changed();
   }
-  markRead(userId: Id, conversationId: Id) {
+  async markRead(userId: Id, conversationId: Id) {
     const conversation = this.conversation(conversationId);
     if (!conversation || !this.canReadConversation(userId, conversation))
       throw new AccessError('Not available.');
-    this.run(
-      'insert into reads values (?, ?, ?) on conflict (user_id, conversation_id) do update set last_read_at = excluded.last_read_at',
-      userId,
-      conversationId,
-      now(),
-    );
+    await this.sql.run(READ, userId, conversationId, now());
   }
 
   // ---------- agent work ----------

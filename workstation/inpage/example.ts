@@ -338,8 +338,8 @@ export async function seedExample(store, meId: string) {
     launch.id,
     'Positioning is locked. The one line is in the doc; please use it as written.',
   );
-  store.toggleReaction(jon.id, first.id, '✅');
-  store.toggleReaction(meId, first.id, '✅');
+  await store.toggleReaction(jon.id, first.id, '✅');
+  await store.toggleReaction(meId, first.id, '✅');
   say(jon.id, launch.id, 'Does "days, not weeks" hold for teams over 50?', { replyTo: first.id });
   say(maya.id, launch.id, 'Beta data is 10 to 50 only. I will keep the claim scoped to that.', {
     replyTo: first.id,
@@ -352,7 +352,7 @@ export async function seedExample(store, meId: string) {
       embed: { resourceId: channels.id, from: 3, to: 5 },
     },
   );
-  store.toggleReaction(maya.id, spend.id, '👀');
+  await store.toggleReaction(maya.id, spend.id, '👀');
   say(
     jon.id,
     feedback.id,
