@@ -325,7 +325,7 @@ export async function seedExample(store, meId: string) {
     store.postMessage(who, { conversationId, text, ...extra });
   if (general) {
     store.setPin(meId, general.id, board.id, true);
-    say(
+    await say(
       jon.id,
       general.id,
       'Suggested replies and handoff notes are feature complete. Queue view goes to design review Tuesday.',
@@ -333,18 +333,25 @@ export async function seedExample(store, meId: string) {
   }
   store.setPin(maya.id, launch.id, positioning.id, true);
   store.setPin(meId, launch.id, channels.id, true);
-  const first = say(
+  const first = await say(
     maya.id,
     launch.id,
     'Positioning is locked. The one line is in the doc; please use it as written.',
   );
   await store.toggleReaction(jon.id, first.id, '✅');
   await store.toggleReaction(meId, first.id, '✅');
-  say(jon.id, launch.id, 'Does "days, not weeks" hold for teams over 50?', { replyTo: first.id });
-  say(maya.id, launch.id, 'Beta data is 10 to 50 only. I will keep the claim scoped to that.', {
+  await say(jon.id, launch.id, 'Does "days, not weeks" hold for teams over 50?', {
     replyTo: first.id,
   });
-  const spend = say(
+  await say(
+    maya.id,
+    launch.id,
+    'Beta data is 10 to 50 only. I will keep the claim scoped to that.',
+    {
+      replyTo: first.id,
+    },
+  );
+  const spend = await say(
     meId,
     launch.id,
     'Paid social is most of the budget for the fewest signups per dollar. Worth a second look.',
@@ -353,16 +360,16 @@ export async function seedExample(store, meId: string) {
     },
   );
   await store.toggleReaction(maya.id, spend.id, '👀');
-  say(
+  await say(
     jon.id,
     feedback.id,
     'Three beta teams asked for suggested replies in their second language.',
   );
-  say(maya.id, feedback.id, 'Quote we can use: "My new hire answered alone on day four."');
+  await say(maya.id, feedback.id, 'Quote we can use: "My new hire answered alone on day four."');
 
   // Comments sit beside the text they are about.
   const feed = store.openDiscussion(jon.id, positioning.id);
-  const comment = say(
+  const comment = await say(
     jon.id,
     feed.id,
     'Can we say "in under a week"? Days is vague next to the 19 to 6 number.',
@@ -373,10 +380,14 @@ export async function seedExample(store, meId: string) {
       },
     },
   );
-  say(maya.id, feed.id, 'I like the rhythm of the current line, but open to it. Dylan?', {
+  await say(maya.id, feed.id, 'I like the rhythm of the current line, but open to it. Dylan?', {
     replyTo: comment.id,
   });
 
   const dm = store.openDm(maya.id, meId);
-  say(maya.id, dm.id, 'Can you settle the Team price before Thursday? The deck is waiting on it.');
+  await say(
+    maya.id,
+    dm.id,
+    'Can you settle the Team price before Thursday? The deck is waiting on it.',
+  );
 }

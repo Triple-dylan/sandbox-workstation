@@ -45,7 +45,7 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
   assert.deepEqual(start.body.changes, [], 'with no cursor it starts now');
   await tick();
 
-  const hello = store.postMessage(maya.id, { conversationId: general.id, text: 'Morning' });
+  const hello = await store.postMessage(maya.id, { conversationId: general.id, text: 'Morning' });
   await tick();
   const plan = await store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'a' });
   await tick();
@@ -56,11 +56,11 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
     body: 's',
     visibility: 'private',
   });
-  store.postMessage(sam.id, { conversationId: elsewhere.id, text: 'not yours' });
+  await store.postMessage(sam.id, { conversationId: elsewhere.id, text: 'not yours' });
   await store.createResource(sam.id, { spaceId: other.id, kind: 'doc', body: 'x' });
   const dm = store.openDm(maya.id, seat.agent.id);
   await tick();
-  const direct = store.postMessage(maya.id, { conversationId: dm.id, text: 'Just you' });
+  const direct = await store.postMessage(maya.id, { conversationId: dm.id, text: 'Just you' });
 
   const first = await get(`/changes?cursor=${start.body.cursor}`);
   const summary = first.body.changes.map((c: any) => [c.type, c.message?.id ?? c.page?.id]);
@@ -98,7 +98,7 @@ test('changes: small pages page through everything without gaps, even at the sam
   const since = new Date(Date.now() - 1000).toISOString();
   const sent = [];
   for (let i = 0; i < 7; i++)
-    sent.push(store.postMessage(maya.id, { conversationId: general.id, text: `m${i}` }).id);
+    sent.push((await store.postMessage(maya.id, { conversationId: general.id, text: `m${i}` })).id);
   const got: string[] = [];
   let page = await get(`/changes?since=${encodeURIComponent(since)}&limit=2`);
   for (let i = 0; i < 20; i++) {

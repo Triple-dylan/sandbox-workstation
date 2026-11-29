@@ -40,7 +40,7 @@ async function setup() {
 
 test('api writes: it speaks in chats as itself, never in ones it cannot read', async () => {
   const { store, maya, launch, seat, snap, general, call } = await setup();
-  const ask = store.postMessage(maya.id, {
+  const ask = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Hermes summarise the plan?',
     addressedTo: seat.agent.id,

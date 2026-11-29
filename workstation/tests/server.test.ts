@@ -86,11 +86,11 @@ test('privacy: private notes, project membership and DMs are only visible to the
   );
 
   const dm = store.openDm(dylan.id, maya.id);
-  store.postMessage(dylan.id, { conversationId: dm.id, text: 'Lunch?' });
+  await store.postMessage(dylan.id, { conversationId: dm.id, text: 'Lunch?' });
   assert.equal(store.openDm(maya.id, dylan.id).id, dm.id);
   assert.ok(snap(maya.id).messages.some((m) => m.text === 'Lunch?'));
   assert.ok(!snap(sam.id).messages.some((m) => m.text === 'Lunch?'));
-  assert.throws(
+  await assert.rejects(
     () => store.postMessage(sam.id, { conversationId: dm.id, text: 'hi' }),
     /Not available/,
   );
@@ -99,7 +99,7 @@ test('privacy: private notes, project membership and DMs are only visible to the
 
 test('situation 1: a workspace instruction runs a job and proposes shared work for approval', async () => {
   const { app, store, engine, dylan, maya, general, agent, snap } = setup();
-  const ask = store.postMessage(dylan.id, {
+  const ask = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'Create a doc called Launch brief',
     addressedTo: agent.id,
@@ -214,7 +214,7 @@ test('situation 2: a private ask is answered privately using what the asker can 
     body: 'Pricing experiment: tiered plans',
   });
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'find pricing' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'find pricing' });
   await engine.idle();
   const reply = snap(dylan.id)
     .messages.filter((m) => m.conversationId === mine.id)
@@ -234,7 +234,7 @@ test('situation 4: discussing selected work anchors to the resource and respects
   });
   const discussion = store.openDiscussion(dylan.id, note.id);
   assert.equal(store.openDiscussion(maya.id, note.id).id, discussion.id);
-  store.postMessage(maya.id, {
+  await store.postMessage(maya.id, {
     conversationId: discussion.id,
     text: 'Friday is tight',
     anchor: { resourceId: note.id, quote: 'Ship on Friday' },
@@ -248,7 +248,7 @@ test('situation 4: discussing selected work anchors to the resource and respects
     body: 'mine',
     visibility: 'private',
   });
-  assert.throws(
+  await assert.rejects(
     () =>
       store.postMessage(dylan.id, {
         conversationId: general.id,
@@ -262,7 +262,7 @@ test('situation 4: discussing selected work anchors to the resource and respects
 
 test('situation 5: delegating ongoing work creates an assignment that keeps context current', async () => {
   const { app, store, engine, dylan, maya, project, general, agent, snap } = setup();
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'Keep the orientation up to date',
     addressedTo: agent.id,
@@ -273,11 +273,14 @@ test('situation 5: delegating ongoing work creates an assignment that keeps cont
   const assignment = view.assignments.find((a) => a.agentId === agent.id)!;
   assert.ok(assignment.active);
   assert.ok(view.messages.some((m) => m.authorId === agent.id && /On it/.test(m.text)));
-  const decision = store.postMessage(maya.id, {
+  const decision = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: 'Launch in March',
   });
-  store.postMessage(maya.id, { conversationId: general.id, text: 'We decided on blue, I think' });
+  await store.postMessage(maya.id, {
+    conversationId: general.id,
+    text: 'We decided on blue, I think',
+  });
   await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sheet',
@@ -318,14 +321,20 @@ test('unsolicited replies: the project agent may chip in on a relevant question,
     title: 'Pricing research',
     body: 'Tiers',
   });
-  store.postMessage(maya.id, { conversationId: general.id, text: 'Where did we land on pricing?' });
+  await store.postMessage(maya.id, {
+    conversationId: general.id,
+    text: 'Where did we land on pricing?',
+  });
   await engine.idle();
   // Its introduction when the workspace was made is not an answer; only answers carry a job.
   const answers = () => snap(dylan.id).messages.filter((m) => m.authorId === agent.id && m.jobId);
   const proactive = answers();
   assert.equal(proactive.length, 1);
   assert.match(proactive[0].text, /Pricing research/);
-  store.postMessage(maya.id, { conversationId: general.id, text: 'And the pricing deadline?' });
+  await store.postMessage(maya.id, {
+    conversationId: general.id,
+    text: 'And the pricing deadline?',
+  });
   await engine.idle();
   assert.equal(answers().length, 1, 'cooldown holds');
   await app.close();
@@ -355,7 +364,7 @@ test('openai runtime: parses replies, records usage and says so past the daily b
   });
   const { app, store, engine, dylan, snap } = setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
   await engine.idle();
   let last = snap(dylan.id)
     .messages.filter((m) => m.conversationId === mine.id)
@@ -371,7 +380,7 @@ test('openai runtime: parses replies, records usage and says so past the daily b
   // Your agent also keeps "About you" after a private chat, which is a second call.
   const before = calls.length;
   usage = 1000;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'summarize' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'summarize' });
   await engine.idle();
   last = snap(dylan.id)
     .messages.filter((m) => m.conversationId === mine.id)
@@ -483,7 +492,7 @@ test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, label
       .at(-1)!;
 
   // OpenAI turns every try away: Sonnet answers through Nous, and the reply says who answered.
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
   await engine.idle();
   assert.equal(lastReply().text, 'From Sonnet');
   assert.equal(lastReply().runtime, 'nous');
@@ -503,7 +512,7 @@ test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, label
   openaiDown = false;
   sent.length = 0;
   fallbackUse.length = 0;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'and now?' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'and now?' });
   await engine.idle();
   assert.equal(lastReply().text, 'From OpenAI');
   assert.equal(lastReply().runtime, 'openai');
@@ -539,7 +548,7 @@ test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, label
 test('no key: agents are not connected, say so, and nothing answers in their place', async () => {
   const { store, engine, dylan, snap } = setup(selectRuntime({}, null!));
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
   await engine.idle();
   const replies = snap(dylan.id).messages.filter(
     (m) => m.conversationId === mine.id && m.authorId !== dylan.id,
@@ -614,7 +623,7 @@ test('roster: project agents are shared, personal agents stay with their owner, 
 
 test('an agent asked for in conversation joins the roster only after a person approves it', async () => {
   const { store, engine, dylan, project, general, agent, snap } = setup();
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'create an agent called Courier to track deliveries',
     addressedTo: agent.id,
@@ -655,7 +664,7 @@ test('pins point at a message; a pin of a private conversation never becomes sha
     kind: 'canvas',
     body: '',
   });
-  const said = store.postMessage(maya.id, {
+  const said = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: 'Deposit due Friday',
   });
@@ -669,7 +678,7 @@ test('pins point at a message; a pin of a private conversation never becomes sha
   assert.equal(JSON.parse(pin.body).quote, 'Deposit due Friday');
   // A direct message pinned onto a shared canvas stays visible to its pinner only.
   const dm = store.openDm(maya.id, dylan.id);
-  const whisper = store.postMessage(maya.id, { conversationId: dm.id, text: 'between us' });
+  const whisper = await store.postMessage(maya.id, { conversationId: dm.id, text: 'between us' });
   const privatePin = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'pin',
@@ -896,13 +905,13 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
   assert.throws(() => store.setPin(dylan.id, general.id, secret.id, true), /shared/);
   assert.throws(() => store.setPin(sam.id, general.id, sheet.id, true), /Not available/);
   // Part of a page inside a message; never a private page in a shared conversation.
-  const said = store.postMessage(dylan.id, {
+  const said = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'Rows here',
     embed: { resourceId: sheet.id, from: 0, to: 1 },
   });
   assert.deepEqual(said.embed, { resourceId: sheet.id, from: 0, to: 1 });
-  assert.throws(
+  await assert.rejects(
     () =>
       store.postMessage(dylan.id, {
         conversationId: general.id,
@@ -943,7 +952,7 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
     body: '# Shortlist\n\nPaperie costs $58 for 50 boxes.',
   });
   const feed = store.openDiscussion(dylan.id, page.id);
-  const comment = store.postMessage(dylan.id, {
+  const comment = await store.postMessage(dylan.id, {
     conversationId: feed.id,
     text: 'replace this with: Paperie costs $61 for 50 boxes.',
     addressedTo: agent.id,
@@ -962,7 +971,7 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
   store.resolveMessage(maya.id, comment.id, true);
   assert.equal(snap(dylan.id).messages.find((m) => m.id === comment.id)!.resolved, true);
   // If the text has moved on, the suggestion says so instead of guessing.
-  const again = store.postMessage(dylan.id, {
+  const again = await store.postMessage(dylan.id, {
     conversationId: feed.id,
     text: 'replace this with: $70',
     addressedTo: agent.id,
@@ -1006,9 +1015,9 @@ test('your own agent: answers from what you are looking at, hands work on, and k
     title: 'Shortlist',
     body: 'Paperie $58. Boxwell $74.',
   });
-  store.postMessage(maya.id, { conversationId: general.id, text: 'We decided on Paperie' });
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'We decided on Paperie' });
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'what is this page',
     context: { resourceIds: [page.id], spaceId: project.id, conversationIds: [general.id] },
@@ -1026,7 +1035,7 @@ test('your own agent: answers from what you are looking at, hands work on, and k
     [page.id],
   );
 
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'compare the vendors',
     context: { resourceIds: [page.id], spaceId: project.id },
@@ -1126,7 +1135,7 @@ test('skills: written once, given to agents, shared ones stay with their space',
     /Not available/,
   );
   // The agent is told its skills when it works.
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'draft it',
     addressedTo: agent.id,
@@ -1140,7 +1149,7 @@ test('skills: written once, given to agents, shared ones stay with their space',
     },
   ]);
   // An agent can propose a skill for itself; a person says yes.
-  const ask = store.postMessage(dylan.id, {
+  const ask = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'remember how to check prices',
     addressedTo: agent.id,
@@ -1200,7 +1209,7 @@ test('retrieval and caching: the right passage is found, and a repeated question
   });
   const ask = (text: string) =>
     store.postMessage(dylan.id, { conversationId: general.id, text, addressedTo: agent.id });
-  ask('how long do refunds take');
+  await ask('how long do refunds take');
   await engine.idle();
   const first = seen.at(-1);
   assert.match(
@@ -1211,17 +1220,17 @@ test('retrieval and caching: the right passage is found, and a repeated question
   assert.equal(first.context.passages[0].title, 'Long notes');
   assert.ok(first.context.resources.every((r: any) => r.excerpt.length <= 140));
   // The same question again: answered from the cache, no second model call.
-  ask('how long do refunds take');
+  await ask('how long do refunds take');
   await engine.idle();
   assert.equal(calls, 1);
   assert.equal(engine.answers.hits, 1);
   // Unchanged pages are not split again.
   assert.ok(engine.retriever.hits > 0);
   // When a page the answer could depend on changes, the cache no longer applies.
-  ask('what is the team price');
+  await ask('what is the team price');
   await engine.idle();
   await store.setCell(dylan.id, pricing.id, 1, 1, '35');
-  ask('what is the team price');
+  await ask('what is the team price');
   await engine.idle();
   assert.equal(calls, 3);
   assert.match(seen.at(-1).context.passages[0].text, /35/);
@@ -1304,7 +1313,7 @@ test('agent activity: teammates see that an agent is working and where, never wh
   assert.equal(prime.instructions, '');
   assert.ok(!snap(sam.id).users.some((u) => u.id === prime.id));
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'rewrite the secret part',
     context: { resourceIds: [page.id], spaceId: project.id },
@@ -1324,7 +1333,7 @@ test('agent activity: teammates see that an agent is working and where, never wh
   await engine.idle();
   assert.equal(snap(maya.id).activity.length, 0);
   // Working on a page the teammate cannot open shows the work, not the page.
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'again',
     context: { resourceIds: [secret.id], spaceId: project.id },
@@ -1370,9 +1379,9 @@ test('the bar can put a question to one of the space agents privately', async ()
   };
   const { store, engine, dylan, maya, project, agent, snap } = setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'earlier, private' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'earlier, private' });
   await engine.idle();
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'compare the vendors',
     context: { resourceIds: [], spaceId: project.id, handTo: agent.id },
@@ -1389,7 +1398,7 @@ test('the bar can put a question to one of the space agents privately', async ()
   assert.ok(!snap(maya.id).messages.some((m) => m.text === 'from Launch agent'));
   // Someone else's agent, or an agent of a space you are not in, cannot be reached this way.
   const other = store.createProject(maya.id, 'Other');
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'hello',
     context: { resourceIds: [], spaceId: project.id, handTo: store.projectAgent(other.id)!.id },
@@ -1414,7 +1423,7 @@ test('a space agent asked from the bar says so when it fails, instead of going s
   };
   const { store, engine, dylan, project, agent, snap } = setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'anything',
     context: { resourceIds: [], spaceId: project.id, handTo: agent.id },
@@ -1518,7 +1527,11 @@ test('agent guardrails: daily allowances per person and per space, and a per-min
     text: string,
     addressedTo?: string,
   ) => {
-    s.store.postMessage(who, { conversationId, text, ...(addressedTo ? { addressedTo } : {}) });
+    await s.store.postMessage(who, {
+      conversationId,
+      text,
+      ...(addressedTo ? { addressedTo } : {}),
+    });
     await s.engine.idle();
     return s
       .snap(who)
@@ -1632,7 +1645,7 @@ test("meaning search: finds a page by what it means, embeds each page once until
     .snapshot(dylan.id, [], { id: 'fake-model', label: 'Fake model' })
     .conversations.find((c) => c.kind === 'agent-private')!;
   const ask = async (text: string) => {
-    store.postMessage(dylan.id, { conversationId: mine.id, text });
+    await store.postMessage(dylan.id, { conversationId: mine.id, text });
     await engine.idle();
     return seen.at(-1)!.context.passages.map((p) => p.title);
   };
@@ -1677,7 +1690,7 @@ test('answer checks: a fixable mistake gets one retry with the problem spelled o
   });
   const feed = store.openDiscussion(dylan.id, page.id);
   const ask = async (text: string) => {
-    const m = store.postMessage(dylan.id, {
+    const m = await store.postMessage(dylan.id, {
       conversationId: feed.id,
       text,
       addressedTo: agent.id,
@@ -2060,12 +2073,12 @@ test('sharing from your agent: it says whose agent said it, keeps only sources o
     body: 'private',
     visibility: 'private',
   });
-  const answer = store.postMessage(
+  const answer = await store.postMessage(
     myAgent.id,
     { conversationId: mine.id, text: 'Boxes went up to $61.' },
     { sourceIds: [brief.id, notes.id] },
   );
-  const shared = store.postMessage(dylan.id, {
+  const shared = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'Boxes went up to $61.',
     sharedFrom: answer.id,
@@ -2075,17 +2088,17 @@ test('sharing from your agent: it says whose agent said it, keeps only sources o
   const seen = snap(maya.id).messages.find((m) => m.id === shared.id)!;
   assert.equal(seen.sharedFrom?.agentId, myAgent.id);
   // Only your own private conversation can be shared from, and only by you.
-  assert.throws(() =>
+  await assert.rejects(() =>
     store.postMessage(maya.id, { conversationId: general.id, text: 'x', sharedFrom: answer.id }),
   );
   const dm = store.openDm(dylan.id, sam.id);
-  assert.throws(() =>
+  await assert.rejects(() =>
     store.postMessage(dylan.id, { conversationId: general.id, text: 'x', sharedFrom: shared.id }),
   );
   assert.ok(dm);
   // Taken back: gone for everyone. Nobody else can take it back.
   await assert.rejects(() => store.deleteMessage(maya.id, shared.id));
-  const reply = store.postMessage(maya.id, {
+  const reply = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: 'Noted',
     replyTo: shared.id,
@@ -2114,7 +2127,7 @@ test('stopping your agent mid-answer: nothing is said or changed, and only peopl
   };
   const { store, engine, dylan, maya, snap } = setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'take your time' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'take your time' });
   await new Promise((r) => setTimeout(r, 20));
   const job = snap(dylan.id).jobs.find(
     (j) => j.conversationId === mine.id && j.status === 'running',
@@ -2140,9 +2153,12 @@ test('a message marked decided reaches the agent as settled', async () => {
     },
   };
   const { store, engine, dylan, general, agent } = setup(runtime);
-  const price = store.postMessage(dylan.id, { conversationId: general.id, text: 'Team is $32.' });
+  const price = await store.postMessage(dylan.id, {
+    conversationId: general.id,
+    text: 'Team is $32.',
+  });
   store.resolveMessage(dylan.id, price.id, true);
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'what did we decide?',
     addressedTo: agent.id,
@@ -2169,14 +2185,22 @@ test('pinned pages: every agent in the space reads them in full, and unpinning t
     body: 'Always write "Sandbox" with a capital S.',
   });
   assert.equal((await store.updateResource(dylan.id, rules.id, { pinned: true })).pinned, true);
-  store.postMessage(dylan.id, { conversationId: general.id, text: 'hi', addressedTo: agent.id });
+  await store.postMessage(dylan.id, {
+    conversationId: general.id,
+    text: 'hi',
+    addressedTo: agent.id,
+  });
   await engine.idle();
   assert.deepEqual(
     seen.at(-1).context.pinned.map((p: any) => p.body),
     ['Always write "Sandbox" with a capital S.'],
   );
   await store.updateResource(dylan.id, rules.id, { pinned: false });
-  store.postMessage(dylan.id, { conversationId: general.id, text: 'again', addressedTo: agent.id });
+  await store.postMessage(dylan.id, {
+    conversationId: general.id,
+    text: 'again',
+    addressedTo: agent.id,
+  });
   await engine.idle();
   assert.deepEqual(seen.at(-1).context.pinned, []);
 });
@@ -2201,7 +2225,7 @@ test('sheet ranges: the agent gets the chosen cells as a table with column names
     }),
   });
   const range = { top: 1, left: 0, bottom: 3, right: 1 };
-  const message = store.postMessage(dylan.id, {
+  const message = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'pivot this by region',
     addressedTo: agent.id,
@@ -2255,7 +2279,7 @@ test('sheet ops: an agent asks for a pivot of the chosen cells; code writes it; 
     title: 'Sales',
     body: JSON.stringify({ rows }),
   });
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'pivot this by region',
     addressedTo: agent.id,
@@ -2333,7 +2357,7 @@ test('sheet ops: a suggested filter is set for everyone when kept, and undo clea
       ],
     }),
   });
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'north only',
     addressedTo: agent.id,
@@ -2375,7 +2399,7 @@ test('sheet changes: an agent proposes cells by sheet title, a person applies th
       ],
     }),
   });
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'cut travel to 2800',
     addressedTo: agent.id,
@@ -2428,19 +2452,22 @@ test('talking to agents: follow-ups reach them untagged, the workspace agent int
     /keeps its own agent/,
   );
 
-  const q = store.postMessage(dylan.id, {
+  const q = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'change the budget',
     addressedTo: agent.id,
   });
   await engine.idle();
   // Answering its question in the channel, untagged, reaches it.
-  const answer = store.postMessage(dylan.id, { conversationId: general.id, text: 'the Q1 one' });
+  const answer = await store.postMessage(dylan.id, {
+    conversationId: general.id,
+    text: 'the Q1 one',
+  });
   assert.equal(answer.addressedTo, agent.id);
   await engine.idle();
   assert.deepEqual(asked, ['change the budget', 'the Q1 one']);
   // So does a reply in its thread.
-  const inThread = store.postMessage(dylan.id, {
+  const inThread = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'and travel too',
     replyTo: q.id,
@@ -2449,7 +2476,8 @@ test('talking to agents: follow-ups reach them untagged, the workspace agent int
   await engine.idle();
   // Someone else talking, or a statement after an agent that asked nothing, stays between people.
   assert.equal(
-    store.postMessage(maya.id, { conversationId: general.id, text: 'morning all' }).addressedTo,
+    (await store.postMessage(maya.id, { conversationId: general.id, text: 'morning all' }))
+      .addressedTo,
     null,
   );
   void project;
@@ -2478,7 +2506,7 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
   });
 
   // The workspace agent brings in Finance; Finance's answer says who asked it and what.
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'how is the budget?',
     addressedTo: agent.id,
@@ -2490,7 +2518,7 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
   // Dylan's agent asks Maya's agent: it becomes a request to Maya, not a reply from her agent.
   const mine = store.privateChat(dylan.id)!;
   const mayaAgent = store.personalAgent(maya.id)!;
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'what did the vendor quote for travel?',
     context: { resourceIds: [], spaceId: project.id, conversationIds: [], handTo: mayaAgent.id },
@@ -2503,13 +2531,16 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
     !snap(dylan.id).messages.some((m) => m.authorId === mayaAgent.id),
     'nothing from Maya’s agent yet',
   );
-  assert.throws(() => store.sendAgentRequest(dylan.id, request.id, 'sneaky'), /Not available/);
+  await assert.rejects(
+    () => store.sendAgentRequest(dylan.id, request.id, 'sneaky'),
+    /Not available/,
+  );
 
   // Maya has her agent draft it, in her own conversation, then sends it as she chooses.
-  store.draftAgentRequest(maya.id, request.id);
+  await store.draftAgentRequest(maya.id, request.id);
   await engine.idle();
   assert.equal(store.agentRequest(request.id)!.status, 'drafting');
-  store.sendAgentRequest(maya.id, request.id, 'The vendor quoted $2,100.');
+  await store.sendAgentRequest(maya.id, request.id, 'The vendor quoted $2,100.');
   const arrived = snap(dylan.id).messages.find(
     (m) => m.conversationId === mine.id && m.authorId === mayaAgent.id,
   )!;
@@ -2558,13 +2589,13 @@ test('your private chat: answers say what they read, offer replies to tap, and a
       text,
       context: { resourceIds: [sheet.id], conversationIds: [general.id], spaceId: project.id },
     });
-  askMine('can travel come down?');
+  await askMine('can travel come down?');
   await engine.idle();
   const first = store.messages(mine.id, 10).at(-1)!;
   assert.deepEqual(first.replies, ['Yes, apply it', 'Make it 3,800']);
   assert.deepEqual(first.read, ['Q1 Budget', '#general', 'About you']);
 
-  askMine('make it 3,800 instead');
+  await askMine('make it 3,800 instead');
   await engine.idle();
   assert.equal(seen.at(-1), 'B3 = 2800', 'the follow-up sees the draft it is changing');
   const drafts = snap(dylan.id)
@@ -2650,7 +2681,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
   // "Small fixes without asking": made at once, and undone by a person.
   store.updateAgent(dylan.id, agent.id, { approvals: 'small' });
   const general = snap(dylan.id).conversations.find((c) => c.kind === 'channel')!;
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'set travel to 3000',
     addressedTo: agent.id,
@@ -2683,7 +2714,7 @@ test('a workspace agent can be talked to one to one: it answers in that chat wit
   const { store, engine, dylan, sam, agent } = setup(runtime);
   const chat = store.openDm(dylan.id, agent.id);
   assert.equal(store.openDm(dylan.id, agent.id).id, chat.id, 'the same chat comes back');
-  store.postMessage(dylan.id, { conversationId: chat.id, text: 'what is due this week?' });
+  await store.postMessage(dylan.id, { conversationId: chat.id, text: 'what is due this week?' });
   await engine.idle();
   const answer = store.messages(chat.id, 10).at(-1)!;
   assert.equal(answer.authorId, agent.id);
@@ -2723,7 +2754,7 @@ test('workspaces: the owner renames, removes people and deletes; anyone else can
   assert.ok(!gone.spaces.some((x) => x.id === project.id));
   assert.ok(!gone.resources.some((r) => r.id === budget.id));
   assert.ok(!gone.conversations.some((c) => c.id === general.id));
-  assert.throws(() =>
+  await assert.rejects(() =>
     store.postMessage(sam.id, { conversationId: general.id, text: 'still here?' }),
   );
 
@@ -2781,7 +2812,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
     body: 'Keep travel under 3,000.',
   });
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
-  store.postMessage(dylan.id, { conversationId: mine.id, text: 'I prefer short replies' });
+  await store.postMessage(dylan.id, { conversationId: mine.id, text: 'I prefer short replies' });
   await engine.idle();
   const upkeep = tasks.find((t) => t.kind === 'maintenance' && t.agent.role === 'personal')!;
   assert.ok(upkeep, 'your agent keeps your private space, as a workspace agent keeps its own');
@@ -2797,7 +2828,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
   assert.match(store.resource(about.id)!.body, /Prefers short replies/);
 
   // Asked privately while in the workspace: it brings what it keeps about you.
-  store.postMessage(dylan.id, {
+  await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'what should I do next',
     context: { spaceId: project.id, resourceIds: [], conversationIds: [general.id] },
@@ -2807,7 +2838,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
   assert.equal(asked.spaceName, 'Launch');
   assert.match(asked.context.aboutYou ?? '', /Prefers short replies/);
   // The workspace's agent, asked in the open, never gets it.
-  store.postMessage(maya.id, {
+  await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Launch agent what is the plan',
     addressedTo: store.projectAgent(project.id)!.id,

@@ -145,7 +145,7 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
   const { store, seats, engine, dylan, maya, launch, general, snap } = setup(counting);
   const grok = seats.create(dylan.id, { name: 'Grok', spaceId: launch.id }).seat.agent;
   assert.ok(store.addressableAgents(maya.id, general).some((a) => a.id === grok.id));
-  store.postMessage(maya.id, {
+  await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Grok what changed today?',
     addressedTo: grok.id,
@@ -161,7 +161,10 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
     'no job runs as the seat',
   );
   // The seat writes as itself, where it is a member.
-  const reply = store.postMessage(grok.id, { conversationId: general.id, text: 'Two merges.' });
+  const reply = await store.postMessage(grok.id, {
+    conversationId: general.id,
+    text: 'Two merges.',
+  });
   assert.equal(reply.authorId, grok.id);
 });
 

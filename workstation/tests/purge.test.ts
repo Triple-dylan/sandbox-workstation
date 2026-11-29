@@ -55,7 +55,10 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
     visibility: 'private',
   });
   store.setGrant(maya.id, draft.id, dylan.id, true);
-  const message = store.postMessage(maya.id, { conversationId: general.id, text: 'Looks good' });
+  const message = await store.postMessage(maya.id, {
+    conversationId: general.id,
+    text: 'Looks good',
+  });
   await store.toggleReaction(dylan.id, message.id, '👍');
   await store.markRead(dylan.id, general.id);
   store.setPin(dylan.id, general.id, page.id, true);
@@ -63,7 +66,7 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
   store.openDiscussion(dylan.id, page.id);
   const agent = store.projectAgent(spaceId)!;
   const dm = store.openDm(maya.id, agent.id);
-  store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi agent' });
+  await store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi agent' });
   const skill = await store.createSkill(dylan.id, { spaceId, name: 'Weekly notes' });
   await store.setAgentSkill(dylan.id, agent.id, skill.id, true);
   await store.setWatch(dylan.id, agent.id, page.id, 'when it changes');

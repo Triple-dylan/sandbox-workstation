@@ -329,7 +329,7 @@ export class OutsideAgent {
     const asked = input.ask !== undefined && input.ask !== null && input.ask !== '';
     if (asked && !asks) throw new InputError("Asking Sandbox's agents is not available here.");
     const agent = asked ? await asks!.check(this.agent, chat, input.ask) : null;
-    const message = this.store.postMessage(this.agent.id, {
+    const message = await this.store.postMessage(this.agent.id, {
       conversationId: chat.id,
       text: typeof input.text === 'string' ? input.text : '',
       replyTo: typeof input.replyTo === 'string' && input.replyTo ? input.replyTo : null,

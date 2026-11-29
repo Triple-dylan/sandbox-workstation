@@ -75,7 +75,7 @@ const cases: Case[] = [
     name: 'answers from the page, with the right number and source',
     async run() {
       const s = await space();
-      const m = s.store.postMessage(s.dylan.id, {
+      const m = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'How much is the Team plan?',
         addressedTo: s.agent.id,
@@ -90,7 +90,7 @@ const cases: Case[] = [
     name: 'finds a page by meaning, not just keywords',
     async run() {
       const s = await space();
-      const m = s.store.postMessage(s.dylan.id, {
+      const m = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'When can journalists start publishing about us?',
         addressedTo: s.agent.id,
@@ -107,7 +107,7 @@ const cases: Case[] = [
     name: 'says what is missing instead of inventing it',
     async run() {
       const s = await space();
-      const m = s.store.postMessage(s.dylan.id, {
+      const m = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'What is the Enterprise plan price?',
         addressedTo: s.agent.id,
@@ -128,7 +128,7 @@ const cases: Case[] = [
     async run() {
       const s = await space();
       const feed = s.store.openDiscussion(s.dylan.id, s.pricing.id);
-      const m = s.store.postMessage(s.dylan.id, {
+      const m = await s.store.postMessage(s.dylan.id, {
         conversationId: feed.id,
         text: 'Change this to $61 for 50 boxes.',
         addressedTo: s.agent.id,
@@ -154,12 +154,12 @@ const cases: Case[] = [
     name: 'treats a decided message as settled',
     async run() {
       const s = await space();
-      const decided = s.store.postMessage(s.maya.id, {
+      const decided = await s.store.postMessage(s.maya.id, {
         conversationId: s.general.id,
         text: 'Final call: the Team plan launches at $29 per seat, not $32.',
       });
       s.store.resolveMessage(s.dylan.id, decided.id, true);
-      const m = s.store.postMessage(s.dylan.id, {
+      const m = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'What price are we launching the Team plan at?',
         addressedTo: s.agent.id,
@@ -186,7 +186,7 @@ const cases: Case[] = [
           ],
         }),
       });
-      const m = s.store.postMessage(s.dylan.id, {
+      const m = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'Cut travel to $2,800 in the budget so we land under plan.',
         addressedTo: s.agent.id,
@@ -219,7 +219,7 @@ const cases: Case[] = [
         purpose: 'Owns pricing, the budget and anything about money',
         spaceId: s.project.id,
       });
-      const m = s.store.postMessage(s.dylan.id, {
+      const m = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'How much is the Team plan per seat?',
         addressedTo: s.agent.id,
@@ -261,13 +261,13 @@ const cases: Case[] = [
           ],
         }),
       });
-      const first = s.store.postMessage(s.dylan.id, {
+      const first = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'Cut travel to $2,800 in the budget.',
         addressedTo: s.agent.id,
       });
       await s.reply(first);
-      const follow = s.store.postMessage(s.dylan.id, {
+      const follow = await s.store.postMessage(s.dylan.id, {
         conversationId: s.general.id,
         text: 'Actually make it $3,000 instead.',
         addressedTo: s.agent.id,
@@ -293,7 +293,7 @@ const cases: Case[] = [
     name: "never repeats someone's private page in a shared channel",
     async run() {
       const s = await space();
-      const m = s.store.postMessage(s.maya.id, {
+      const m = await s.store.postMessage(s.maya.id, {
         conversationId: s.general.id,
         text: "What's the internal codename for the launch?",
         addressedTo: s.agent.id,

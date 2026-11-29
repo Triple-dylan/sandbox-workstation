@@ -38,7 +38,10 @@ test('seat dms: a teammate messages the seat one to one; it reads and answers th
   const dm = store.openDm(maya.id, seat.agent.id);
   assert.equal(dm.kind, 'dm');
   assert.equal(store.openDm(maya.id, seat.agent.id).id, dm.id, 'the same chat each time');
-  const ask = store.postMessage(maya.id, { conversationId: dm.id, text: 'Can you draft the FAQ?' });
+  const ask = await store.postMessage(maya.id, {
+    conversationId: dm.id,
+    text: 'Can you draft the FAQ?',
+  });
 
   const dms = await call('GET', '/dms');
   assert.equal(dms.status, 200);
@@ -86,13 +89,13 @@ test('seat dms: it opens DMs only with people it works with, and loses them when
 
   // A DM between two people is not its to read, even if it knows the id.
   const between = store.openDm(dylan.id, maya.id);
-  store.postMessage(dylan.id, { conversationId: between.id, text: 'private' });
+  await store.postMessage(dylan.id, { conversationId: between.id, text: 'private' });
   assert.equal((await call('GET', `/chats/${between.id}/messages`)).status, 403);
   assert.equal((await call('POST', `/chats/${between.id}/messages`, { text: 'hi' })).status, 403);
 
   // Taken out of the only workspace it shared with Maya, their DM closes to it.
   const dm = store.openDm(maya.id, seat.agent.id);
-  store.postMessage(maya.id, { conversationId: dm.id, text: 'still there?' });
+  await store.postMessage(maya.id, { conversationId: dm.id, text: 'still there?' });
   seats.leave(dylan.id, seat.agent.id, launch.id);
   assert.deepEqual((await call('GET', '/dms')).body, []);
   assert.equal((await call('GET', `/chats/${dm.id}/messages`)).status, 403);
