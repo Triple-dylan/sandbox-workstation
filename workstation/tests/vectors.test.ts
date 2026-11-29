@@ -113,7 +113,7 @@ if (postgresUrl) {
     });
     await sql.exec('analyze passage_vectors');
     const index = await sql.get(
-      `select indexdef from pg_indexes where tablename = 'passage_vectors' and indexname = 'passage_vectors_embedding'`,
+      `select indexdef from pg_indexes where schemaname = current_schema() and tablename = 'passage_vectors' and indexname = 'passage_vectors_embedding'`,
     );
     assert.match(String(index?.indexdef), /hnsw \(embedding vector_ip_ops\)/);
     const question = near(unitVector(7), unitVector(100 + 42), 0.5);
