@@ -206,7 +206,7 @@ test('mcp: page changes are suggestions a person accepts', async () => {
   assert.equal(store.resource(plan.id)!.body, '# Plan\n\nShip on Friday.', 'nothing changes yet');
   const approval = (await store.approval(edit.data.suggestionId))!;
   assert.equal(approval.agentId, seat.agent.id);
-  const card = store.messages(edit.data.chatId).find((m) => m.approvalId === approval.id)!;
+  const card = (await store.messages(edit.data.chatId)).find((m) => m.approvalId === approval.id)!;
   assert.equal(card.authorId, seat.agent.id);
   assert.equal(card.text, 'The venue moved us a day earlier.');
   assert.equal(

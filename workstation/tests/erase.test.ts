@@ -50,8 +50,8 @@ function holding(db: Db, values: string[]) {
 
 test('delete my data: their own things go, what they shared stays as a deleted person', async () => {
   const { app, store, dylan, maya, launch, general, snap } = await setup();
-  const personal = store.personalSpace(dylan.id)!;
-  const agent = store.personalAgent(dylan.id)!;
+  const personal = (await store.personalSpace(dylan.id))!;
+  const agent = (await store.personalAgent(dylan.id))!;
   const diary = await store.createResource(dylan.id, {
     spaceId: personal,
     kind: 'doc',
@@ -86,7 +86,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   await store.postMessage(dylan.id, { conversationId: dm.id, text: 'Hi Maya, my number is 555' });
   await store.markRead(dylan.id, general.id);
   await store.createRoutine(dylan.id, {
-    agentId: store.projectAgent(launch.id)!.id,
+    agentId: (await store.projectAgent(launch.id))!.id,
     instruction: 'Remind me on Fridays',
     cadence: 'weekly',
     weekday: 5,
@@ -162,12 +162,12 @@ test('delete my data: a workspace others are still in must be deleted first; sol
   await deleteMyData(store, maya.id, 'Maya');
   // Every workspace she started goes now, deleted ones without waiting for the purge.
   assert.deepEqual(holding(store.db, [solo.id, old.id, launch.id, page.id]), []);
-  assert.ok(store.personalSpace(dylan.id), 'others keep their own spaces');
+  assert.ok(await store.personalSpace(dylan.id), 'others keep their own spaces');
 });
 
 test('delete my data: only a person can ask, only for themselves, from the app', async () => {
   const { app, store, dylan, maya } = await setup();
-  const agent = store.personalAgent(dylan.id)!;
+  const agent = (await store.personalAgent(dylan.id))!;
   await assert.rejects(() => deleteMyData(store, agent.id, agent.name), /Unknown person/);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;

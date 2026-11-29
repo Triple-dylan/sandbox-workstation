@@ -4,7 +4,7 @@
 // real server.
 export async function seedExample(store, meId: string) {
   // Your own space: only you ever see this.
-  const mine = store.personalSpace(meId);
+  const mine = await store.personalSpace(meId);
   await store.createResource(meId, {
     spaceId: mine,
     kind: 'doc',
@@ -43,7 +43,7 @@ export async function seedExample(store, meId: string) {
   const spaceId = project.id;
   await store.addMember(meId, spaceId, maya.id);
   await store.addMember(meId, spaceId, jon.id);
-  const keeper = store.projectAgent(spaceId);
+  const keeper = await store.projectAgent(spaceId);
   if (keeper)
     await store.updateAgent(meId, keeper.id, {
       name: 'Keeper',

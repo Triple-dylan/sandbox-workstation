@@ -41,7 +41,7 @@ async function setup() {
   const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
-  const workspaceAgent = store.projectAgent(launch.id)!;
+  const workspaceAgent = (await store.projectAgent(launch.id))!;
   const call = async (method: string, path: string, data?: unknown) => {
     const res = await fetch(base + path, {
       method,
@@ -132,7 +132,7 @@ test('seat asks: it asks the workspace agent, and the answer comes back to it', 
 
 test('seat asks: only workspace agents, never in a DM, and only within its allowance', async () => {
   const { store, engine, maya, seat, general, workspaceAgent, call, owner } = await setup();
-  const mayasAgent = store.personalAgent(maya.id)!;
+  const mayasAgent = (await store.personalAgent(maya.id))!;
   let n = 0;
   // Each question differs, so no answer is reused from the agent's cache.
   const ask = (agentId: string, chatId = general.id) =>

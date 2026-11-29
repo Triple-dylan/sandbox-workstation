@@ -64,7 +64,7 @@ async function fill(s: Awaited<ReturnType<typeof setup>>, spaceId: string) {
   await store.setPin(dylan.id, general.id, page.id, true);
   await store.createChannel(dylan.id, spaceId, 'design');
   await store.openDiscussion(dylan.id, page.id);
-  const agent = store.projectAgent(spaceId)!;
+  const agent = (await store.projectAgent(spaceId))!;
   const dm = await store.openDm(maya.id, agent.id);
   await store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi agent' });
   const skill = await store.createSkill(dylan.id, { spaceId, name: 'Weekly notes' });
@@ -182,8 +182,8 @@ test('purge: workspaces still in use and everyone’s own spaces are untouched',
   );
   assert.ok(after.messages.some((m) => m.conversationId === kept.general.id));
   assert.ok(after.messages.some((m) => m.conversationId === kept.dm.id));
-  assert.ok(store.projectAgent(keep.id));
-  assert.ok(store.personalAgent(dylan.id) && store.personalAgent(maya.id));
+  assert.ok(await store.projectAgent(keep.id));
+  assert.ok((await store.personalAgent(dylan.id)) && (await store.personalAgent(maya.id)));
   // A workspace that was never deleted is never purged, however old.
   store.db
     .prepare('update spaces set created_at = ? where id = ?')
@@ -227,7 +227,7 @@ test('purge: the server purges on start, using its environment', async () => {
     });
     await third.purged();
     assert.equal(third.store.space(launch.id), null);
-    assert.ok(third.store.personalSpace(dylan.id), 'their own space stays');
+    assert.ok(await third.store.personalSpace(dylan.id), 'their own space stays');
     await third.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

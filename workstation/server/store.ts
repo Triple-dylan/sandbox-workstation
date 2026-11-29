@@ -606,7 +606,7 @@ export class Store {
     if (
       agent.role === 'project' &&
       agent.spaceId &&
-      this.projectAgent(agent.spaceId)?.id === agentId
+      (await this.projectAgent(agent.spaceId))?.id === agentId
     )
       throw new InputError(
         'A workspace always keeps its own agent. You can rename it or change how it works.',
@@ -892,7 +892,7 @@ export class Store {
     if (space.kind !== 'project') throw new InputError('Only projects can be shared.');
     const user = this.user(userId);
     if (!user || user.kind !== 'human') throw new InputError('Unknown person.');
-    if (this.closed && !this.memberSpaces(actorId).some((id) => this.isMember(userId, id)))
+    if (this.closed && !(await this.memberSpaces(actorId)).some((id) => this.isMember(userId, id)))
       throw new InputError('Invite them with a link instead.');
     await this.sql.run(
       'insert into members (space_id, user_id, role) values (?, ?, ?) on conflict do nothing',
@@ -916,7 +916,7 @@ export class Store {
     if (!name) throw new InputError('A workspace needs a name.');
     if (name === space.name) return this.space(spaceId)!;
     // Names that were made from the old one follow it; anything renamed by hand stays as it is.
-    const agent = this.projectAgent(spaceId);
+    const agent = await this.projectAgent(spaceId);
     const about = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
     await this.sql.transaction(async (tx) => {
       await tx.run('update spaces set name = ? where id = ?', name, spaceId);
@@ -969,8 +969,8 @@ export class Store {
     });
     this.changed();
   }
-  projectAgent(spaceId: Id) {
-    const row = this.get(
+  async projectAgent(spaceId: Id) {
+    const row = await this.sql.get(
       `select * from users where kind = 'agent' and role = 'project' and space_id = ? and retired = 0 order by created_at, rowid`,
       spaceId,
     );
@@ -998,7 +998,7 @@ export class Store {
       .slice(0, 40);
     if (!name) throw new InputError('Give the agent a name.');
     const space = input.spaceId ? this.requireMember(actorId, input.spaceId) : null;
-    const personal = space?.kind === 'project' ? null : this.personalSpace(actorId)!;
+    const personal = space?.kind === 'project' ? null : (await this.personalSpace(actorId))!;
     const agentId = await this.sql.transaction(async (tx) => {
       let agentId: Id;
       if (!personal) {
@@ -1041,23 +1041,26 @@ export class Store {
    * current across them, as a workspace agent keeps "About <workspace>". Only you and it read it.
    */
   async ensureAboutYou(userId: Id) {
-    const spaceId = this.personalSpace(userId);
+    const spaceId = await this.personalSpace(userId);
     if (!spaceId) return null;
     const existing = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
     if (existing) return existing;
     return this.insertResource(userId, { spaceId, ...ABOUT_YOU });
   }
-  personalSpace(userId: Id) {
-    const row = this.get(`select id from spaces where kind = 'personal' and owner_id = ?`, userId);
+  async personalSpace(userId: Id) {
+    const row = await this.sql.get(
+      `select id from spaces where kind = 'personal' and owner_id = ?`,
+      userId,
+    );
     return row ? (row.id as Id) : null;
   }
-  memberSpaces(userId: Id) {
-    return this.all('select space_id from members where user_id = ?', this.principal(userId)).map(
-      (r) => r.space_id as Id,
-    );
+  async memberSpaces(userId: Id) {
+    return (
+      await this.sql.all('select space_id from members where user_id = ?', this.principal(userId))
+    ).map((r) => r.space_id as Id);
   }
-  personalAgent(userId: Id) {
-    const row = this.get(
+  async personalAgent(userId: Id) {
+    const row = await this.sql.get(
       `select * from users where kind = 'agent' and role = 'personal' and owner_id = ? and retired = 0 order by created_at, rowid`,
       userId,
     );
@@ -1066,7 +1069,7 @@ export class Store {
 
   /** A person's own conversation with their agent. */
   async privateChat(userId: Id) {
-    const agent = this.personalAgent(userId);
+    const agent = await this.personalAgent(userId);
     if (!agent) return null;
     return (
       (await this.sql.all(`select id from conversations where kind = 'agent-private'`))
@@ -1151,7 +1154,7 @@ export class Store {
     const answer = text.trim().slice(0, 6000);
     if (!answer) throw new InputError('Write what to send.');
     const theirChat = await this.privateChat(r.fromUserId);
-    const myAgent = this.personalAgent(actorId);
+    const myAgent = await this.personalAgent(actorId);
     if (!theirChat || !myAgent) throw new InputError('They can no longer be reached this way.');
     await this.postMessage(
       myAgent.id,
@@ -1977,12 +1980,12 @@ export class Store {
       other?.kind === 'agent' &&
       other.role === 'outside' &&
       !other.retired &&
-      this.memberSpaces(actorId).some((spaceId) => this.isMember(otherId, spaceId));
+      (await this.memberSpaces(actorId)).some((spaceId) => this.isMember(otherId, spaceId));
     if (!other || (other.kind !== 'human' && !agent && !seat) || otherId === actorId)
       throw new InputError('Choose another person.');
     if (
       this.closed &&
-      !this.memberSpaces(actorId).some((spaceId) => this.isMember(otherId, spaceId))
+      !(await this.memberSpaces(actorId)).some((spaceId) => this.isMember(otherId, spaceId))
     )
       throw new InputError('You can message people you share a space with.');
     const opened = await this.sql.transaction(async (tx) => {
@@ -2245,24 +2248,34 @@ export class Store {
     });
     this.changed();
   }
-  messages(conversationId: Id, limit = 300) {
-    return this.all(
-      'select * from (select *, rowid as seq from messages where conversation_id = ? order by created_at desc, rowid desc limit ?) order by created_at, seq',
-      conversationId,
-      limit,
-    )
-      .map(toMessage)
-      .map((m) => {
-        const byEmoji = new Map<string, Id[]>();
-        for (const r of this.all(
-          'select emoji, user_id from reactions where message_id = ? order by rowid',
-          m.id,
-        ))
-          byEmoji.set(r.emoji, [...(byEmoji.get(r.emoji) ?? []), r.user_id]);
-        return byEmoji.size
-          ? { ...m, reactions: [...byEmoji].map(([emoji, userIds]) => ({ emoji, userIds })) }
-          : m;
-      });
+  async messages(conversationId: Id, limit = 300) {
+    const messages = (
+      await this.sql.all(
+        'select * from (select *, rowid as seq from messages where conversation_id = ? order by created_at desc, rowid desc limit ?) recent order by created_at, seq',
+        conversationId,
+        limit,
+      )
+    ).map(toMessage);
+    // Every reaction to these messages in one read, in the order they were made.
+    const byMessage = new Map<Id, Map<string, Id[]>>();
+    const each = oneOf(this.sql.dialect);
+    for (const r of await this.sql.all(
+      `select message_id, emoji, user_id from reactions where message_id in ${each} order by rowid`,
+      list(
+        this.sql.dialect,
+        messages.map((m) => m.id),
+      ),
+    )) {
+      const byEmoji = byMessage.get(r.message_id) ?? new Map<string, Id[]>();
+      byEmoji.set(r.emoji, [...(byEmoji.get(r.emoji) ?? []), r.user_id]);
+      byMessage.set(r.message_id, byEmoji);
+    }
+    return messages.map((m) => {
+      const byEmoji = byMessage.get(m.id);
+      return byEmoji
+        ? { ...m, reactions: [...byEmoji].map(([emoji, userIds]) => ({ emoji, userIds })) }
+        : m;
+    });
   }
   /** Adds a reaction, or takes it back if they had already made it. */
   async toggleReaction(actorId: Id, messageId: Id, emoji: string) {
@@ -2804,7 +2817,7 @@ export class Store {
       const author = this.user(approval.agentId);
       const home =
         author?.role === 'personal'
-          ? this.personalSpace(this.principal(approval.agentId))
+          ? await this.personalSpace(this.principal(approval.agentId))
           : space.id;
       const skill = await this.createSkill(actorId, {
         spaceId: home ?? space.id,
@@ -3138,23 +3151,20 @@ export class Store {
     runtime: Snapshot['runtime'],
   ): Promise<Snapshot> {
     const me = this.user(userId)!;
-    const spaces = (
-      await this.sql.all(
-        'select s.* from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
-        userId,
-      )
-    ).map(
-      (r) =>
-        ({
-          id: r.id,
-          kind: r.kind,
-          name: r.name,
-          ownerId: r.owner_id,
-          ...(r.kind === 'project' && this.projectAgent(r.id)
-            ? { agentId: this.projectAgent(r.id)!.id }
-            : {}),
-        }) as Space,
-    );
+    const spaces: Space[] = [];
+    for (const r of await this.sql.all(
+      'select s.* from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
+      userId,
+    )) {
+      const agent = r.kind === 'project' ? await this.projectAgent(r.id) : null;
+      spaces.push({
+        id: r.id,
+        kind: r.kind,
+        name: r.name,
+        ownerId: r.owner_id,
+        ...(agent ? { agentId: agent.id } : {}),
+      } as Space);
+    }
     const spaceIds = new Set(spaces.map((s) => s.id));
     const members = (await this.sql.all('select * from members'))
       .filter((m) => spaceIds.has(m.space_id))
@@ -3174,7 +3184,8 @@ export class Store {
       .map((r) => this.conversation(r.id)!)
       .filter((c) => this.canReadConversation(userId, c));
     const conversationIds = new Set(conversations.map((c) => c.id));
-    const messages = conversations.flatMap((c) => this.messages(c.id));
+    const messages: Message[] = [];
+    for (const c of conversations) messages.push(...(await this.messages(c.id)));
     const visibleUserIds = new Set<Id>([
       ...members.map((m) => m.userId),
       ...conversations.flatMap((c) => c.participantIds),
@@ -3187,6 +3198,12 @@ export class Store {
     // Everyone's own agent is known to the people they share a space with: its name and look, never
     // its purpose or instructions.
     const teammates = new Set(members.map((m) => m.userId));
+    // Each person's prime agent: the first personal agent they made that is still working.
+    const primeAgent = new Map<Id, Id>();
+    for (const row of await this.sql.all(
+      `select id, owner_id from users where kind = 'agent' and role = 'personal' and retired = 0 order by created_at, rowid`,
+    ))
+      if (!primeAgent.has(row.owner_id)) primeAgent.set(row.owner_id, row.id);
     const users = (await this.sql.all('select * from users'))
       .map(toUser)
       .filter(
@@ -3197,7 +3214,7 @@ export class Store {
           (u.role === 'personal' &&
             !!u.ownerId &&
             teammates.has(u.ownerId) &&
-            this.personalAgent(u.ownerId)?.id === u.id),
+            primeAgent.get(u.ownerId) === u.id),
       )
       .map((u) =>
         u.kind !== 'agent'
