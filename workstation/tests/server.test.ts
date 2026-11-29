@@ -39,7 +39,7 @@ async function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.Proces
   const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === project.id,
   )!;
-  const agent = store.projectAgent(project.id)!;
+  const agent = (await store.projectAgent(project.id))!;
   return { app, store, engine, dylan, maya, sam, project, general, agent, snap };
 }
 
@@ -1458,12 +1458,16 @@ test('the bar can put a question to one of the space agents privately', async ()
   await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'hello',
-    context: { resourceIds: [], spaceId: project.id, handTo: store.projectAgent(other.id)!.id },
+    context: {
+      resourceIds: [],
+      spaceId: project.id,
+      handTo: (await store.projectAgent(other.id))!.id,
+    },
   });
   await engine.idle();
   assert.notEqual(
     (await snap(dylan.id)).messages.filter((m) => m.conversationId === mine.id).at(-1)!.authorId,
-    store.projectAgent(other.id)!.id,
+    (await store.projectAgent(other.id))!.id,
   );
 });
 
@@ -2504,14 +2508,10 @@ test('talking to agents: follow-ups reach them untagged, the workspace agent int
   const { store, engine, dylan, maya, general, agent, project, snap } = await setup(runtime);
   // A new workspace opens with its agent saying what it does.
   const fresh = await store.createProject(dylan.id, 'Northwind');
-  const intro = (await snap(dylan.id)).messages.find(
-    (m) => m.authorId === store.projectAgent(fresh.id)!.id,
-  );
+  const freshAgent = (await store.projectAgent(fresh.id))!;
+  const intro = (await snap(dylan.id)).messages.find((m) => m.authorId === freshAgent.id);
   assert.match(intro!.text, /Tag @Northwind agent/);
-  await assert.rejects(
-    () => store.retireAgent(dylan.id, store.projectAgent(fresh.id)!.id),
-    /keeps its own agent/,
-  );
+  await assert.rejects(() => store.retireAgent(dylan.id, freshAgent.id), /keeps its own agent/);
 
   const q = await store.postMessage(dylan.id, {
     conversationId: general.id,
@@ -2578,7 +2578,7 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
 
   // Dylan's agent asks Maya's agent: it becomes a request to Maya, not a reply from her agent.
   const mine = (await store.privateChat(dylan.id))!;
-  const mayaAgent = store.personalAgent(maya.id)!;
+  const mayaAgent = (await store.personalAgent(maya.id))!;
   await store.postMessage(dylan.id, {
     conversationId: mine.id,
     text: 'what did the vendor quote for travel?',
@@ -2652,7 +2652,7 @@ test('your private chat: answers say what they read, offer replies to tap, and a
     });
   await askMine('can travel come down?');
   await engine.idle();
-  const first = store.messages(mine.id, 10).at(-1)!;
+  const first = (await store.messages(mine.id, 10)).at(-1)!;
   assert.deepEqual(first.replies, ['Yes, apply it', 'Make it 3,800']);
   assert.deepEqual(first.read, ['Q1 Budget', '#general', 'About you']);
 
@@ -2720,7 +2720,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
     const talk = (await snap(dylan.id)).conversations.find(
       (c) => c.kind === 'discussion' && c.resourceId === sheet.id,
     );
-    return talk ? store.messages(talk.id, 20).map((m) => m.text) : [];
+    return talk ? (await store.messages(talk.id, 20)).map((m) => m.text) : [];
   };
   await store.setCell(dylan.id, sheet.id, 2, 1, '3600');
   await engine.idle();
@@ -2777,14 +2777,15 @@ test('a workspace agent can be talked to one to one: it answers in that chat wit
   assert.equal((await store.openDm(dylan.id, agent.id)).id, chat.id, 'the same chat comes back');
   await store.postMessage(dylan.id, { conversationId: chat.id, text: 'what is due this week?' });
   await engine.idle();
-  const answer = store.messages(chat.id, 10).at(-1)!;
+  const answer = (await store.messages(chat.id, 10)).at(-1)!;
   assert.equal(answer.authorId, agent.id);
   assert.equal(answer.replyTo, null, 'a chat, not a thread');
   assert.match(answer.text, /what is due this week/);
   // Someone outside the workspace cannot open a chat with its agent.
   await assert.rejects(() => store.openDm(sam.id, agent.id), /Choose another person/);
   // Your own agent stays in the rail.
-  await assert.rejects(() => store.openDm(dylan.id, store.personalAgent(dylan.id)!.id));
+  const own = (await store.personalAgent(dylan.id))!;
+  await assert.rejects(() => store.openDm(dylan.id, own.id));
 });
 
 test('workspaces: the owner renames, removes people and deletes; anyone else can only leave', async () => {
@@ -2838,7 +2839,7 @@ test('workspaces: the owner renames, removes people and deletes; anyone else can
   );
   await store.deleteProject(dylan.id, project.id, 'Spring launch');
   assert.ok(!(await snap(dylan.id)).spaces.some((x) => x.id === project.id));
-  assert.equal(store.projectAgent(project.id), null);
+  assert.equal(await store.projectAgent(project.id), null);
   await assert.rejects(() => store.acceptInvite(sam.id, token));
 });
 
@@ -2861,7 +2862,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
     },
   };
   const { store, engine, dylan, maya, project, general, snap } = await setup(runtime);
-  const personal = store.personalSpace(dylan.id)!;
+  const personal = (await store.personalSpace(dylan.id))!;
   const about = (await snap(dylan.id)).resources.find(
     (r) => r.spaceId === personal && r.role === 'orientation',
   )!;
@@ -2911,7 +2912,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
   await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Launch agent what is the plan',
-    addressedTo: store.projectAgent(project.id)!.id,
+    addressedTo: (await store.projectAgent(project.id))!.id,
   });
   await engine.idle();
   const shared = tasks.find((t) => t.request.includes('what is the plan'))!;
@@ -2932,7 +2933,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
     read.context.focus.map((f) => f.title),
     [file.title],
   );
-  const offer = store.messages(mine.id, 20).find((m) => m.approvalId)!;
+  const offer = (await store.messages(mine.id, 20)).find((m) => m.approvalId)!;
   assert.equal(offer.text, 'I made a page from the supplier notes.');
   await store.decideApproval(dylan.id, offer.approvalId!, 'approved');
   const made = (await snap(dylan.id)).resources.find((r) => r.title === 'Suppliers')!;
@@ -2952,13 +2953,13 @@ test('your private space: a file your agent could not read is said in your priva
   };
   const { store, engine, dylan } = await setup(runtime);
   await store.createResource(dylan.id, {
-    spaceId: store.personalSpace(dylan.id)!,
+    spaceId: (await store.personalSpace(dylan.id))!,
     kind: 'doc',
     title: 'notes.txt',
     body: 'Paperie is reliable.',
     source: { name: 'notes.txt', type: 'Text' },
   });
   await engine.idle();
-  const said = store.messages((await store.privateChat(dylan.id))!.id, 10).at(-1)!;
+  const said = (await store.messages((await store.privateChat(dylan.id))!.id, 10)).at(-1)!;
   assert.match(said.text, /couldn't finish that: The model is busy/);
 });

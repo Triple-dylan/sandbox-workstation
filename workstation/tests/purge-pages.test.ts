@@ -71,7 +71,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   });
   await store.toggleReaction(dylan.id, said.id, '👍');
   await store.markRead(dylan.id, talk.id);
-  const agent = store.projectAgent(launch.id)!;
+  const agent = (await store.projectAgent(launch.id))!;
   await store.setWatch(dylan.id, agent.id, page.id, 'when it changes');
   await store.vectors.replace(page.id, 'stamp', [
     { text: 'Plan', vector: new Float32Array([1, 0]) },

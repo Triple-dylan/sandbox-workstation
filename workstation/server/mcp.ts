@@ -300,7 +300,7 @@ export class Mcp {
       ...(c.resourceId ? { pageId: c.resourceId } : {}),
     };
   }
-  private messageSummary(m: ReturnType<Store['messages']>[number]) {
+  private messageSummary(m: Awaited<ReturnType<Store['messages']>>[number]) {
     return {
       id: m.id,
       chatId: m.conversationId,
@@ -563,14 +563,13 @@ export class Mcp {
           ['chat_id'],
         ),
         readOnly: true,
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const c = this.conversation(seat, required(args, 'chat_id'));
           const since = typeof args.since === 'string' ? args.since : '';
           const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
           return {
             chat: this.chatSummary(c),
-            messages: this.store
-              .messages(c.id)
+            messages: (await this.store.messages(c.id))
               .filter((m) => !since || m.createdAt > since)
               .slice(-limit)
               .map((m) => this.messageSummary(m)),
@@ -587,22 +586,25 @@ export class Mcp {
           limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 30.' },
         }),
         readOnly: true,
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const since = typeof args.since === 'string' ? args.since : '';
           const limit = Math.min(100, Math.max(1, Number(args.limit) || 30));
           const tag = `@${seat.name.toLowerCase()}`;
-          return this.conversations(seat)
-            .flatMap((c) => {
-              const messages = this.store.messages(c.id);
-              const mine = new Set(messages.filter((m) => m.authorId === seat.id).map((m) => m.id));
-              return messages.filter(
+          const toMe: Awaited<ReturnType<Store['messages']>> = [];
+          for (const c of this.conversations(seat)) {
+            const messages = await this.store.messages(c.id);
+            const mine = new Set(messages.filter((m) => m.authorId === seat.id).map((m) => m.id));
+            toMe.push(
+              ...messages.filter(
                 (m) =>
                   m.authorId !== seat.id &&
                   (m.addressedTo === seat.id ||
                     m.text.toLowerCase().includes(tag) ||
                     (!!m.replyTo && mine.has(m.replyTo))),
-              );
-            })
+              ),
+            );
+          }
+          return toMe
             .filter((m) => !since || m.createdAt > since)
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
             .slice(0, limit)
@@ -675,13 +677,14 @@ export class Mcp {
           "A page's discussion, oldest first: each comment with who left it, the text it is pinned to, and whether it was resolved.",
         inputSchema: obj({ page_id: str('The page id.') }, ['page_id']),
         readOnly: true,
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const page = this.page(seat, required(args, 'page_id'));
           const discussion = this.store.discussionOf(page.id);
           if (!discussion) return [];
-          return this.store
-            .messages(discussion)
-            .map((m) => ({ ...this.messageSummary(m), resolved: !!m.resolved }));
+          return (await this.store.messages(discussion)).map((m) => ({
+            ...this.messageSummary(m),
+            resolved: !!m.resolved,
+          }));
         },
       },
       {

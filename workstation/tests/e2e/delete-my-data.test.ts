@@ -69,9 +69,9 @@ test('settings: download my data, and delete my data asks for your name, refuses
 
   // Someone else joins Rosa's workspace: she can't delete her data until she deletes it.
   const rosa = (await app.store.profiles()).find((p) => p.name === 'Rosa')!;
-  const garden = app.store
-    .memberSpaces(rosa.id)
-    .find((id) => app.store.space(id)?.name === 'Garden')!;
+  const garden = (await app.store.memberSpaces(rosa.id)).find(
+    (id) => app.store.space(id)?.name === 'Garden',
+  )!;
   const ben = await app.store.createHuman('Ben');
   await app.store.addMember(rosa.id, garden, ben.id);
   await settings.getByRole('button', { name: 'Delete my data…' }).click();
@@ -97,5 +97,5 @@ test('settings: download my data, and delete my data asks for your name, refuses
   await theirs.getByRole('button', { name: 'Delete', exact: true }).click();
   await solo.getByPlaceholder('Name').waitFor();
   assert.equal(app.store.user(ines.id)!.name, 'Deleted person');
-  assert.equal(app.store.personalSpace(ines.id), null);
+  assert.equal(await app.store.personalSpace(ines.id), null);
 });

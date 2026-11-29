@@ -179,7 +179,7 @@ export class AgentEngine {
       !!resource.source || (resource.kind === 'asset' && !resource.body.startsWith('data:'));
     if (!raw || resource.role || this.consolidated.has(resource.id)) return;
     this.consolidated.add(resource.id);
-    const agent = this.store.personalAgent(actorId);
+    const agent = await this.store.personalAgent(actorId);
     const chat = await this.store.privateChat(actorId);
     if (!agent || !chat) return;
     this.track(
@@ -305,7 +305,7 @@ export class AgentEngine {
       const spaceId =
         addressed.role === 'personal' && looking && this.store.isMember(addressed.id, looking)
           ? looking
-          : this.spaceFor(addressed);
+          : await this.spaceFor(addressed);
       if (!spaceId) return;
       // Asked from the bar to put this to one of the space's agents: it answers here, privately,
       // without your own agent in between and without seeing the rest of this conversation.
@@ -398,7 +398,7 @@ export class AgentEngine {
       (conversation.kind === 'channel' || conversation.kind === 'discussion') &&
       conversation.spaceId
     ) {
-      const agent = this.store.projectAgent(conversation.spaceId);
+      const agent = await this.store.projectAgent(conversation.spaceId);
       const last = this.lastProactive.get(conversation.id) ?? 0;
       if (!agent || Date.now() - last < PROACTIVE_COOLDOWN_MS) return;
       if (!/\?\s*$/.test(message.text) || message.text.length < 12) return;
@@ -437,9 +437,9 @@ export class AgentEngine {
     return r.kind === 'pin' || r.kind === 'canvas' ? r.title : r.body;
   }
 
-  private spaceFor(agent: User) {
+  private async spaceFor(agent: User) {
     if (agent.role === 'project') return agent.spaceId ?? null;
-    return agent.ownerId ? this.store.personalSpace(agent.ownerId) : null;
+    return agent.ownerId ? await this.store.personalSpace(agent.ownerId) : null;
   }
 
   scheduleMaintenance(spaceId: Id) {
@@ -465,7 +465,7 @@ export class AgentEngine {
     const space = this.store.space(spaceId);
     if (!space) return;
     if (space.kind === 'personal') {
-      const agent = this.store.personalAgent(space.ownerId);
+      const agent = await this.store.personalAgent(space.ownerId);
       if (!agent || !(await this.store.ensureAboutYou(space.ownerId))) return;
       await this.runJob(
         agent,
@@ -485,7 +485,7 @@ export class AgentEngine {
       );
       return;
     }
-    const agent = this.store.projectAgent(spaceId);
+    const agent = await this.store.projectAgent(spaceId);
     if (!agent) return;
     await this.runJob(
       agent,
@@ -527,7 +527,7 @@ export class AgentEngine {
     // Your agent answers from every space you're in, but keeps "About you" from your private space only.
     const spaces =
       agent.role === 'personal' && !(kind === 'maintenance' && space.kind === 'personal')
-        ? this.store.memberSpaces(this.store.principal(agent.id))
+        ? await this.store.memberSpaces(this.store.principal(agent.id))
         : [spaceId];
     const resources = (await this.store.readableIn(agent.id, spaces)).filter(
       (r) =>
@@ -572,8 +572,9 @@ export class AgentEngine {
                 : []),
             ]
           : [];
-    const recent = shared
-      .flatMap((c) => this.store.messages(c.id, 40))
+    const said: Message[] = [];
+    for (const c of shared) said.push(...(await this.store.messages(c.id, 40)));
+    const recent = said
       .filter(
         (m) =>
           kind !== 'maintenance' ||
@@ -631,7 +632,8 @@ export class AgentEngine {
       agent: {
         name: agent.name,
         role: agent.role === 'personal' ? 'personal' : 'project',
-        front: agent.role === 'project' && this.store.projectAgent(spaceId)?.id === agent.id,
+        front:
+          agent.role === 'project' && (await this.store.projectAgent(spaceId))?.id === agent.id,
         purpose: agent.purpose ?? '',
         approvals: agent.approvals ?? 'ask',
         instructions: agent.instructions ?? '',
@@ -721,7 +723,7 @@ export class AgentEngine {
     focusOn: Id[] = [],
   ) {
     if (agent.role === 'outside') return;
-    const spaceId = explicitSpaceId ?? this.spaceFor(agent);
+    const spaceId = explicitSpaceId ?? (await this.spaceFor(agent));
     if (!spaceId) return;
     if (conversation && !relay && !this.store.canReadConversation(agent.id, conversation)) return;
     const job = await this.store.createJob({
@@ -881,7 +883,7 @@ export class AgentEngine {
       }
     }
     const titles = new Map(
-      (await this.store.readableIn(agent.id, this.store.memberSpaces(agent.id))).map(
+      (await this.store.readableIn(agent.id, await this.store.memberSpaces(agent.id))).map(
         (r) => [r.title.toLowerCase(), r.id] as const,
       ),
     );
@@ -958,7 +960,7 @@ export class AgentEngine {
 
   /** The sheets this agent can read in every space it is in. */
   private async readableSheets(agent: User) {
-    return (await this.store.readableIn(agent.id, this.store.memberSpaces(agent.id))).filter(
+    return (await this.store.readableIn(agent.id, await this.store.memberSpaces(agent.id))).filter(
       (r) => r.kind === 'sheet' && !r.archived,
     );
   }
@@ -970,8 +972,7 @@ export class AgentEngine {
   /** The change this agent suggested in this conversation that is still waiting for a person. */
   private async waitingApproval(agent: User, conversation: Conversation | null) {
     if (!conversation) return null;
-    const mine = this.store
-      .messages(conversation.id, 20)
+    const mine = (await this.store.messages(conversation.id, 20))
       .filter((m) => m.authorId === agent.id && m.approvalId)
       .at(-1);
     const approval = mine?.approvalId ? await this.store.approval(mine.approvalId) : null;
@@ -1003,10 +1004,12 @@ export class AgentEngine {
   /** Teammates' own agents in a workspace: reachable from your agent, through the teammate. */
   private async teammateAgents(agent: User, spaceId: Id): Promise<User[]> {
     const owner = this.store.principal(agent.id);
-    return (await this.store.people(spaceId))
-      .filter((u) => u.id !== owner)
-      .map((u) => this.store.personalAgent(u.id))
-      .filter((a): a is User => !!a);
+    const agents: User[] = [];
+    for (const u of await this.store.people(spaceId)) {
+      const theirs = u.id === owner ? null : await this.store.personalAgent(u.id);
+      if (theirs) agents.push(theirs);
+    }
+    return agents;
   }
 
   /** The page a request is about: the anchored text's page, the discussed page, or the one in view. */
@@ -1038,7 +1041,7 @@ export class AgentEngine {
     if (this.runtime.id === 'scripted') return first;
     const targetId = await this.pageInQuestion(conversation, trigger);
     const target = targetId ? this.store.resource(targetId) : null;
-    const readable = await this.store.readableIn(agent.id, this.store.memberSpaces(agent.id));
+    const readable = await this.store.readableIn(agent.id, await this.store.memberSpaces(agent.id));
     const sheets = readable.filter((r) => r.kind === 'sheet' && !r.archived);
     const ctx: CheckContext = {
       kind: task.kind,

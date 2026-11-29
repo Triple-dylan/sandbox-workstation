@@ -53,7 +53,7 @@ async function space() {
   const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === project.id,
   )!;
-  const agent = store.projectAgent(project.id)!;
+  const agent = (await store.projectAgent(project.id))!;
   // The agent's answer to a message: its threaded reply, else its next message in that conversation.
   const reply = async (m: Message) => {
     // Background upkeep is not what is measured here: cancel it, then wait for the answer.

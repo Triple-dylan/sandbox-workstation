@@ -198,7 +198,7 @@ export class OutsideAgent {
   private async sharesSpace(userId: Id | null) {
     const person = userId ? this.store.user(userId) : null;
     if (!person || person.kind !== 'human') return false;
-    for (const spaceId of this.store.memberSpaces(this.agent.id))
+    for (const spaceId of await this.store.memberSpaces(this.agent.id))
       if (this.store.isMember(person.id, spaceId) && (await this.inSpace(spaceId))) return true;
     return false;
   }

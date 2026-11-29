@@ -34,8 +34,8 @@ async function setup() {
 
 test('export: their own pages, messages, private agent chats, agents, routines and steps', async () => {
   const { app, store, dylan, maya, launch, general, snap } = await setup();
-  const personal = store.personalSpace(dylan.id)!;
-  const agent = store.personalAgent(dylan.id)!;
+  const personal = (await store.personalSpace(dylan.id))!;
+  const agent = (await store.personalAgent(dylan.id))!;
   const diary = await store.createResource(dylan.id, {
     spaceId: personal,
     kind: 'doc',
@@ -68,7 +68,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
   )!;
   await store.postMessage(maya.id, { conversationId: mayaOwn.id, text: 'Her private ask' });
   await store.createRoutine(dylan.id, {
-    agentId: store.projectAgent(launch.id)!.id,
+    agentId: (await store.projectAgent(launch.id))!.id,
     instruction: 'Sum up Fridays',
     cadence: 'weekly',
     weekday: 5,
@@ -127,7 +127,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
 
 test('export: downloaded from the app as a file, only by the person signed in', async () => {
   const { app, store, dylan } = await setup();
-  const agent = store.personalAgent(dylan.id)!;
+  const agent = (await store.personalAgent(dylan.id))!;
   await assert.rejects(() => exportMyData(store, agent.id), /Unknown person/);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;

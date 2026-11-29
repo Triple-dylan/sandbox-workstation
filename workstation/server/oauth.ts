@@ -275,8 +275,7 @@ export class OAuth {
         at: Date.now(),
       });
       const seats = (await this.seats.mine(me.id)).filter((s) => !s.agent.retired);
-      const spaces = this.store
-        .memberSpaces(me.id)
+      const spaces = (await this.store.memberSpaces(me.id))
         .map((id) => this.store.space(id))
         .filter((s) => !!s && s.kind === 'project');
       const host = new URL(redirectUri).host || new URL(redirectUri).protocol;

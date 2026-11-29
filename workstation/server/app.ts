@@ -506,7 +506,9 @@ export function createApp(options: AppOptions) {
     if (path === '/api/signal' && method === 'POST') {
       // Passes a connection message to one other person, only if the two share a space.
       const to = str('to');
-      const shared = store.memberSpaces(me.id).some((spaceId) => store.isMember(to, spaceId));
+      const shared = (await store.memberSpaces(me.id)).some((spaceId) =>
+        store.isMember(to, spaceId),
+      );
       if (shared && input.data && typeof input.data === 'object') {
         const data = JSON.stringify({ from: me.id, data: input.data });
         if (data.length < 60_000)

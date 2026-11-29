@@ -52,7 +52,7 @@ test('hand over: the owner gives the workspace to someone in it, and becomes a m
 
 test('hand over: only the owner, only to a person in it, and only after typing its name', async () => {
   const { store, dylan, maya, sam, launch, role } = await setup();
-  const agent = store.projectAgent(launch.id)!;
+  const agent = (await store.projectAgent(launch.id))!;
   await assert.rejects(
     () => handOverProject(store, maya.id, launch.id, maya.id, 'Launch'),
     /Only the person/,
@@ -77,7 +77,7 @@ test('hand over: only the owner, only to a person in it, and only after typing i
     () => handOverProject(store, dylan.id, launch.id, maya.id, 'launch'),
     /Type Launch exactly to hand it to Maya/,
   );
-  const personal = store.personalSpace(dylan.id)!;
+  const personal = (await store.personalSpace(dylan.id))!;
   await assert.rejects(
     () => handOverProject(store, dylan.id, personal, maya.id, 'x'),
     /private space/,
