@@ -19,7 +19,7 @@ after(async () => {
   for (const app of opened) await app.close();
 });
 
-function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.ProcessEnv = {}) {
+async function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.ProcessEnv = {}) {
   const app = createApp({
     dbPath: ':memory:',
     staticDir: null,
@@ -33,7 +33,7 @@ function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.ProcessEnv =
   const maya = store.createHuman('Maya');
   const sam = store.createHuman('Sam');
   const project = store.createProject(dylan.id, 'Launch');
-  store.addMember(dylan.id, project.id, maya.id);
+  await store.addMember(dylan.id, project.id, maya.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: runtime.id, label: runtime.label });
   const general = snap(dylan.id).conversations.find(
@@ -44,7 +44,7 @@ function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.ProcessEnv =
 }
 
 test('privacy: private notes, project membership and DMs are only visible to the right people', async () => {
-  const { app, store, dylan, maya, sam, project, snap } = setup();
+  const { app, store, dylan, maya, sam, project, snap } = await setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
   const diary = await store.createResource(dylan.id, {
     spaceId: personal.id,
@@ -98,7 +98,7 @@ test('privacy: private notes, project membership and DMs are only visible to the
 });
 
 test('situation 1: a workspace instruction runs a job and proposes shared work for approval', async () => {
-  const { app, store, engine, dylan, maya, general, agent, snap } = setup();
+  const { app, store, engine, dylan, maya, general, agent, snap } = await setup();
   const ask = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'Create a doc called Launch brief',
@@ -128,7 +128,7 @@ test('situation 1: a workspace instruction runs a job and proposes shared work f
 });
 
 test('two presses on the same suggestion at once apply it once', async () => {
-  const { app, store, dylan, maya, project, general, agent } = setup();
+  const { app, store, dylan, maya, project, general, agent } = await setup();
   const job = await store.createJob({
     agentId: agent.id,
     spaceId: project.id,
@@ -154,7 +154,7 @@ test('two presses on the same suggestion at once apply it once', async () => {
 });
 
 test('a browser page keeps what it has open, quietly and only when it changes', async () => {
-  const { store, dylan, project } = setup();
+  const { store, dylan, project } = await setup();
   const browser = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'browser',
@@ -182,7 +182,7 @@ test('a browser page keeps what it has open, quietly and only when it changes', 
 });
 
 test('a connection keeps its account and refresh token when a refresh leaves them out', async () => {
-  const { store, dylan, maya } = setup();
+  const { store, dylan, maya } = await setup();
   await store.saveConnection(dylan.id, 'google', {
     account: 'dylan@example.com',
     access: 'a1',
@@ -210,7 +210,7 @@ test('a connection keeps its account and refresh token when a refresh leaves the
 });
 
 test('two people opening the same chat or discussion at once get the same one', async () => {
-  const { store, dylan, maya, project } = setup();
+  const { store, dylan, maya, project } = await setup();
   const [a, b] = await Promise.all([
     store.openDm(dylan.id, maya.id),
     store.openDm(maya.id, dylan.id),
@@ -237,7 +237,7 @@ test('two people opening the same chat or discussion at once get the same one', 
 });
 
 test('situation 2: a private ask is answered privately using what the asker can see', async () => {
-  const { app, store, engine, dylan, maya, snap } = setup();
+  const { app, store, engine, dylan, maya, snap } = await setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
   await store.createResource(dylan.id, {
     spaceId: personal.id,
@@ -257,7 +257,7 @@ test('situation 2: a private ask is answered privately using what the asker can 
 });
 
 test('situation 4: discussing selected work anchors to the resource and respects its audience', async () => {
-  const { app, store, dylan, maya, sam, project, general, snap } = setup();
+  const { app, store, dylan, maya, sam, project, general, snap } = await setup();
   const note = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -292,7 +292,7 @@ test('situation 4: discussing selected work anchors to the resource and respects
 });
 
 test('situation 5: delegating ongoing work creates an assignment that keeps context current', async () => {
-  const { app, store, engine, dylan, maya, project, general, agent, snap } = setup();
+  const { app, store, engine, dylan, maya, project, general, agent, snap } = await setup();
   await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'Keep the orientation up to date',
@@ -345,7 +345,7 @@ test('situation 5: delegating ongoing work creates an assignment that keeps cont
 });
 
 test('unsolicited replies: the project agent may chip in on a relevant question, throttled', async () => {
-  const { app, store, engine, dylan, maya, project, general, agent, snap } = setup();
+  const { app, store, engine, dylan, maya, project, general, agent, snap } = await setup();
   await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -393,7 +393,7 @@ test('openai runtime: parses replies, records usage and says so past the daily b
     addUsage: (t) => void (usage += t),
     fetch: fakeFetch,
   });
-  const { app, store, engine, dylan, snap } = setup(runtime);
+  const { app, store, engine, dylan, snap } = await setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   await store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
   await engine.idle();
@@ -515,7 +515,7 @@ test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, label
     },
   });
   assert.equal(runtime.fallback, 'Claude Sonnet 5.5');
-  const { app, store, engine, dylan, snap } = setup(runtime);
+  const { app, store, engine, dylan, snap } = await setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   const lastReply = () =>
     snap(dylan.id)
@@ -577,7 +577,7 @@ test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, label
 });
 
 test('no key: agents are not connected, say so, and nothing answers in their place', async () => {
-  const { store, engine, dylan, snap } = setup(selectRuntime({}, null!));
+  const { store, engine, dylan, snap } = await setup(selectRuntime({}, null!));
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   await store.postMessage(dylan.id, { conversationId: mine.id, text: 'hello' });
   await engine.idle();
@@ -622,7 +622,7 @@ test('http: sessions, CSRF header, auth and static path traversal', async () => 
 });
 
 test('roster: project agents are shared, personal agents stay with their owner, and both can be edited', async () => {
-  const { store, dylan, maya, sam, project, general, snap } = setup();
+  const { store, dylan, maya, sam, project, general, snap } = await setup();
   const scout = store.newAgent(dylan.id, {
     name: 'Scout',
     purpose: 'Compare vendors',
@@ -656,7 +656,7 @@ test('roster: project agents are shared, personal agents stay with their owner, 
 });
 
 test('an agent asked for in conversation joins the roster only after a person approves it', async () => {
-  const { store, engine, dylan, project, general, agent, snap } = setup();
+  const { store, engine, dylan, project, general, agent, snap } = await setup();
   await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'create an agent called Courier to track deliveries',
@@ -672,7 +672,7 @@ test('an agent asked for in conversation joins the roster only after a person ap
 });
 
 test('goals: lightweight steps that only members can see or change', async () => {
-  const { store, dylan, maya, sam, project, agent, snap } = setup();
+  const { store, dylan, maya, sam, project, agent, snap } = await setup();
   const goal = await store.createGoal(dylan.id, { spaceId: project.id, title: 'Choose packaging' });
   const updated = await store.updateGoal(maya.id, goal.id, {
     ownerId: maya.id,
@@ -692,7 +692,7 @@ test('goals: lightweight steps that only members can see or change', async () =>
 });
 
 test('pins point at a message; a pin of a private conversation never becomes shared', async () => {
-  const { store, dylan, maya, sam, project, general, snap } = setup();
+  const { store, dylan, maya, sam, project, general, snap } = await setup();
   const canvas = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'canvas',
@@ -747,7 +747,7 @@ test('pins point at a message; a pin of a private conversation never becomes sha
 });
 
 test('pages: documents, sheets, decks and canvases live in folders; a canvas has one plan', async () => {
-  const { store, dylan, maya, project } = setup();
+  const { store, dylan, maya, project } = await setup();
   const folder = await store.createFolder(dylan.id, { spaceId: project.id, title: 'Vendors' });
   const doc = await store.createResource(maya.id, {
     spaceId: project.id,
@@ -816,7 +816,7 @@ test('pages: documents, sheets, decks and canvases live in folders; a canvas has
 });
 
 test('a canvas is arranged together, and its pieces follow who can open it', async () => {
-  const { store, dylan, maya, project, snap } = setup();
+  const { store, dylan, maya, project, snap } = await setup();
   const canvas = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'canvas',
@@ -891,7 +891,7 @@ test('a canvas is arranged together, and its pieces follow who can open it', asy
 });
 
 test('a private page can be opened to one person or agent without sharing it with everyone', async () => {
-  const { store, dylan, maya, sam, project, agent, snap } = setup();
+  const { store, dylan, maya, sam, project, agent, snap } = await setup();
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -914,7 +914,7 @@ test('a private page can be opened to one person or agent without sharing it wit
 });
 
 test('channels: pinned pages, reactions, live pieces of a page, and sheet cells', async () => {
-  const { store, dylan, maya, sam, project, general, snap } = setup();
+  const { store, dylan, maya, sam, project, general, snap } = await setup();
   const sheet = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sheet',
@@ -978,7 +978,7 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
 });
 
 test('comments on a page: an agent suggests an edit to the highlighted text, a person accepts it', async () => {
-  const { store, engine, dylan, maya, project, agent, snap } = setup();
+  const { store, engine, dylan, maya, project, agent, snap } = await setup();
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -1042,7 +1042,7 @@ test('your own agent: answers from what you are looking at, hands work on, and k
       return { reply: 'ok', sources: task.context.focus.map((f) => f.title) };
     },
   };
-  const { store, engine, dylan, maya, project, general, agent, snap } = setup(runtime);
+  const { store, engine, dylan, maya, project, general, agent, snap } = await setup(runtime);
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -1096,7 +1096,7 @@ test('your own agent: answers from what you are looking at, hands work on, and k
 });
 
 test('a removed item can be brought back by the person who removed it', async () => {
-  const { store, dylan, maya, project, snap } = setup();
+  const { store, dylan, maya, project, snap } = await setup();
   const note = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -1110,7 +1110,7 @@ test('a removed item can be brought back by the person who removed it', async ()
 });
 
 test('retiring an agent stops its work and keeps its history', async () => {
-  const { store, dylan, project, general, snap } = setup();
+  const { store, dylan, project, general, snap } = await setup();
   const scout = store.newAgent(dylan.id, { name: 'Scout', spaceId: project.id });
   const goal = await store.createGoal(dylan.id, { spaceId: project.id, title: 'Compare quotes' });
   await store.updateGoal(dylan.id, goal.id, { agentId: scout.id });
@@ -1135,7 +1135,7 @@ test('skills: written once, given to agents, shared ones stay with their space',
       return task.kind === 'maintenance' ? {} : { reply: 'ok' };
     },
   };
-  const { store, engine, dylan, maya, sam, project, general, agent, snap } = setup(runtime);
+  const { store, engine, dylan, maya, sam, project, general, agent, snap } = await setup(runtime);
   const skill = await store.createSkill(maya.id, {
     spaceId: project.id,
     name: 'Launch copy',
@@ -1219,7 +1219,7 @@ test('retrieval and caching: the right passage is found, and a repeated question
       return { reply: `answer ${calls}` };
     },
   };
-  const { store, engine, dylan, project, general, agent } = setup(runtime);
+  const { store, engine, dylan, project, general, agent } = await setup(runtime);
   const filler = Array.from(
     { length: 30 },
     (_, i) => `Paragraph ${i} about onboarding and queues.`,
@@ -1327,7 +1327,7 @@ test('agent activity: teammates see that an agent is working and where, never wh
       return { reply: 'done' };
     },
   };
-  const { store, engine, dylan, maya, sam, project, snap } = setup(runtime);
+  const { store, engine, dylan, maya, sam, project, snap } = await setup(runtime);
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -1411,7 +1411,7 @@ test('the bar can put a question to one of the space agents privately', async ()
       return { reply: `from ${task.agent.name}` };
     },
   };
-  const { store, engine, dylan, maya, project, agent, snap } = setup(runtime);
+  const { store, engine, dylan, maya, project, agent, snap } = await setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   await store.postMessage(dylan.id, { conversationId: mine.id, text: 'earlier, private' });
   await engine.idle();
@@ -1455,7 +1455,7 @@ test('a space agent asked from the bar says so when it fails, instead of going s
       throw new Error('the model could not be reached');
     },
   };
-  const { store, engine, dylan, project, agent, snap } = setup(runtime);
+  const { store, engine, dylan, project, agent, snap } = await setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   await store.postMessage(dylan.id, {
     conversationId: mine.id,
@@ -1555,7 +1555,7 @@ test('agent guardrails: daily allowances per person and per space, and a per-min
     run: async () => ({ reply: 'Model answer', tokens: 100 }),
   };
   const ask = async (
-    s: ReturnType<typeof setup>,
+    s: Awaited<ReturnType<typeof setup>>,
     who: string,
     conversationId: string,
     text: string,
@@ -1572,11 +1572,14 @@ test('agent guardrails: daily allowances per person and per space, and a per-min
       .messages.filter((m) => m.conversationId === conversationId)
       .at(-1)!;
   };
-  const privateChat = (s: ReturnType<typeof setup>, who: string) =>
+  const privateChat = (s: Awaited<ReturnType<typeof setup>>, who: string) =>
     s.snap(who).conversations.find((c) => c.kind === 'agent-private')!.id;
 
   // One person's allowance: after it is used, the agent says so and nothing answers in its place.
-  const a = setup(model, { AGENT_PERSON_DAILY_TOKENS: '150', AGENT_SPACE_DAILY_TOKENS: '10000' });
+  const a = await setup(model, {
+    AGENT_PERSON_DAILY_TOKENS: '150',
+    AGENT_SPACE_DAILY_TOKENS: '10000',
+  });
   const mine = privateChat(a, a.dylan.id);
   assert.equal((await ask(a, a.dylan.id, mine, 'first question')).runtime, 'fake-model');
   assert.equal((await ask(a, a.dylan.id, mine, 'second question')).runtime, 'fake-model');
@@ -1586,7 +1589,10 @@ test('agent guardrails: daily allowances per person and per space, and a per-min
   assert.equal((await ask(a, a.maya.id, privateChat(a, a.maya.id), 'hello')).runtime, 'fake-model');
 
   // A space's allowance is shared by everyone in it, including the agent's own background upkeep.
-  const b = setup(model, { AGENT_PERSON_DAILY_TOKENS: '10000', AGENT_SPACE_DAILY_TOKENS: '150' });
+  const b = await setup(model, {
+    AGENT_PERSON_DAILY_TOKENS: '10000',
+    AGENT_SPACE_DAILY_TOKENS: '150',
+  });
   const to = b.agent.id;
   assert.equal(
     (await ask(b, b.dylan.id, b.general.id, 'what is the plan', to)).runtime,
@@ -1604,7 +1610,7 @@ test('agent guardrails: daily allowances per person and per space, and a per-min
   );
 
   // Asking too fast gets no answer either.
-  const c = setup(model, { AGENT_REQUESTS_PER_MINUTE: '2' });
+  const c = await setup(model, { AGENT_REQUESTS_PER_MINUTE: '2' });
   const fast = privateChat(c, c.dylan.id);
   await ask(c, c.dylan.id, fast, 'one');
   await ask(c, c.dylan.id, fast, 'two');
@@ -1653,7 +1659,7 @@ test("meaning search: finds a page by what it means, embeds each page once until
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const project = store.createProject(dylan.id, 'Launch');
-  store.addMember(dylan.id, project.id, maya.id);
+  await store.addMember(dylan.id, project.id, maya.id);
   const budget = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -1715,7 +1721,7 @@ test('answer checks: a fixable mistake gets one retry with the problem spelled o
       return { ...script.shift()!(task), tokens: 10 };
     },
   };
-  const { store, engine, dylan, project, agent, snap } = setup(model);
+  const { store, engine, dylan, project, agent, snap } = await setup(model);
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -1902,7 +1908,7 @@ test('routines: who can set them up, where they answer, and each runs once when 
       return { reply: `Done: ${task.request}`, tokens: 1 };
     },
   };
-  const { store, engine, dylan, maya, sam, project, general, agent, snap } = setup(model);
+  const { store, engine, dylan, maya, sam, project, general, agent, snap } = await setup(model);
   const mine = snap(dylan.id).users.find((u) => u.role === 'personal' && u.ownerId === dylan.id)!;
   const myChat = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   const base = { cadence: 'daily', time: '09:00', tzOffset: 0 };
@@ -2089,7 +2095,7 @@ test('google sign-in: anyone with a verified Google account can sign up, the sam
 });
 
 test('sharing from your agent: it says whose agent said it, keeps only sources others can open, and can be taken back', async () => {
-  const { store, dylan, maya, sam, project, general, snap } = setup();
+  const { store, dylan, maya, sam, project, general, snap } = await setup();
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   const myAgent = snap(dylan.id).users.find(
     (u) => u.role === 'personal' && u.ownerId === dylan.id,
@@ -2159,7 +2165,7 @@ test('stopping your agent mid-answer: nothing is said or changed, and only peopl
       return { reply: 'too late' };
     },
   };
-  const { store, engine, dylan, maya, snap } = setup(runtime);
+  const { store, engine, dylan, maya, snap } = await setup(runtime);
   const mine = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   await store.postMessage(dylan.id, { conversationId: mine.id, text: 'take your time' });
   await new Promise((r) => setTimeout(r, 20));
@@ -2186,7 +2192,7 @@ test('a message marked decided reaches the agent as settled', async () => {
       return { reply: 'noted' };
     },
   };
-  const { store, engine, dylan, general, agent } = setup(runtime);
+  const { store, engine, dylan, general, agent } = await setup(runtime);
   const price = await store.postMessage(dylan.id, {
     conversationId: general.id,
     text: 'Team is $32.',
@@ -2211,7 +2217,7 @@ test('pinned pages: every agent in the space reads them in full, and unpinning t
       return task.kind === 'maintenance' ? {} : { reply: 'ok' };
     },
   };
-  const { store, engine, dylan, general, agent, project } = setup(runtime);
+  const { store, engine, dylan, general, agent, project } = await setup(runtime);
   const rules = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -2249,7 +2255,7 @@ test('sheet ranges: the agent gets the chosen cells as a table with column names
       return {};
     },
   };
-  const { store, engine, dylan, general, agent, project } = setup(runtime);
+  const { store, engine, dylan, general, agent, project } = await setup(runtime);
   const sheet = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sheet',
@@ -2300,7 +2306,7 @@ test('sheet ops: an agent asks for a pivot of the chosen cells; code writes it; 
       };
     },
   };
-  const { store, engine, dylan, general, agent, project, snap } = setup(runtime);
+  const { store, engine, dylan, general, agent, project, snap } = await setup(runtime);
   const rows = [
     ['Region', 'Amount'],
     ['North', '100'],
@@ -2377,7 +2383,7 @@ test('sheet ops: a suggested filter is set for everyone when kept, and undo clea
       };
     },
   };
-  const { store, engine, dylan, general, agent, project, snap } = setup(runtime);
+  const { store, engine, dylan, general, agent, project, snap } = await setup(runtime);
   const sheet = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sheet',
@@ -2420,7 +2426,7 @@ test('sheet changes: an agent proposes cells by sheet title, a person applies th
       };
     },
   };
-  const { store, engine, dylan, general, agent, project, snap } = setup(runtime);
+  const { store, engine, dylan, general, agent, project, snap } = await setup(runtime);
   const sheet = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sheet',
@@ -2474,7 +2480,7 @@ test('talking to agents: follow-ups reach them untagged, the workspace agent int
       return { reply: 'Which sheet do you mean?' };
     },
   };
-  const { store, engine, dylan, maya, general, agent, project, snap } = setup(runtime);
+  const { store, engine, dylan, maya, general, agent, project, snap } = await setup(runtime);
   // A new workspace opens with its agent saying what it does.
   const fresh = store.createProject(dylan.id, 'Northwind');
   const intro = snap(dylan.id).messages.find(
@@ -2532,7 +2538,7 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
       return { reply: `Draft: the vendor quoted $2,100.` };
     },
   };
-  const { store, engine, dylan, maya, general, agent, project, snap } = setup(runtime);
+  const { store, engine, dylan, maya, general, agent, project, snap } = await setup(runtime);
   const finance = store.newAgent(dylan.id, {
     name: 'Finance',
     purpose: 'Budget',
@@ -2603,7 +2609,7 @@ test('your private chat: answers say what they read, offer replies to tap, and a
       };
     },
   };
-  const { store, engine, dylan, project, general, snap } = setup(runtime);
+  const { store, engine, dylan, project, general, snap } = await setup(runtime);
   const sheet = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sheet',
@@ -2665,7 +2671,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
       };
     },
   };
-  const { store, engine, dylan, maya, project, agent, snap } = setup(runtime);
+  const { store, engine, dylan, maya, project, agent, snap } = await setup(runtime);
   const sheet = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'sheet',
@@ -2745,7 +2751,7 @@ test('a workspace agent can be talked to one to one: it answers in that chat wit
       return { reply: `Answering: ${task.request}` };
     },
   };
-  const { store, engine, dylan, sam, agent } = setup(runtime);
+  const { store, engine, dylan, sam, agent } = await setup(runtime);
   const chat = await store.openDm(dylan.id, agent.id);
   assert.equal((await store.openDm(dylan.id, agent.id)).id, chat.id, 'the same chat comes back');
   await store.postMessage(dylan.id, { conversationId: chat.id, text: 'what is due this week?' });
@@ -2761,8 +2767,8 @@ test('a workspace agent can be talked to one to one: it answers in that chat wit
 });
 
 test('workspaces: the owner renames, removes people and deletes; anyone else can only leave', async () => {
-  const { store, dylan, maya, sam, project, general, snap } = setup();
-  store.addMember(dylan.id, project.id, sam.id);
+  const { store, dylan, maya, sam, project, general, snap } = await setup();
+  await store.addMember(dylan.id, project.id, sam.id);
   const budget = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
@@ -2776,7 +2782,7 @@ test('workspaces: the owner renames, removes people and deletes; anyone else can
     /Only the person/,
   );
   await assert.rejects(() => store.removeMember(maya.id, project.id, sam.id), /Only the person/);
-  assert.throws(() => store.deleteProject(maya.id, project.id, 'Launch'), /Only the person/);
+  await assert.rejects(() => store.deleteProject(maya.id, project.id, 'Launch'), /Only the person/);
 
   // Renaming carries the names made from the old one.
   await store.renameProject(dylan.id, project.id, 'Spring launch');
@@ -2805,8 +2811,11 @@ test('workspaces: the owner renames, removes people and deletes; anyone else can
 
   // Deleting needs the exact name, then closes it to everyone and stops its invite link.
   const { token } = await store.invite(dylan.id, project.id);
-  assert.throws(() => store.deleteProject(dylan.id, project.id, 'spring'), /Type Spring launch/);
-  store.deleteProject(dylan.id, project.id, 'Spring launch');
+  await assert.rejects(
+    () => store.deleteProject(dylan.id, project.id, 'spring'),
+    /Type Spring launch/,
+  );
+  await store.deleteProject(dylan.id, project.id, 'Spring launch');
   assert.ok(!snap(dylan.id).spaces.some((x) => x.id === project.id));
   assert.equal(store.projectAgent(project.id), null);
   await assert.rejects(() => store.acceptInvite(sam.id, token));
@@ -2830,7 +2839,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
       return { reply: 'ok' };
     },
   };
-  const { store, engine, dylan, maya, project, general, snap } = setup(runtime);
+  const { store, engine, dylan, maya, project, general, snap } = await setup(runtime);
   const personal = store.personalSpace(dylan.id)!;
   const about = snap(dylan.id).resources.find(
     (r) => r.spaceId === personal && r.role === 'orientation',
@@ -2920,7 +2929,7 @@ test('your private space: a file your agent could not read is said in your priva
       return {};
     },
   };
-  const { store, engine, dylan } = setup(runtime);
+  const { store, engine, dylan } = await setup(runtime);
   await store.createResource(dylan.id, {
     spaceId: store.personalSpace(dylan.id)!,
     kind: 'doc',

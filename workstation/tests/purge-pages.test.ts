@@ -12,7 +12,7 @@ after(async () => {
 
 const DAY = 86_400_000;
 
-function setup() {
+async function setup() {
   const app = createApp({
     dbPath: ':memory:',
     staticDir: null,
@@ -25,7 +25,7 @@ function setup() {
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const launch = store.createProject(dylan.id, 'Launch');
-  store.addMember(dylan.id, launch.id, maya.id);
+  await store.addMember(dylan.id, launch.id, maya.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
   const general = snap(dylan.id).conversations.find(
@@ -55,7 +55,7 @@ const ago = (db: Db, ids: string[], days: number) => {
 };
 
 test('purge pages: a deleted page stays through its grace period, then it and its history go', async () => {
-  const { app, store, dylan, maya, launch, general, snap } = setup();
+  const { app, store, dylan, maya, launch, general, snap } = await setup();
   const page = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
@@ -108,7 +108,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
 });
 
 test('purge pages: arrows and cards that went with a page go too; a folder waits for what is in it', async () => {
-  const { store, dylan, launch } = setup();
+  const { store, dylan, launch } = await setup();
   const canvas = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'canvas',
@@ -154,7 +154,7 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
 });
 
 test('purge pages: pages in a deleted workspace wait for the workspace purge', async () => {
-  const { store, dylan, launch } = setup();
+  const { store, dylan, launch } = await setup();
   const page = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
@@ -162,7 +162,7 @@ test('purge pages: pages in a deleted workspace wait for the workspace purge', a
   });
   await store.deleteResource(dylan.id, page.id);
   ago(store.db, [page.id], PURGE_AFTER_DAYS + 1);
-  store.deleteProject(dylan.id, launch.id, 'Launch');
+  await store.deleteProject(dylan.id, launch.id, 'Launch');
   assert.deepEqual(purgeDeletedPages(store.db), []);
   assert.ok(leftovers(store.db, [page.id]).length > 0);
   assert.deepEqual(purgeDeletedPages(store.db, { afterDays: 0 }), [], 'whatever the grace period');

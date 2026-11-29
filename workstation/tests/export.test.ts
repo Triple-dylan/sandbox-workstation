@@ -10,7 +10,7 @@ after(async () => {
   for (const app of opened) await app.close();
 });
 
-function setup() {
+async function setup() {
   const app = createApp({
     dbPath: ':memory:',
     staticDir: null,
@@ -23,7 +23,7 @@ function setup() {
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const launch = store.createProject(maya.id, 'Launch');
-  store.addMember(maya.id, launch.id, dylan.id);
+  await store.addMember(maya.id, launch.id, dylan.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
   const general = snap(maya.id).conversations.find(
@@ -33,7 +33,7 @@ function setup() {
 }
 
 test('export: their own pages, messages, private agent chats, agents, routines and steps', async () => {
-  const { app, store, dylan, maya, launch, general, snap } = setup();
+  const { app, store, dylan, maya, launch, general, snap } = await setup();
   const personal = store.personalSpace(dylan.id)!;
   const agent = store.personalAgent(dylan.id)!;
   const diary = await store.createResource(dylan.id, {
@@ -126,7 +126,7 @@ test('export: their own pages, messages, private agent chats, agents, routines a
 });
 
 test('export: downloaded from the app as a file, only by the person signed in', async () => {
-  const { app, store, dylan } = setup();
+  const { app, store, dylan } = await setup();
   const agent = store.personalAgent(dylan.id)!;
   assert.throws(() => exportMyData(store, agent.id), /Unknown person/);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));

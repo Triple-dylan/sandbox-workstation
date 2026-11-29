@@ -10,7 +10,7 @@ after(async () => {
   for (const app of opened) await app.close();
 });
 
-function setup() {
+async function setup() {
   const app = createApp({
     dbPath: ':memory:',
     staticDir: null,
@@ -24,7 +24,7 @@ function setup() {
   const maya = store.createHuman('Maya');
   const sam = store.createHuman('Sam');
   const launch = store.createProject(dylan.id, 'Launch');
-  store.addMember(dylan.id, launch.id, maya.id);
+  await store.addMember(dylan.id, launch.id, maya.id);
   const role = (userId: string) =>
     (
       store.db
@@ -35,7 +35,7 @@ function setup() {
 }
 
 test('hand over: the owner gives the workspace to someone in it, and becomes a member', async () => {
-  const { store, dylan, maya, launch, role } = setup();
+  const { store, dylan, maya, launch, role } = await setup();
   const given = handOverProject(store, dylan.id, launch.id, maya.id, ' Launch ');
   assert.equal(given.ownerId, maya.id);
   assert.equal(role(maya.id), 'owner');
@@ -50,8 +50,8 @@ test('hand over: the owner gives the workspace to someone in it, and becomes a m
   assert.equal(store.isMember(maya.id, launch.id), true);
 });
 
-test('hand over: only the owner, only to a person in it, and only after typing its name', () => {
-  const { store, dylan, maya, sam, launch, role } = setup();
+test('hand over: only the owner, only to a person in it, and only after typing its name', async () => {
+  const { store, dylan, maya, sam, launch, role } = await setup();
   const agent = store.projectAgent(launch.id)!;
   assert.throws(
     () => handOverProject(store, maya.id, launch.id, maya.id, 'Launch'),
@@ -73,7 +73,7 @@ test('hand over: only the owner, only to a person in it, and only after typing i
 });
 
 test('hand over: from the app, with its own header', async () => {
-  const { app, store, dylan, maya, launch } = setup();
+  const { app, store, dylan, maya, launch } = await setup();
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   const h = { 'content-type': 'application/json', 'x-workstation': '1' };

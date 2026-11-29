@@ -26,7 +26,7 @@ async function space() {
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const project = store.createProject(dylan.id, 'Launch');
-  store.addMember(dylan.id, project.id, maya.id);
+  await store.addMember(dylan.id, project.id, maya.id);
   const page = (title: string, body: string, owner = dylan.id, visibility = 'space') =>
     store.createResource(owner, {
       spaceId: project.id,
