@@ -160,6 +160,13 @@ const messageRow = (
 /** Marks a conversation read for someone, as of now. */
 const READ = `insert into reads (user_id, conversation_id, last_read_at) values (?, ?, ?)
   on conflict (user_id, conversation_id) do update set last_read_at = excluded.last_read_at`;
+/**
+ * Holds a lock on a key until the transaction ends, so two finds-or-makes of the same thing take
+ * turns on Postgres. SQLite transactions already take turns.
+ */
+const lockKey = async (tx: Sql, key: string) => {
+  if (tx.dialect === 'postgres') await tx.get('select pg_advisory_xact_lock(hashtext(?))', key);
+};
 const lockingRead = (tx: Sql, query: string) =>
   tx.dialect === 'postgres' ? `${query} for update` : query;
 
@@ -1810,7 +1817,8 @@ export class Store {
       }>(row?.context) ?? null
     );
   }
-  private createConversation(
+  /** The rows a new conversation is saved as: the conversation, then who is in it. */
+  private conversationRows(
     kind: Conversation['kind'],
     spaceId: Id | null,
     title: string,
@@ -1818,20 +1826,36 @@ export class Store {
     participantIds: Id[],
   ) {
     const conversationId = id();
-    this.run(
-      'insert into conversations values (?, ?, ?, ?, ?, ?)',
-      conversationId,
-      kind,
-      spaceId,
-      title,
-      resourceId,
-      now(),
-    );
-    for (const userId of participantIds)
-      this.run('insert into participants values (?, ?)', conversationId, userId);
+    const rows: [string, ...Value[]][] = [
+      [
+        'insert into conversations (id, kind, space_id, title, resource_id, created_at) values (?, ?, ?, ?, ?, ?)',
+        conversationId,
+        kind,
+        spaceId,
+        title,
+        resourceId,
+        now(),
+      ],
+      ...participantIds.map((userId): [string, ...Value[]] => [
+        'insert into participants (conversation_id, user_id) values (?, ?)',
+        conversationId,
+        userId,
+      ]),
+    ];
+    return { conversationId, rows };
+  }
+  /** Still used where a workspace or an agent is made, which move to the async layer later. */
+  private createConversation(...args: Parameters<Store['conversationRows']>) {
+    const { conversationId, rows } = this.conversationRows(...args);
+    for (const [query, ...values] of rows) this.run(query, ...values);
     return conversationId;
   }
-  createChannel(actorId: Id, spaceId: Id, rawTitle: string) {
+  private async addConversation(tx: Sql, ...args: Parameters<Store['conversationRows']>) {
+    const { conversationId, rows } = this.conversationRows(...args);
+    for (const [query, ...values] of rows) await tx.run(query, ...values);
+    return conversationId;
+  }
+  async createChannel(actorId: Id, spaceId: Id, rawTitle: string) {
     const space = this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Channels belong to projects.');
     const title = rawTitle
@@ -1840,11 +1864,14 @@ export class Store {
       .replace(/[^a-z0-9-]+/g, '-')
       .slice(0, 40);
     if (!title) throw new InputError('A channel name is required.');
-    const conversationId = this.createConversation('channel', spaceId, title, null, []);
+    const conversationId = await this.sql.transaction((tx) =>
+      this.addConversation(tx, 'channel', spaceId, title, null, []),
+    );
     this.changed();
     return this.conversation(conversationId)!;
   }
-  openDm(actorId: Id, otherId: Id) {
+  /** A one-to-one chat with someone: the one there already is, or a new one. */
+  async openDm(actorId: Id, otherId: Id) {
     const other = this.user(otherId);
     // A workspace agent can be talked to one to one, like a person; your own agent lives in the rail.
     const agent =
@@ -1866,37 +1893,48 @@ export class Store {
       !this.memberSpaces(actorId).some((spaceId) => this.isMember(otherId, spaceId))
     )
       throw new InputError('You can message people you share a space with.');
-    const existing = this.get(
-      `select c.id from conversations c where c.kind = 'dm'
-       and (select count(*) from participants p where p.conversation_id = c.id) = 2
-       and exists (select 1 from participants p where p.conversation_id = c.id and p.user_id = ?)
-       and exists (select 1 from participants p where p.conversation_id = c.id and p.user_id = ?)`,
-      actorId,
-      otherId,
-    );
-    if (existing) return this.conversation(existing.id)!;
-    const conversationId = this.createConversation('dm', null, '', null, [actorId, otherId]);
-    this.changed();
-    return this.conversation(conversationId)!;
+    const opened = await this.sql.transaction(async (tx) => {
+      // Two people opening the same chat at once get the same one.
+      await lockKey(tx, `dm:${[actorId, otherId].sort().join(':')}`);
+      const existing = await tx.get(
+        `select c.id from conversations c where c.kind = 'dm'
+         and (select count(*) from participants p where p.conversation_id = c.id) = 2
+         and exists (select 1 from participants p where p.conversation_id = c.id and p.user_id = ?)
+         and exists (select 1 from participants p where p.conversation_id = c.id and p.user_id = ?)`,
+        actorId,
+        otherId,
+      );
+      if (existing) return { id: String(existing.id), made: false };
+      const made = await this.addConversation(tx, 'dm', null, '', null, [actorId, otherId]);
+      return { id: made, made: true };
+    });
+    if (opened.made) this.changed();
+    return this.conversation(opened.id)!;
   }
-  openDiscussion(actorId: Id, resourceId: Id) {
+  /** A page's discussion: the one there already is, or a new one. */
+  async openDiscussion(actorId: Id, resourceId: Id) {
     const resource = this.resource(resourceId);
     if (!resource || !this.canReadResource(actorId, resource))
       throw new AccessError('Not available.');
-    const existing = this.get(
-      `select id from conversations where kind = 'discussion' and resource_id = ?`,
-      resourceId,
-    );
-    if (existing) return this.conversation(existing.id)!;
-    const conversationId = this.createConversation(
-      'discussion',
-      resource.spaceId,
-      resource.title,
-      resourceId,
-      [],
-    );
-    this.changed();
-    return this.conversation(conversationId)!;
+    const opened = await this.sql.transaction(async (tx) => {
+      await lockKey(tx, `discussion:${resourceId}`);
+      const existing = await tx.get(
+        `select id from conversations where kind = 'discussion' and resource_id = ?`,
+        resourceId,
+      );
+      if (existing) return { id: String(existing.id), made: false };
+      const made = await this.addConversation(
+        tx,
+        'discussion',
+        resource.spaceId,
+        resource.title,
+        resourceId,
+        [],
+      );
+      return { id: made, made: true };
+    });
+    if (opened.made) this.changed();
+    return this.conversation(opened.id)!;
   }
   /** Agents that may be addressed in this conversation. */
   addressableAgents(userId: Id, conversation: Conversation) {

@@ -85,9 +85,9 @@ test('privacy: private notes, project membership and DMs are only visible to the
     'sharing keeps the original identity',
   );
 
-  const dm = store.openDm(dylan.id, maya.id);
+  const dm = await store.openDm(dylan.id, maya.id);
   await store.postMessage(dylan.id, { conversationId: dm.id, text: 'Lunch?' });
-  assert.equal(store.openDm(maya.id, dylan.id).id, dm.id);
+  assert.equal((await store.openDm(maya.id, dylan.id)).id, dm.id);
   assert.ok(snap(maya.id).messages.some((m) => m.text === 'Lunch?'));
   assert.ok(!snap(sam.id).messages.some((m) => m.text === 'Lunch?'));
   await assert.rejects(
@@ -209,6 +209,33 @@ test('a connection keeps its account and refresh token when a refresh leaves the
   assert.equal(await store.connection(dylan.id, 'google'), null);
 });
 
+test('two people opening the same chat or discussion at once get the same one', async () => {
+  const { store, dylan, maya, project } = setup();
+  const [a, b] = await Promise.all([
+    store.openDm(dylan.id, maya.id),
+    store.openDm(maya.id, dylan.id),
+  ]);
+  assert.equal(a.id, b.id);
+  const page = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'doc',
+    body: 'Plan',
+  });
+  const [c, d] = await Promise.all([
+    store.openDiscussion(dylan.id, page.id),
+    store.openDiscussion(maya.id, page.id),
+  ]);
+  assert.equal(c.id, d.id);
+  assert.equal(
+    (
+      store.db
+        .prepare(`select count(*) n from conversations where kind in ('dm', 'discussion')`)
+        .get() as any
+    ).n,
+    2,
+  );
+});
+
 test('situation 2: a private ask is answered privately using what the asker can see', async () => {
   const { app, store, engine, dylan, maya, snap } = setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
@@ -236,8 +263,8 @@ test('situation 4: discussing selected work anchors to the resource and respects
     kind: 'doc',
     body: 'Ship on Friday',
   });
-  const discussion = store.openDiscussion(dylan.id, note.id);
-  assert.equal(store.openDiscussion(maya.id, note.id).id, discussion.id);
+  const discussion = await store.openDiscussion(dylan.id, note.id);
+  assert.equal((await store.openDiscussion(maya.id, note.id)).id, discussion.id);
   await store.postMessage(maya.id, {
     conversationId: discussion.id,
     text: 'Friday is tight',
@@ -681,7 +708,7 @@ test('pins point at a message; a pin of a private conversation never becomes sha
   assert.equal(pin.visibility, 'space');
   assert.equal(JSON.parse(pin.body).quote, 'Deposit due Friday');
   // A direct message pinned onto a shared canvas stays visible to its pinner only.
-  const dm = store.openDm(maya.id, dylan.id);
+  const dm = await store.openDm(maya.id, dylan.id);
   const whisper = await store.postMessage(maya.id, { conversationId: dm.id, text: 'between us' });
   const privatePin = await store.createResource(dylan.id, {
     spaceId: project.id,
@@ -955,7 +982,7 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
     title: 'Shortlist',
     body: '# Shortlist\n\nPaperie costs $58 for 50 boxes.',
   });
-  const feed = store.openDiscussion(dylan.id, page.id);
+  const feed = await store.openDiscussion(dylan.id, page.id);
   const comment = await store.postMessage(dylan.id, {
     conversationId: feed.id,
     text: 'replace this with: Paperie costs $61 for 50 boxes.',
@@ -1692,7 +1719,7 @@ test('answer checks: a fixable mistake gets one retry with the problem spelled o
     title: 'Shortlist',
     body: '# Shortlist\n\nPaperie costs $58 for 50 boxes.',
   });
-  const feed = store.openDiscussion(dylan.id, page.id);
+  const feed = await store.openDiscussion(dylan.id, page.id);
   const ask = async (text: string) => {
     const m = await store.postMessage(dylan.id, {
       conversationId: feed.id,
@@ -2095,7 +2122,7 @@ test('sharing from your agent: it says whose agent said it, keeps only sources o
   await assert.rejects(() =>
     store.postMessage(maya.id, { conversationId: general.id, text: 'x', sharedFrom: answer.id }),
   );
-  const dm = store.openDm(dylan.id, sam.id);
+  const dm = await store.openDm(dylan.id, sam.id);
   await assert.rejects(() =>
     store.postMessage(dylan.id, { conversationId: general.id, text: 'x', sharedFrom: shared.id }),
   );
@@ -2716,8 +2743,8 @@ test('a workspace agent can be talked to one to one: it answers in that chat wit
     },
   };
   const { store, engine, dylan, sam, agent } = setup(runtime);
-  const chat = store.openDm(dylan.id, agent.id);
-  assert.equal(store.openDm(dylan.id, agent.id).id, chat.id, 'the same chat comes back');
+  const chat = await store.openDm(dylan.id, agent.id);
+  assert.equal((await store.openDm(dylan.id, agent.id)).id, chat.id, 'the same chat comes back');
   await store.postMessage(dylan.id, { conversationId: chat.id, text: 'what is due this week?' });
   await engine.idle();
   const answer = store.messages(chat.id, 10).at(-1)!;
@@ -2725,9 +2752,9 @@ test('a workspace agent can be talked to one to one: it answers in that chat wit
   assert.equal(answer.replyTo, null, 'a chat, not a thread');
   assert.match(answer.text, /what is due this week/);
   // Someone outside the workspace cannot open a chat with its agent.
-  assert.throws(() => store.openDm(sam.id, agent.id), /Choose another person/);
+  await assert.rejects(() => store.openDm(sam.id, agent.id), /Choose another person/);
   // Your own agent stays in the rail.
-  assert.throws(() => store.openDm(dylan.id, store.personalAgent(dylan.id)!.id));
+  await assert.rejects(() => store.openDm(dylan.id, store.personalAgent(dylan.id)!.id));
 });
 
 test('workspaces: the owner renames, removes people and deletes; anyone else can only leave', async () => {

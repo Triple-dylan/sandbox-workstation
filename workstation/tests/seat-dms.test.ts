@@ -35,9 +35,9 @@ async function setup() {
 
 test('seat dms: a teammate messages the seat one to one; it reads and answers there', async () => {
   const { store, maya, seat, call } = await setup();
-  const dm = store.openDm(maya.id, seat.agent.id);
+  const dm = await store.openDm(maya.id, seat.agent.id);
   assert.equal(dm.kind, 'dm');
-  assert.equal(store.openDm(maya.id, seat.agent.id).id, dm.id, 'the same chat each time');
+  assert.equal((await store.openDm(maya.id, seat.agent.id)).id, dm.id, 'the same chat each time');
   const ask = await store.postMessage(maya.id, {
     conversationId: dm.id,
     text: 'Can you draft the FAQ?',
@@ -77,7 +77,7 @@ test('seat dms: a teammate messages the seat one to one; it reads and answers th
 
 test('seat dms: it opens DMs only with people it works with, and loses them when it leaves', async () => {
   const { store, seats, dylan, maya, sam, launch, seat, call } = await setup();
-  assert.throws(() => store.openDm(sam.id, seat.agent.id), /share a space|another person/);
+  await assert.rejects(() => store.openDm(sam.id, seat.agent.id), /share a space|another person/);
 
   const opened = await call('POST', '/dms', { userId: dylan.id });
   assert.equal(opened.status, 200);
@@ -88,13 +88,13 @@ test('seat dms: it opens DMs only with people it works with, and loses them when
   assert.equal((await call('POST', '/dms', {})).status, 403);
 
   // A DM between two people is not its to read, even if it knows the id.
-  const between = store.openDm(dylan.id, maya.id);
+  const between = await store.openDm(dylan.id, maya.id);
   await store.postMessage(dylan.id, { conversationId: between.id, text: 'private' });
   assert.equal((await call('GET', `/chats/${between.id}/messages`)).status, 403);
   assert.equal((await call('POST', `/chats/${between.id}/messages`, { text: 'hi' })).status, 403);
 
   // Taken out of the only workspace it shared with Maya, their DM closes to it.
-  const dm = store.openDm(maya.id, seat.agent.id);
+  const dm = await store.openDm(maya.id, seat.agent.id);
   await store.postMessage(maya.id, { conversationId: dm.id, text: 'still there?' });
   seats.leave(dylan.id, seat.agent.id, launch.id);
   assert.deepEqual((await call('GET', '/dms')).body, []);

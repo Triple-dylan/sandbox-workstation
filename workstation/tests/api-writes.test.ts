@@ -61,7 +61,7 @@ test('api writes: it speaks in chats as itself, never in ones it cannot read', a
     body: 'Draft',
     visibility: 'private',
   });
-  const hidden = store.openDiscussion(maya.id, draft.id);
+  const hidden = await store.openDiscussion(maya.id, draft.id);
   assert.equal((await call('POST', `/chats/${hidden.id}/messages`, { text: 'hi' })).status, 403);
 });
 

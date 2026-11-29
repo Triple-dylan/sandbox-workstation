@@ -217,11 +217,11 @@ export class OutsideAgent {
       .map((c) => this.dmInfo(c));
   }
   /** Opens (or finds) its direct message with a person it shares a workspace with. */
-  openDm(input: { userId?: unknown }) {
+  async openDm(input: { userId?: unknown }) {
     const userId = typeof input.userId === 'string' ? input.userId : '';
     if (!this.sharesSpace(userId))
       throw new AccessError('You can message people you share a workspace with.');
-    return this.dmInfo(this.store.openDm(this.agent.id, userId));
+    return this.dmInfo(await this.store.openDm(this.agent.id, userId));
   }
   /**
    * A chat's messages, oldest first. Without `since`, the latest ones; with it, the first ones

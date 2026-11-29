@@ -98,7 +98,7 @@ test('webhooks: new messages it can read arrive signed; its own and hidden ones 
     body: 'Draft',
     visibility: 'private',
   });
-  const hidden = store.openDiscussion(maya.id, draft.id);
+  const hidden = await store.openDiscussion(maya.id, draft.id);
   await store.postMessage(maya.id, { conversationId: hidden.id, text: 'private note' });
   await settle();
   const messages = got.filter((g) => g.event.type === 'message.created');

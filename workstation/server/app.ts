@@ -549,11 +549,11 @@ export function createApp(options: AppOptions) {
       return send(res, 200, { ok: true });
     }
     if (path === '/api/channels' && method === 'POST')
-      return send(res, 200, store.createChannel(me.id, str('spaceId'), str('title')));
+      return send(res, 200, await store.createChannel(me.id, str('spaceId'), str('title')));
     if (path === '/api/dms' && method === 'POST')
-      return send(res, 200, store.openDm(me.id, str('userId')));
+      return send(res, 200, await store.openDm(me.id, str('userId')));
     if (path === '/api/discussions' && method === 'POST')
-      return send(res, 200, store.openDiscussion(me.id, str('resourceId')));
+      return send(res, 200, await store.openDiscussion(me.id, str('resourceId')));
     if (path === '/api/messages' && method === 'POST')
       return send(
         res,

@@ -58,7 +58,7 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
   });
   await store.postMessage(sam.id, { conversationId: elsewhere.id, text: 'not yours' });
   await store.createResource(sam.id, { spaceId: other.id, kind: 'doc', body: 'x' });
-  const dm = store.openDm(maya.id, seat.agent.id);
+  const dm = await store.openDm(maya.id, seat.agent.id);
   await tick();
   const direct = await store.postMessage(maya.id, { conversationId: dm.id, text: 'Just you' });
 
