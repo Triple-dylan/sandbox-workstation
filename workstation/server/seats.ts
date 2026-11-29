@@ -180,7 +180,7 @@ export class Seats {
     );
     return {
       agent: (await this.store.user(agentId))!,
-      spaceIds: this.spacesOf(agentId),
+      spaceIds: await this.spacesOf(agentId),
       tokens: tokens.map(toToken),
     };
   }
@@ -298,7 +298,7 @@ export class Seats {
           ? { id: resource.id, title: resource.title }
           : null;
       if (resource && !page) hidden = true;
-      const conversation = r.chat_id ? this.store.conversation(r.chat_id) : null;
+      const conversation = r.chat_id ? await this.store.conversation(r.chat_id) : null;
       const chat =
         conversation && (await this.store.canReadConversation(actorId, conversation))
           ? { id: conversation.id, title: conversation.title }

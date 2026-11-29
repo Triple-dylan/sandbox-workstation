@@ -70,7 +70,7 @@ export class Mcp {
     this.store = store;
     this.seats = seats;
     // A restart forgets who was at work; nobody should orbit forever.
-    store.endOutsideJobs();
+    store.endOutsideJobs().catch((error) => console.error('ending outside work failed', error));
     this.tools = this.makeTools();
   }
 
@@ -217,7 +217,7 @@ export class Mcp {
   }
 
   private async instructions(seat: User) {
-    const spaces = (await each(this.seats.spacesOf(seat.id), (id) => this.store.space(id)))
+    const spaces = (await each(await this.seats.spacesOf(seat.id), (id) => this.store.space(id)))
       .map((space) => space?.name)
       .filter(Boolean);
     return [
@@ -236,7 +236,7 @@ export class Mcp {
   // ---------- what the seat can reach ----------
 
   private async spacesOf(seat: User) {
-    return (await each(this.seats.spacesOf(seat.id), (id) => this.store.space(id))).filter(
+    return (await each(await this.seats.spacesOf(seat.id), (id) => this.store.space(id))).filter(
       (space): space is Space => !!space,
     );
   }
@@ -265,22 +265,19 @@ export class Mcp {
       (spaceId ? [await this.space(seat, spaceId)] : await this.spacesOf(seat)).map((s) => s.id),
     );
     return keep(
-      this.store
-        .conversationIds()
-        .map((id) => this.store.conversation(id)!)
-        .filter((c) => !!c && !!c.spaceId && spaces.has(c.spaceId)),
+      (await this.store.allConversations()).filter((c) => !!c.spaceId && spaces.has(c.spaceId)),
       (c) => this.store.canReadConversation(seat.id, c),
     );
   }
   private async conversation(seat: User, conversationId: string) {
-    const c = this.store.conversation(conversationId);
+    const c = await this.store.conversation(conversationId);
     if (!c || !c.spaceId || !(await this.store.canReadConversation(seat.id, c)))
       throw new ToolError('Unknown chat. Use list_chats.');
     return c;
   }
-  private general(spaceId: Id) {
-    const id = this.store.generalChannel(spaceId);
-    return id ? this.store.conversation(id) : null;
+  private async general(spaceId: Id) {
+    const id = await this.store.generalChannel(spaceId);
+    return id ? await this.store.conversation(id) : null;
   }
   private async name(userId: Id) {
     return (await this.store.user(userId))?.name ?? 'Someone';
@@ -392,7 +389,9 @@ export class Mcp {
       if (c.spaceId !== spaceId) throw new ToolError('That chat is in another workspace.');
       return c;
     }
-    const c = page ? await this.store.openDiscussion(seat.id, page.id) : this.general(spaceId);
+    const c = page
+      ? await this.store.openDiscussion(seat.id, page.id)
+      : await this.general(spaceId);
     if (!c) throw new ToolError('Name a chat_id to put the suggestion in.');
     return c;
   }
@@ -696,7 +695,7 @@ export class Mcp {
         readOnly: true,
         run: async (seat, args) => {
           const page = await this.page(seat, required(args, 'page_id'));
-          const discussion = this.store.discussionOf(page.id);
+          const discussion = await this.store.discussionOf(page.id);
           if (!discussion) return [];
           return each(await this.store.messages(discussion), async (m) => ({
             ...(await this.messageSummary(m)),

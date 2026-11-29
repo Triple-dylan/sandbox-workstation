@@ -442,7 +442,10 @@ export class Store {
     let name = base;
     for (
       let n = 2;
-      this.get(`select 1 from users where kind = 'human' and lower(name) = lower(?)`, name);
+      await this.sql.get(
+        `select 1 from users where kind = 'human' and lower(name) = lower(?)`,
+        name,
+      );
       n++
     )
       name = `${base} ${n}`;
@@ -801,38 +804,40 @@ export class Store {
       : null;
   }
   /** Every conversation's id, oldest first. */
-  conversationIds() {
-    return this.all('select id from conversations order by created_at, rowid').map(
+  async conversationIds() {
+    return (await this.sql.all('select id from conversations order by created_at, rowid')).map(
       (r) => r.id as Id,
     );
   }
   /** A workspace's general channel, or its first channel if general is gone. */
-  generalChannel(spaceId: Id) {
-    const row = this.get(
+  async generalChannel(spaceId: Id) {
+    const row = await this.sql.get(
       `select id from conversations where kind = 'channel' and space_id = ? order by case when title = 'general' then 0 else 1 end, created_at limit 1`,
       spaceId,
     );
     return row ? (row.id as Id) : null;
   }
   /** A page's discussion, if anyone has started one. */
-  discussionOf(resourceId: Id) {
-    const row = this.get(
+  async discussionOf(resourceId: Id) {
+    const row = await this.sql.get(
       `select id from conversations where kind = 'discussion' and resource_id = ?`,
       resourceId,
     );
     return row ? (row.id as Id) : null;
   }
   /** After a restart nobody outside is still at work, so none should look busy. */
-  endOutsideJobs() {
-    this.run(
+  async endOutsideJobs() {
+    await this.sql.run(
       `update jobs set status = 'done' where runtime = 'outside' and status in ('queued', 'running')`,
     );
   }
   /** The shared workspaces someone is in, oldest first; deleted ones are gone. */
-  workspacesOf(userId: Id) {
-    return this.all(
-      `select m.space_id from members m join spaces s on s.id = m.space_id where m.user_id = ? and s.kind = 'project' and s.deleted_at is null order by s.created_at`,
-      userId,
+  async workspacesOf(userId: Id) {
+    return (
+      await this.sql.all(
+        `select m.space_id from members m join spaces s on s.id = m.space_id where m.user_id = ? and s.kind = 'project' and s.deleted_at is null order by s.created_at`,
+        userId,
+      )
     ).map((r) => r.space_id as Id);
   }
   async requireMember(userId: Id, spaceId: Id) {
@@ -1081,9 +1086,11 @@ export class Store {
     const agent = await this.personalAgent(userId);
     if (!agent) return null;
     return (
-      (await this.sql.all(`select id from conversations where kind = 'agent-private'`))
-        .map((r) => this.conversation(r.id)!)
-        .find((c) => c.participantIds.includes(agent.id) && c.participantIds.includes(userId)) ??
+      (
+        await this.withPeople(
+          await this.sql.all(`select * from conversations where kind = 'agent-private'`),
+        )
+      ).find((c) => c.participantIds.includes(agent.id) && c.participantIds.includes(userId)) ??
       null
     );
   }
@@ -1150,7 +1157,7 @@ export class Store {
       text: `${asker} asked, through their agent: "${r.request}"\n\nDraft a short answer I could send ${asker}. Use only what is fine to share with them.`,
       context: { resourceIds: [], spaceId: r.spaceId, conversationIds: [] },
     });
-    this.run(
+    await this.sql.run(
       "update agent_requests set status = 'drafting', draft_id = ? where id = ?",
       draft.id,
       requestId,
@@ -1177,7 +1184,7 @@ export class Store {
         sentBy: { agentId: myAgent.id, ownerId: actorId },
       },
     );
-    this.run(
+    await this.sql.run(
       "update agent_requests set status = 'sent', answer = ? where id = ?",
       answer,
       requestId,
@@ -1328,8 +1335,8 @@ export class Store {
     if (input.kind === 'pin') {
       // A pin points at a message the actor can read. Pins of private conversations stay private.
       const wanted = parse<{ messageId?: string }>(body)?.messageId;
-      const row = wanted && this.get('select * from messages where id = ?', wanted);
-      const source = row && this.conversation(row.conversation_id);
+      const row = wanted && (await this.sql.get('select * from messages where id = ?', wanted));
+      const source = row && (await this.conversation(row.conversation_id));
       if (!row || !source || !(await this.canReadConversation(actorId, source)))
         throw new AccessError('Not available.');
       const shared = source.kind === 'channel' && source.spaceId === space.id;
@@ -1382,7 +1389,7 @@ export class Store {
       title = title || 'Untitled canvas';
     } else if (input.kind === 'embed' && parse<{ conversationId?: string }>(body)?.conversationId) {
       // A channel placed on the canvas as a live window.
-      const chat = this.conversation(parse<{ conversationId: string }>(body)!.conversationId);
+      const chat = await this.conversation(parse<{ conversationId: string }>(body)!.conversationId);
       if (
         !chat ||
         chat.kind !== 'channel' ||
@@ -1862,28 +1869,68 @@ export class Store {
 
   // ---------- conversations ----------
 
-  conversation(conversationId: Id) {
-    const row = this.get('select * from conversations where id = ?', conversationId);
-    if (!row) return null;
-    return {
-      id: row.id,
-      kind: row.kind,
-      spaceId: row.space_id,
-      title: row.title,
-      resourceId: row.resource_id,
-      participantIds: this.all(
-        'select user_id from participants where conversation_id = ?',
-        row.id,
-      ).map((p) => p.user_id),
-      pinnedIds: this.all(
-        'select resource_id from channel_pins where conversation_id = ?',
-        row.id,
-      ).map((p) => p.resource_id),
-    } as Conversation;
+  async conversation(conversationId: Id, sql: Sql = this.sql) {
+    const row = await sql.get('select * from conversations where id = ?', conversationId);
+    return row ? (await this.withPeople([row], sql))[0] : null;
+  }
+  /** Every conversation, oldest first. */
+  async allConversations() {
+    return this.withPeople(
+      await this.sql.all('select * from conversations order by created_at, rowid'),
+    );
+  }
+  /** These conversations, in the order given, leaving out any that are gone. */
+  async conversationsIn(conversationIds: Id[], sql: Sql = this.sql) {
+    if (!conversationIds.length) return [];
+    const each = oneOf(sql.dialect);
+    const found = new Map(
+      (
+        await this.withPeople(
+          await sql.all(
+            `select * from conversations where id in ${each}`,
+            list(sql.dialect, conversationIds),
+          ),
+          sql,
+        )
+      ).map((c) => [c.id, c]),
+    );
+    return conversationIds.flatMap((id) => found.get(id) ?? []);
+  }
+  /** Conversations from their rows, with who is in each and what is pinned, in two more reads. */
+  private async withPeople(rows: Row[], sql: Sql = this.sql): Promise<Conversation[]> {
+    const each = oneOf(sql.dialect);
+    const ids = list(
+      sql.dialect,
+      rows.map((r) => r.id as Id),
+    );
+    const people = new Map<Id, Id[]>();
+    for (const p of await sql.all(
+      `select conversation_id, user_id from participants where conversation_id in ${each}`,
+      ids,
+    ))
+      people.set(p.conversation_id, [...(people.get(p.conversation_id) ?? []), p.user_id]);
+    const pins = new Map<Id, Id[]>();
+    for (const p of await sql.all(
+      `select conversation_id, resource_id from channel_pins where conversation_id in ${each}`,
+      ids,
+    ))
+      pins.set(p.conversation_id, [...(pins.get(p.conversation_id) ?? []), p.resource_id]);
+    return rows.map(
+      (row) =>
+        ({
+          id: row.id,
+          kind: row.kind,
+          spaceId: row.space_id,
+          title: row.title,
+          resourceId: row.resource_id,
+          participantIds: people.get(row.id) ?? [],
+          pinnedIds: pins.get(row.id) ?? [],
+        }) as Conversation,
+    );
   }
   /** Pins a page along the top of a channel, or takes it down. */
   async setPin(actorId: Id, conversationId: Id, resourceId: Id, on: boolean) {
-    const conversation = this.conversation(conversationId);
+    const conversation = await this.conversation(conversationId);
     const resource = this.resource(resourceId);
     if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
@@ -1910,7 +1957,7 @@ export class Store {
   /** Marks a comment dealt with, or reopens it. Anyone who can read the conversation may. */
   async resolveMessage(actorId: Id, messageId: Id, resolved: boolean) {
     const row = await this.sql.get('select conversation_id from messages where id = ?', messageId);
-    const conversation = row && this.conversation(String(row.conversation_id));
+    const conversation = row && (await this.conversation(String(row.conversation_id)));
     if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run(
@@ -1979,7 +2026,7 @@ export class Store {
       this.addConversation(tx, 'channel', spaceId, title, null, []),
     );
     this.changed();
-    return this.conversation(conversationId)!;
+    return (await this.conversation(conversationId))!;
   }
   /** A one-to-one chat with someone: the one there already is, or a new one. */
   async openDm(actorId: Id, otherId: Id) {
@@ -2020,7 +2067,7 @@ export class Store {
       return { id: made, made: true };
     });
     if (opened.made) this.changed();
-    return this.conversation(opened.id)!;
+    return (await this.conversation(opened.id))!;
   }
   /** A page's discussion: the one there already is, or a new one. */
   async openDiscussion(actorId: Id, resourceId: Id) {
@@ -2045,7 +2092,7 @@ export class Store {
       return { id: made, made: true };
     });
     if (opened.made) this.changed();
-    return this.conversation(opened.id)!;
+    return (await this.conversation(opened.id))!;
   }
   /** Agents that may be addressed in this conversation. */
   async addressableAgents(userId: Id, conversation: Conversation) {
@@ -2085,24 +2132,24 @@ export class Store {
     const allowed = new Set((await this.addressableAgents(actorId, conversation)).map((a) => a.id));
     const isAgent = (userId: Id | null | undefined) => !!userId && allowed.has(userId);
     if (replyTo) {
-      const root = this.get('select * from messages where id = ?', replyTo);
+      const root = await this.sql.get('select * from messages where id = ?', replyTo);
       if (!root) return null;
       if (isAgent(root.addressed_to)) return root.addressed_to;
       if (isAgent(root.author_id)) return root.author_id;
-      const answered = this.get(
+      const answered = await this.sql.get(
         'select author_id from messages where reply_to = ? order by created_at desc, rowid desc limit 1',
         replyTo,
       );
       return isAgent(answered?.author_id) ? answered!.author_id : null;
     }
-    const last = this.get(
+    const last = await this.sql.get(
       'select * from messages where conversation_id = ? order by created_at desc, rowid desc limit 1',
       conversation.id,
     );
     if (!last || !isAgent(last.author_id) || !String(last.text).includes('?')) return null;
     if (Date.now() - Date.parse(last.created_at) > 15 * 60_000) return null;
     const asked = last.reply_to
-      ? this.get('select author_id from messages where id = ?', last.reply_to)
+      ? await this.sql.get('select author_id from messages where id = ?', last.reply_to)
       : null;
     return asked?.author_id === actorId ? last.author_id : null;
   }
@@ -2124,7 +2171,7 @@ export class Store {
       read?: string[];
     } = {},
   ) {
-    const conversation = this.conversation(request.conversationId);
+    const conversation = await this.conversation(request.conversationId);
     // relay: an agent answering in someone's private conversation because their own agent asked it to.
     if (!conversation || (!extra.relay && !(await this.canReadConversation(actorId, conversation))))
       throw new AccessError('Not available.');
@@ -2172,7 +2219,7 @@ export class Store {
         'select * from messages where id = ?',
         request.sharedFrom,
       );
-      const from = original && this.conversation(String(original.conversation_id));
+      const from = original && (await this.conversation(String(original.conversation_id)));
       if (
         !original ||
         !from ||
@@ -2300,7 +2347,7 @@ export class Store {
   /** Adds a reaction, or takes it back if they had already made it. */
   async toggleReaction(actorId: Id, messageId: Id, emoji: string) {
     const row = await this.sql.get('select conversation_id from messages where id = ?', messageId);
-    const conversation = row && this.conversation(String(row.conversation_id));
+    const conversation = row && (await this.conversation(String(row.conversation_id)));
     if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     if (!(REACTIONS as readonly string[]).includes(emoji))
@@ -2324,7 +2371,7 @@ export class Store {
     this.changed();
   }
   async markRead(userId: Id, conversationId: Id) {
-    const conversation = this.conversation(conversationId);
+    const conversation = await this.conversation(conversationId);
     if (!conversation || !(await this.canReadConversation(userId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run(READ, userId, conversationId, now());
@@ -2386,7 +2433,7 @@ export class Store {
     const job = await this.job(jobId);
     if (!job || (job.status !== 'running' && job.status !== 'queued'))
       throw new InputError('That has already finished.');
-    const conversation = job.conversationId ? this.conversation(job.conversationId) : null;
+    const conversation = job.conversationId ? await this.conversation(job.conversationId) : null;
     const allowed = conversation
       ? await this.canReadConversation(actorId, conversation)
       : await this.isMember(actorId, job.spaceId);
@@ -2433,7 +2480,7 @@ export class Store {
   }
   async stopAssignment(actorId: Id, assignmentId: Id) {
     const assignment = await this.assignment(assignmentId);
-    const conversation = assignment && this.conversation(assignment.conversationId);
+    const conversation = assignment && (await this.conversation(assignment.conversationId));
     if (!assignment || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('update assignments set active = 0 where id = ?', assignmentId);
@@ -2471,20 +2518,24 @@ export class Store {
     if (agent.role === 'personal') {
       if ((await this.principal(agent.id)) !== actorId) throw new AccessError('Not available.');
       conversation =
-        (await this.sql.all(`select id from conversations where kind = 'agent-private'`))
-          .map((r) => this.conversation(r.id)!)
-          .find((c) => c.participantIds.includes(agent.id)) ?? null;
+        (
+          await this.withPeople(
+            await this.sql.all(`select * from conversations where kind = 'agent-private'`),
+          )
+        ).find((c) => c.participantIds.includes(agent.id)) ?? null;
     } else {
       if (!agent.spaceId || !(await this.isMember(actorId, agent.spaceId)))
         throw new AccessError('Not available.');
       conversation = input.conversationId
-        ? this.conversation(input.conversationId)
+        ? await this.conversation(input.conversationId)
         : ((
-            await this.sql.all(
-              `select id from conversations where kind = 'channel' and space_id = ? order by created_at`,
-              agent.spaceId,
+            await this.withPeople(
+              await this.sql.all(
+                `select * from conversations where kind = 'channel' and space_id = ? order by created_at limit 1`,
+                agent.spaceId,
+              ),
             )
-          ).map((r) => this.conversation(r.id)!)[0] ?? null);
+          )[0] ?? null);
       if (
         conversation &&
         (conversation.spaceId !== agent.spaceId || conversation.kind !== 'channel')
@@ -2513,7 +2564,7 @@ export class Store {
   }
   async deleteRoutine(actorId: Id, routineId: Id) {
     const row = await this.sql.get('select * from routines where id = ?', routineId);
-    const conversation = row && this.conversation(row.conversation_id);
+    const conversation = row && (await this.conversation(row.conversation_id));
     if (!row || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('delete from routines where id = ?', routineId);
@@ -2730,7 +2781,7 @@ export class Store {
       );
     }
     const job = await this.job(approval.jobId);
-    const from = job?.conversationId ? this.conversation(job.conversationId) : null;
+    const from = job?.conversationId ? await this.conversation(job.conversationId) : null;
     if (from && !(await this.canReadConversation(actorId, from)))
       throw new AccessError('Not available.');
     // What comes out of a private conversation stays private to the person until they share it.
@@ -3031,7 +3082,7 @@ export class Store {
         'select conversation_id from messages where id = ?',
         input.sourceMessageId,
       );
-      const conversation = row && this.conversation(row.conversation_id);
+      const conversation = row && (await this.conversation(row.conversation_id));
       if (
         conversation &&
         (await this.canReadConversation(actorId, conversation)) &&
@@ -3212,9 +3263,7 @@ export class Store {
         spaces.map((s) => s.id),
       )
     ).map((r) => (grants.has(r.id) ? { ...r, grants: grants.get(r.id) } : r));
-    const everyConversation = (
-      await this.sql.all('select id from conversations order by created_at, rowid')
-    ).map((r) => this.conversation(r.id)!);
+    const everyConversation = await this.allConversations();
     const conversations = await keep(everyConversation, (c) => this.canReadConversation(userId, c));
     const conversationIds = new Set(conversations.map((c) => c.id));
     const messages: Message[] = [];
