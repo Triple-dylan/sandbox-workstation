@@ -417,7 +417,7 @@ export class Mcp {
     if (!current) return false;
     clearTimeout(current.timer);
     this.working.delete(seatId);
-    if (this.store.job(current.jobId)?.status === 'running')
+    if ((await this.store.job(current.jobId))?.status === 'running')
       await this.store.setJob(current.jobId, 'done');
     return true;
   }

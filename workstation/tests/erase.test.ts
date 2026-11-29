@@ -137,7 +137,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   assert.equal(kept.replyTo ?? null, null, 'her reply stays, no longer pointing at his message');
   assert.ok(view.messages.some((m) => m.conversationId === dm.id && m.text === 'Hi Dylan'));
   assert.ok(!view.messages.some((m) => m.text.includes('555')));
-  assert.equal(store.goals(launch.id)[0].ownerId ?? null, null);
+  assert.equal((await store.goals(launch.id))[0].ownerId ?? null, null);
   assert.equal((store.db.prepare('select count(*) n from routines').get() as any).n, 0);
 });
 

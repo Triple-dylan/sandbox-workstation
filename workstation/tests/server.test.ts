@@ -148,7 +148,10 @@ test('two presses on the same suggestion at once apply it once', async () => {
   ]);
   assert.equal(first.status, 'fulfilled');
   assert.equal(second.status, 'rejected');
-  assert.equal(store.goals(project.id).filter((g) => g.title === 'Book the venue').length, 1);
+  assert.equal(
+    (await store.goals(project.id)).filter((g) => g.title === 'Book the venue').length,
+    1,
+  );
   assert.equal((await store.approval(approval.id))!.status, 'approved');
   await app.close();
 });
@@ -2196,7 +2199,7 @@ test('stopping your agent mid-answer: nothing is said or changed, and only peopl
   release();
   await engine.idle();
   assert.ok(!(await snap(dylan.id)).messages.some((m) => m.text === 'too late'));
-  assert.match(store.job(job.id)!.error ?? '', /^Stopped by Dylan/);
+  assert.match((await store.job(job.id))!.error ?? '', /^Stopped by Dylan/);
 });
 
 test('a message marked decided reaches the agent as settled', async () => {

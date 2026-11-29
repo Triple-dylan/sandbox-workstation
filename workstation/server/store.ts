@@ -3,7 +3,7 @@ import { MAX_COLS, MAX_ROWS, readRange, readSheet } from '../shared/sheet.ts';
 import { readOp, runOp } from '../shared/sheetOps.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Db } from './db.ts';
-import type { Sql, Value } from './sql/index.ts';
+import { list, oneOf, type Sql, type Value } from './sql/index.ts';
 import { sqliteSql } from './sql/sqlite.ts';
 import { passageVectors, type PassageVectors } from './sql/vectors.ts';
 import {
@@ -1109,11 +1109,13 @@ export class Store {
     const r = await this.sql.get('select * from agent_requests where id = ?', requestId);
     return r ? toAgentRequest(r) : null;
   }
-  agentRequestsFor(userId: Id) {
-    return this.all(
-      'select * from agent_requests where from_user = ? or to_user = ? order by created_at desc limit 40',
-      userId,
-      userId,
+  async agentRequestsFor(userId: Id) {
+    return (
+      await this.sql.all(
+        'select * from agent_requests where from_user = ? or to_user = ? order by created_at desc limit 40',
+        userId,
+        userId,
+      )
     ).map(toAgentRequest);
   }
   /** The person asked has their own agent draft an answer, privately, for them to look over. */
@@ -2302,10 +2304,10 @@ export class Store {
       at,
     );
     this.changed();
-    return this.job(jobId)!;
+    return (await this.job(jobId))!;
   }
-  job(jobId: Id) {
-    const row = this.get('select * from jobs where id = ?', jobId);
+  async job(jobId: Id) {
+    const row = await this.sql.get('select * from jobs where id = ?', jobId);
     return row ? toJob(row) : null;
   }
   async setJob(
@@ -2313,7 +2315,7 @@ export class Store {
     status: JobStatus,
     patch: { error?: string | null; targetResourceId?: Id | null } = {},
   ) {
-    const job = this.job(jobId)!;
+    const job = (await this.job(jobId))!;
     await this.sql.run(
       'update jobs set status = ?, error = ?, target_resource_id = ?, updated_at = ? where id = ?',
       status,
@@ -2326,7 +2328,7 @@ export class Store {
   }
   /** Stops work in hand: whoever asked can, and anyone in the space for its shared work. */
   async stopJob(actorId: Id, jobId: Id) {
-    const job = this.job(jobId);
+    const job = await this.job(jobId);
     if (!job || (job.status !== 'running' && job.status !== 'queued'))
       throw new InputError('That has already finished.');
     const conversation = job.conversationId ? this.conversation(job.conversationId) : null;
@@ -2664,7 +2666,7 @@ export class Store {
         approvalId,
       );
     }
-    const job = this.job(approval.jobId);
+    const job = await this.job(approval.jobId);
     const from = job?.conversationId ? this.conversation(job.conversationId) : null;
     if (from && !this.canReadConversation(actorId, from)) throw new AccessError('Not available.');
     // What comes out of a private conversation stays private to the person until they share it.
@@ -2836,10 +2838,12 @@ export class Store {
     const row = await this.sql.get('select * from skills where id = ? and deleted = 0', skillId);
     return row ? this.toSkill(row) : null;
   }
-  skillsIn(spaceId: Id) {
-    return this.all(
-      'select * from skills where space_id = ? and deleted = 0 order by lower(name)',
-      spaceId,
+  async skillsIn(spaceId: Id) {
+    return (
+      await this.sql.all(
+        'select * from skills where space_id = ? and deleted = 0 order by lower(name)',
+        spaceId,
+      )
     ).map((r) => this.toSkill(r));
   }
   /** A skill written in a shared space is shared with it; one written in your own space is yours. */
@@ -2926,21 +2930,21 @@ export class Store {
 
   // ---------- goals ----------
 
-  goals(spaceId: Id): Goal[] {
-    return this.all('select * from goals where space_id = ? order by position, rowid', spaceId).map(
-      (r) => ({
-        id: r.id,
-        spaceId: r.space_id,
-        title: r.title,
-        ownerId: r.owner_id,
-        agentId: r.agent_id,
-        due: r.due,
-        done: !!r.done,
-        position: r.position,
-        sourceMessageId: r.source_message_id,
-        createdBy: r.created_by,
-      }),
-    );
+  async goals(spaceId: Id): Promise<Goal[]> {
+    return (
+      await this.sql.all('select * from goals where space_id = ? order by position, rowid', spaceId)
+    ).map((r) => ({
+      id: r.id,
+      spaceId: r.space_id,
+      title: r.title,
+      ownerId: r.owner_id,
+      agentId: r.agent_id,
+      due: r.due,
+      done: !!r.done,
+      position: r.position,
+      sourceMessageId: r.source_message_id,
+      createdBy: r.created_by,
+    }));
   }
   async createGoal(
     actorId: Id,
@@ -2988,7 +2992,7 @@ export class Store {
       now(),
     );
     this.changed();
-    return this.goals(space.id).find((g) => g.id === goalId)!;
+    return (await this.goals(space.id)).find((g) => g.id === goalId)!;
   }
   async updateGoal(
     actorId: Id,
@@ -3025,14 +3029,14 @@ export class Store {
       goalId,
     );
     this.changed();
-    return this.goals(row.space_id).find((g) => g.id === goalId)!;
+    return (await this.goals(row.space_id)).find((g) => g.id === goalId)!;
   }
   /** Moves a step one place earlier or later in its plan. */
   async moveGoal(actorId: Id, goalId: Id, direction: 'up' | 'down') {
     const row = await this.sql.get('select space_id from goals where id = ?', goalId);
     if (!row) throw new AccessError('Not available.');
     this.requireMember(actorId, row.space_id);
-    const order = this.goals(row.space_id);
+    const order = await this.goals(row.space_id);
     const index = order.findIndex((g) => g.id === goalId);
     const other = order[index + (direction === 'up' ? -1 : 1)];
     if (!other) return;
@@ -3214,18 +3218,29 @@ export class Store {
     const routines = (await this.sql.all('select * from routines order by created_at'))
       .map(toRoutine)
       .filter((r) => conversationIds.has(r.conversationId));
-    const approvals = (
+    const recentApprovals = (
       await this.sql.all('select * from approvals order by created_at desc, rowid desc limit 200')
-    )
-      .map(toApproval)
-      // A suggestion made in a private conversation is seen only by the people in it.
-      .filter((a) => {
-        const job = this.job(a.jobId);
-        return (
-          spaceIds.has(a.spaceId) &&
-          (!job?.conversationId || conversationIds.has(job.conversationId))
-        );
-      });
+    ).map(toApproval);
+    const each = oneOf(this.sql.dialect);
+    const jobConversation = new Map(
+      (
+        await this.sql.all(
+          `select id, conversation_id from jobs where id in ${each}`,
+          list(this.sql.dialect, [...new Set(recentApprovals.map((a) => a.jobId))]),
+        )
+      ).map((r) => [r.id, r.conversation_id as Id | null]),
+    );
+    // A suggestion made in a private conversation is seen only by the people in it.
+    const approvals = recentApprovals.filter((a) => {
+      const from = jobConversation.get(a.jobId);
+      return spaceIds.has(a.spaceId) && (!from || conversationIds.has(from));
+    });
+    const goals: Goal[] = [];
+    const skills: Skill[] = [];
+    for (const space of spaces) {
+      goals.push(...(await this.goals(space.id)));
+      skills.push(...(await this.skillsIn(space.id)));
+    }
     const lastRead = Object.fromEntries(
       (
         await this.sql.all(
@@ -3256,7 +3271,7 @@ export class Store {
       assignments,
       routines,
       approvals,
-      agentRequests: this.agentRequestsFor(userId),
+      agentRequests: await this.agentRequestsFor(userId),
       watches: (await this.sql.all('select * from watches order by created_at'))
         .map(toWatch)
         .filter(
@@ -3264,8 +3279,8 @@ export class Store {
             users.some((u) => u.id === w.agentId) &&
             resources.some((r: Resource) => r.id === w.resourceId),
         ),
-      goals: spaces.flatMap((s) => this.goals(s.id)),
-      skills: spaces.flatMap((s) => this.skillsIn(s.id)),
+      goals,
+      skills,
       activity,
       presence: visiblePresence,
       lastRead,
