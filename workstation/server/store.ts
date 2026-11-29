@@ -2021,13 +2021,13 @@ export class Store {
     const row = this.get('select * from jobs where id = ?', jobId);
     return row ? toJob(row) : null;
   }
-  setJob(
+  async setJob(
     jobId: Id,
     status: JobStatus,
     patch: { error?: string | null; targetResourceId?: Id | null } = {},
   ) {
     const job = this.job(jobId)!;
-    this.run(
+    await this.sql.run(
       'update jobs set status = ?, error = ?, target_resource_id = ?, updated_at = ? where id = ?',
       status,
       patch.error !== undefined ? patch.error : job.error,
@@ -2038,7 +2038,7 @@ export class Store {
     this.changed();
   }
   /** Stops work in hand: whoever asked can, and anyone in the space for its shared work. */
-  stopJob(actorId: Id, jobId: Id) {
+  async stopJob(actorId: Id, jobId: Id) {
     const job = this.job(jobId);
     if (!job || (job.status !== 'running' && job.status !== 'queued'))
       throw new InputError('That has already finished.');
@@ -2047,7 +2047,7 @@ export class Store {
       ? this.canReadConversation(actorId, conversation)
       : this.isMember(actorId, job.spaceId);
     if (!allowed || this.user(actorId)?.kind !== 'human') throw new AccessError('Not available.');
-    this.setJob(jobId, 'failed', { error: `Stopped by ${this.user(actorId)!.name}` });
+    await this.setJob(jobId, 'failed', { error: `Stopped by ${this.user(actorId)!.name}` });
   }
   async createAssignment(input: {
     agentId: Id;
@@ -2270,7 +2270,10 @@ export class Store {
     );
   }
   /** A change made at once under "small fixes": put back as it was, by a person. */
-  undoApproval(actorId: Id, approvalId: Id) {
+  async undoApproval(actorId: Id, approvalId: Id) {
+    return this.deciding(approvalId, () => this.undo(actorId, approvalId));
+  }
+  private async undo(actorId: Id, approvalId: Id) {
     const approval = this.approval(approvalId);
     if (!approval || !this.isMember(actorId, approval.spaceId))
       throw new AccessError('Not available.');
@@ -2296,7 +2299,7 @@ export class Store {
         body: page.body.replace(approval.proposal.body, approval.proposal.title),
       });
     }
-    this.run(
+    await this.sql.run(
       `update approvals set status = 'undone', decided_by = ? where id = ?`,
       actorId,
       approvalId,
@@ -2324,11 +2327,33 @@ export class Store {
     const row = this.get('select * from approvals where id = ?', approvalId);
     return row ? toApproval(row) : null;
   }
-  decideApproval(
+  async decideApproval(
     actorId: Id,
     approvalId: Id,
     decision: 'approved' | 'declined',
     /** The change as the person edited it before accepting. */
+    edited?: string,
+  ) {
+    return this.deciding(approvalId, () => this.decide(actorId, approvalId, decision, edited));
+  }
+  /**
+   * One decision (or undo) on an approval at a time: a second press while the first is still
+   * being applied is turned away, so a change is never applied twice.
+   */
+  private decidingNow = new Set<Id>();
+  private async deciding<T>(approvalId: Id, work: () => Promise<T>) {
+    if (this.decidingNow.has(approvalId)) throw new InputError('Already being decided.');
+    this.decidingNow.add(approvalId);
+    try {
+      return await work();
+    } finally {
+      this.decidingNow.delete(approvalId);
+    }
+  }
+  private async decide(
+    actorId: Id,
+    approvalId: Id,
+    decision: 'approved' | 'declined',
     edited?: string,
   ) {
     const approval = this.approval(approvalId);
@@ -2343,7 +2368,7 @@ export class Store {
         throw new InputError('That operation could not be read.');
       if (!edited.trim()) throw new InputError('There is nothing left to apply.');
       approval.proposal = { ...approval.proposal, body: edited.slice(0, 20_000) };
-      this.run(
+      await this.sql.run(
         'update approvals set proposal = ? where id = ?',
         json(approval.proposal),
         approvalId,
@@ -2389,7 +2414,7 @@ export class Store {
         body: page.body.replace(approval.proposal.title, approval.proposal.body),
       });
       approval.proposal = { ...approval.proposal, undo: approval.proposal.title };
-      this.run(
+      await this.sql.run(
         'update approvals set proposal = ? where id = ?',
         json(approval.proposal),
         approvalId,
@@ -2409,7 +2434,7 @@ export class Store {
           .map((e) => `${colName(e.col)}${e.row + 1} = ${before[e.row]?.[e.col] ?? ''}`)
           .join('\n'),
       };
-      this.run(
+      await this.sql.run(
         'update approvals set proposal = ? where id = ?',
         json(approval.proposal),
         approvalId,
@@ -2440,7 +2465,7 @@ export class Store {
               },
         ),
       };
-      this.run(
+      await this.sql.run(
         'update approvals set proposal = ? where id = ?',
         json(approval.proposal),
         approvalId,
@@ -2451,7 +2476,7 @@ export class Store {
       resultResourceId = sheet.id;
     }
     if (decision === 'approved' && approval.proposal.kind === 'add-step')
-      this.createGoal(actorId, { spaceId: space.id, title: approval.proposal.title });
+      await this.createGoal(actorId, { spaceId: space.id, title: approval.proposal.title });
     if (decision === 'approved' && approval.proposal.kind === 'create-skill') {
       // A skill an agent wrote for itself: saved where the work happened and given to that agent.
       const author = this.user(approval.agentId);
@@ -2459,12 +2484,12 @@ export class Store {
         author?.role === 'personal'
           ? this.personalSpace(this.principal(approval.agentId))
           : space.id;
-      const skill = this.createSkill(actorId, {
+      const skill = await this.createSkill(actorId, {
         spaceId: home ?? space.id,
         name: approval.proposal.title,
         body: approval.proposal.body,
       });
-      this.run(
+      await this.sql.run(
         'insert into agent_skills (agent_id, skill_id) values (?, ?) on conflict do nothing',
         approval.agentId,
         skill.id,
@@ -2477,14 +2502,14 @@ export class Store {
         purpose: approval.proposal.body,
         spaceId: space.kind === 'project' ? space.id : null,
       });
-    this.run(
+    await this.sql.run(
       'update approvals set status = ?, decided_by = ?, result_resource_id = ? where id = ?',
       decision,
       actorId,
       resultResourceId,
       approvalId,
     );
-    this.setJob(approval.jobId, decision === 'approved' ? 'done' : 'failed', {
+    await this.setJob(approval.jobId, decision === 'approved' ? 'done' : 'failed', {
       error: decision === 'declined' ? 'Declined' : null,
       targetResourceId: resultResourceId,
     });
@@ -2520,7 +2545,7 @@ export class Store {
     ).map((r) => this.toSkill(r));
   }
   /** A skill written in a shared space is shared with it; one written in your own space is yours. */
-  createSkill(
+  async createSkill(
     actorId: Id,
     input: { spaceId: Id; name: string; description?: string; body?: string },
   ) {
@@ -2530,7 +2555,7 @@ export class Store {
       .slice(0, 60);
     if (!name) throw new InputError('Name the skill.');
     const skillId = id();
-    this.run(
+    await this.sql.run(
       'insert into skills (id, space_id, owner_id, name, description, body, updated_at) values (?, ?, ?, ?, ?, ?, ?)',
       skillId,
       space.id,
@@ -2619,7 +2644,10 @@ export class Store {
       }),
     );
   }
-  createGoal(actorId: Id, input: { spaceId: Id; title: string; sourceMessageId?: Id | null }) {
+  async createGoal(
+    actorId: Id,
+    input: { spaceId: Id; title: string; sourceMessageId?: Id | null },
+  ) {
     const space = this.requireMember(actorId, input.spaceId);
     const title = String(input.title ?? '')
       .trim()
@@ -2628,7 +2656,7 @@ export class Store {
     let source: Id | null = null;
     if (input.sourceMessageId) {
       // Only a message everyone in this space can read may be linked from its shared plan.
-      const row = this.get(
+      const row = await this.sql.get(
         'select conversation_id from messages where id = ?',
         input.sourceMessageId,
       );
@@ -2643,10 +2671,12 @@ export class Store {
     }
     const goalId = id();
     const position = Number(
-      this.get('select coalesce(max(position), 0) + 1 n from goals where space_id = ?', space.id)!
-        .n,
+      (await this.sql.get(
+        'select coalesce(max(position), 0) + 1 n from goals where space_id = ?',
+        space.id,
+      ))!.n,
     );
-    this.run(
+    await this.sql.run(
       'insert into goals (id, space_id, title, owner_id, agent_id, due, done, position, source_message_id, created_by, created_at) values (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
       goalId,
       space.id,

@@ -86,7 +86,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
     tzOffset: 0,
     conversationId: general.id,
   });
-  const goal = store.createGoal(dylan.id, { spaceId: launch.id, title: 'Ship' });
+  const goal = await store.createGoal(dylan.id, { spaceId: launch.id, title: 'Ship' });
   store.db.prepare('update goals set owner_id = ? where id = ?').run(dylan.id, goal.id);
   const link = await store.signInLink(dylan.id);
   const session = await store.createSession(dylan.id);

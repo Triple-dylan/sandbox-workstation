@@ -213,7 +213,7 @@ test('mcp: page changes are suggestions a person accepts', async () => {
     (await call('suggestion_status', { suggestion_id: approval.id })).data.status,
     'waiting',
   );
-  store.decideApproval(maya.id, approval.id, 'approved');
+  await store.decideApproval(maya.id, approval.id, 'approved');
   assert.equal(store.resource(plan.id)!.body, '# Plan\n\nShip on Thursday.');
   const status = (await call('suggestion_status', { suggestion_id: approval.id })).data;
   assert.equal(status.status, 'approved');
@@ -224,7 +224,7 @@ test('mcp: page changes are suggestions a person accepts', async () => {
     title: 'Notes from Codex',
     body: 'What I found.',
   });
-  store.decideApproval(maya.id, page.data.suggestionId, 'approved');
+  await store.decideApproval(maya.id, page.data.suggestionId, 'approved');
   const made = (await call('suggestion_status', { suggestion_id: page.data.suggestionId })).data;
   assert.equal(store.resource(made.pageId)!.title, 'Notes from Codex');
   assert.equal(store.resource(made.pageId)!.visibility, 'space');
@@ -237,7 +237,7 @@ test('mcp: page changes are suggestions a person accepts', async () => {
   });
   assert.ok((await call('suggest_cells', { page_id: sheet.id, changes: 'nonsense' })).isError);
   const cells = await call('suggest_cells', { page_id: sheet.id, changes: 'B2 = 300' });
-  store.decideApproval(maya.id, cells.data.suggestionId, 'approved');
+  await store.decideApproval(maya.id, cells.data.suggestionId, 'approved');
   assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[1][1], '300');
 });
 

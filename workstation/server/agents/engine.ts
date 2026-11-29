@@ -735,7 +735,7 @@ export class AgentEngine {
           : null),
       runtime: this.runtime.id,
     });
-    this.store.setJob(job.id, 'running');
+    await this.store.setJob(job.id, 'running');
     const task = this.buildTask(
       agent,
       kind,
@@ -793,7 +793,7 @@ export class AgentEngine {
         this.answers.set(key, result);
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Unknown error';
-      this.store.setJob(job.id, 'failed', { error: reason });
+      await this.store.setJob(job.id, 'failed', { error: reason });
       // A source you brought in counts as asked: say it could not be read rather than go quiet.
       if (conversation && kind !== 'maintenance' && (kind !== 'proactive' || focusOn.length))
         this.reply(
@@ -813,7 +813,7 @@ export class AgentEngine {
     if (this.store.job(job.id)?.status === 'failed') return;
     if (result.orientation) this.store.agentWriteOrientation(agent.id, spaceId, result.orientation);
     if (result.skip || (!result.reply && !result.proposal)) {
-      this.store.setJob(job.id, 'done');
+      await this.store.setJob(job.id, 'done');
       return;
     }
     let approvalId: Id | undefined;
@@ -863,7 +863,7 @@ export class AgentEngine {
           trigger && this.store.user(trigger.authorId)?.kind === 'human' ? trigger.authorId : null;
         if (agent.approvals === 'small' && requester && isSmall(result.proposal))
           try {
-            this.store.decideApproval(requester, approvalId, 'approved');
+            await this.store.decideApproval(requester, approvalId, 'approved');
           } catch (error) {
             console.error('small fix not applied', error);
           }
@@ -928,7 +928,7 @@ export class AgentEngine {
           { askedBy: agent.id },
         );
     }
-    this.store.setJob(
+    await this.store.setJob(
       job.id,
       approvalId && this.store.approval(approvalId)?.status === 'pending'
         ? 'awaiting_approval'

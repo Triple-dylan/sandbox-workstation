@@ -60,10 +60,10 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
   const agent = store.projectAgent(spaceId)!;
   const dm = store.openDm(maya.id, agent.id);
   store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi agent' });
-  const skill = store.createSkill(dylan.id, { spaceId, name: 'Weekly notes' });
+  const skill = await store.createSkill(dylan.id, { spaceId, name: 'Weekly notes' });
   await store.setAgentSkill(dylan.id, agent.id, skill.id, true);
   await store.setWatch(dylan.id, agent.id, page.id, 'when it changes');
-  store.createGoal(dylan.id, { spaceId, title: 'Launch' });
+  await store.createGoal(dylan.id, { spaceId, title: 'Launch' });
   await store.invite(dylan.id, spaceId);
   await store.createRoutine(dylan.id, {
     agentId: agent.id,

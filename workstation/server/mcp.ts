@@ -372,7 +372,7 @@ export class Mcp {
       runtime: 'outside',
     });
     const approval = await this.store.createApproval(job, input.proposal);
-    this.store.setJob(job.id, 'awaiting_approval');
+    await this.store.setJob(job.id, 'awaiting_approval');
     const message = this.store.postMessage(
       seat.id,
       {
@@ -403,7 +403,7 @@ export class Mcp {
     seat: User,
     input: { spaceId: Id; pageId: Id | null; chatId: Id | null; note: string },
   ) {
-    this.stopWorking(seat.id);
+    await this.stopWorking(seat.id);
     const job = await this.store.createJob({
       agentId: seat.id,
       spaceId: input.spaceId,
@@ -413,20 +413,23 @@ export class Mcp {
       targetResourceId: input.pageId,
       runtime: 'outside',
     });
-    this.store.setJob(job.id, 'running');
+    await this.store.setJob(job.id, 'running');
     // Another call may have started work while the job was being made: the newest one counts.
-    this.stopWorking(seat.id);
-    const timer = setTimeout(() => this.stopWorking(seat.id), WORK_IDLE_MS);
+    await this.stopWorking(seat.id);
+    const timer = setTimeout(
+      () => void this.stopWorking(seat.id).catch((error) => console.error('working', error)),
+      WORK_IDLE_MS,
+    );
     timer.unref?.();
     this.working.set(seat.id, { jobId: job.id, timer });
   }
-  private stopWorking(seatId: Id) {
+  private async stopWorking(seatId: Id) {
     const current = this.working.get(seatId);
     if (!current) return false;
     clearTimeout(current.timer);
     this.working.delete(seatId);
     if (this.store.job(current.jobId)?.status === 'running')
-      this.store.setJob(current.jobId, 'done');
+      await this.store.setJob(current.jobId, 'done');
     return true;
   }
 
@@ -826,7 +829,8 @@ export class Mcp {
           done: { type: 'boolean', description: 'true when you have stopped.' },
         }),
         run: async (seat, args) => {
-          if (args.done === true) return { working: false, stopped: this.stopWorking(seat.id) };
+          if (args.done === true)
+            return { working: false, stopped: await this.stopWorking(seat.id) };
           const page =
             typeof args.page_id === 'string' && args.page_id ? this.page(seat, args.page_id) : null;
           const chat =
