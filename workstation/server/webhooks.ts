@@ -87,12 +87,20 @@ export class Webhooks {
   private pageTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private stopped = false;
   private unsubscribe: () => unknown;
+  private before: () => Promise<unknown>;
 
   constructor(
     store: Store,
-    options: { allowHosts?: string[]; retryMs?: number[]; pageSettleMs?: number } = {},
+    options: {
+      allowHosts?: string[];
+      retryMs?: number[];
+      pageSettleMs?: number;
+      /** Waited for before deciding who hears of a message: answers to seats' asks are noted. */
+      before?: () => Promise<unknown>;
+    } = {},
   ) {
     this.store = store;
+    this.before = options.before ?? (async () => {});
     const allowed = new Set((options.allowHosts ?? []).map((h) => h.toLowerCase()));
     this.allow = (host) => allowed.has(host);
     this.retryMs = options.retryMs ?? [5_000, 60_000];
@@ -243,12 +251,18 @@ export class Webhooks {
     if (this.stopped) return;
     if (event.type === 'message') {
       const message = event.message;
-      for (const hook of this.live()) {
-        if (hook.agent_id === message.authorId) continue;
-        const agent = this.store.user(hook.agent_id);
-        const seen = agent && new OutsideAgent(this.store, agent).seeMessage(message);
-        if (seen) this.send(hook, 'message.created', { message: seen });
-      }
+      this.track(
+        (async () => {
+          await this.before();
+          if (this.stopped) return;
+          for (const hook of this.live()) {
+            if (hook.agent_id === message.authorId) continue;
+            const agent = this.store.user(hook.agent_id);
+            const seen = agent && new OutsideAgent(this.store, agent).seeMessage(message);
+            if (seen) this.send(hook, 'message.created', { message: seen });
+          }
+        })(),
+      );
     }
     if (event.type === 'resource' && isPage(event.resource.kind)) {
       const { resource, actorId } = event;
@@ -274,7 +288,13 @@ export class Webhooks {
 
   private send(hook: Row, type: WebhookEvent['type'], data: unknown) {
     const event: WebhookEvent = { id: randomUUID(), type, at: now(), agentId: hook.agent_id, data };
-    const job = this.deliver(hook, event).finally(() => this.pending.delete(job));
+    this.track(this.deliver(hook, event));
+  }
+  /** Work that idle() waits for. */
+  private track(work: Promise<void>) {
+    const job = work
+      .catch((error) => console.error('Webhook work failed:', error))
+      .finally(() => this.pending.delete(job));
     this.pending.add(job);
   }
 

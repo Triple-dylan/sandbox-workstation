@@ -20,7 +20,6 @@ const MAX_SEAT_TOKENS_PER_DAY = 2_000_000;
 
 export type SeatAllowance = { tokensPerDay: number; usedToday: number; leftToday: number };
 
-type Row = Record<string, any>;
 const now = () => new Date().toISOString();
 
 export class SeatAsks {
@@ -37,23 +36,26 @@ export class SeatAsks {
       conversation_id text not null, thread_id text not null, created_at text not null, answer_id text
     )`);
     store.db.exec('create index if not exists seat_asks_answer on seat_asks (answer_id)');
+    // Answers are noted one at a time, in the order they were said.
     this.unsubscribe = store.onChange((event) => {
-      if (event.type === 'message') this.noteAnswer(event.message);
+      if (event.type !== 'message') return;
+      const message = event.message;
+      this.noting = this.noting
+        .then(() => this.noteAnswer(message))
+        .catch((error) => console.error('Could not note an answer to a seat:', error));
     });
   }
-
-  private all(sql: string, ...args: any[]) {
-    return this.store.db.prepare(sql).all(...args) as Row[];
-  }
-  private run(sql: string, ...args: any[]) {
-    this.store.db.prepare(sql).run(...args);
+  private noting: Promise<void> = Promise.resolve();
+  /** Resolves once every answer said so far is noted. */
+  settled() {
+    return this.noting;
   }
 
   async allowance(seatId: Id): Promise<SeatAllowance> {
-    const set = this.all(
+    const set = await this.store.sql.get(
       'select tokens_per_day from seat_ask_limits where agent_id = ?',
       seatId,
-    )[0];
+    );
     const tokensPerDay = set ? Number(set.tokens_per_day) : DEFAULT_SEAT_TOKENS_PER_DAY;
     const usedToday = await this.store.agentUsageToday('person', seatId);
     return { tokensPerDay, usedToday, leftToday: Math.max(0, tokensPerDay - usedToday) };
@@ -65,8 +67,9 @@ export class SeatAsks {
     const tokens = Math.floor(Number(raw));
     if (!Number.isFinite(tokens) || tokens < 0 || tokens > MAX_SEAT_TOKENS_PER_DAY)
       throw new InputError(`Give a number of tokens a day from 0 to ${MAX_SEAT_TOKENS_PER_DAY}.`);
-    this.run(
-      `insert into seat_ask_limits values (?, ?, ?, ?) on conflict (agent_id) do update set
+    await this.store.sql.run(
+      `insert into seat_ask_limits (agent_id, tokens_per_day, set_by, set_at) values (?, ?, ?, ?)
+       on conflict (agent_id) do update set
        tokens_per_day = excluded.tokens_per_day, set_by = excluded.set_by, set_at = excluded.set_at`,
       seat.id,
       tokens,
@@ -103,8 +106,8 @@ export class SeatAsks {
   }
 
   /** Remembers an ask, so its answer can be marked as being for the seat. */
-  record(message: Message) {
-    this.run(
+  async record(message: Message) {
+    await this.store.sql.run(
       `insert into seat_asks (message_id, seat_id, agent_id, conversation_id, thread_id, created_at, answer_id)
        values (?, ?, ?, ?, ?, ?, null) on conflict do nothing`,
       message.id,
@@ -117,18 +120,18 @@ export class SeatAsks {
   }
 
   /** The asked agent's next message in the ask's thread is its answer. */
-  private noteAnswer(message: Message) {
+  private async noteAnswer(message: Message) {
     if (!message.replyTo) return;
-    const ask = this.all(
+    const ask = await this.store.sql.get(
       `select message_id from seat_asks where agent_id = ? and conversation_id = ? and thread_id = ?
        and answer_id is null and created_at <= ? order by created_at, rowid limit 1`,
       message.authorId,
       message.conversationId,
       message.replyTo,
       message.createdAt,
-    )[0];
+    );
     if (ask)
-      this.run(
+      await this.store.sql.run(
         'update seat_asks set answer_id = ? where message_id = ?',
         message.id,
         ask.message_id,

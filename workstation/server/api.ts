@@ -335,7 +335,7 @@ export class OutsideAgent {
       replyTo: typeof input.replyTo === 'string' && input.replyTo ? input.replyTo : null,
       ...(agent ? { addressedTo: agent.id } : {}),
     });
-    if (agent) asks!.record(message);
+    if (agent) await asks!.record(message);
     return this.messageInfo({
       id: message.id,
       conversation_id: message.conversationId,
