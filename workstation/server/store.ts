@@ -1557,13 +1557,15 @@ export class Store {
     this.changed();
   }
   /** What a shared browser page has open. Saved quietly: browsing is not a new version of the page. */
-  setBrowserBody(resourceId: Id, body: BrowserBody) {
-    const page = this.resource(resourceId);
-    if (!page || page.kind !== 'browser') return;
+  async setBrowserBody(resourceId: Id, body: BrowserBody) {
     const next = json(body)!;
-    if (next === page.body) return;
-    this.run('update resources set body = ? where id = ?', next, resourceId);
-    this.changed();
+    const changes = await this.sql.run(
+      `update resources set body = ? where id = ? and kind = 'browser' and deleted = 0 and body <> ?`,
+      next,
+      resourceId,
+      next,
+    );
+    if (changes.changes) this.changed();
   }
   /** A document's shared edit history (Yjs), so live editing picks up where it left off. */
   async docState(resourceId: Id): Promise<Uint8Array | null> {
@@ -1587,23 +1589,25 @@ export class Store {
     );
   }
   /** A workspace's shared-browser sign-ins (cookies and site storage), kept between sessions. */
-  browserState(spaceId: Id) {
-    const row = this.get('select state from browser_states where space_id = ?', spaceId);
+  async browserState(spaceId: Id) {
+    const row = await this.sql.get('select state from browser_states where space_id = ?', spaceId);
     return row ? String(row.state) : null;
   }
-  setBrowserState(spaceId: Id, state: string) {
+  async setBrowserState(spaceId: Id, state: string) {
     if (state.length > 2_000_000) return;
-    this.run(
-      `insert into browser_states values (?, ?, ?)
+    await this.sql.run(
+      `insert into browser_states (space_id, state, updated_at) values (?, ?, ?)
        on conflict (space_id) do update set state = excluded.state, updated_at = excluded.updated_at`,
       spaceId,
       state,
       now(),
     );
   }
-  linkedSheets() {
-    return this.all(
-      `select id from resources where kind = 'sheet' and deleted = 0 and body like '%"link":{%'`,
+  async linkedSheets() {
+    return (
+      await this.sql.all(
+        `select id from resources where kind = 'sheet' and deleted = 0 and body like '%"link":{%'`,
+      )
     ).map((r) => String(r.id));
   }
   // ---------- connections to Google and Microsoft ----------
