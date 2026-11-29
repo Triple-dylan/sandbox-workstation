@@ -265,7 +265,7 @@ export class OAuth {
         state: q.get('state'),
         at: Date.now(),
       });
-      const seats = this.seats.mine(me.id).filter((s) => !s.agent.retired);
+      const seats = (await this.seats.mine(me.id)).filter((s) => !s.agent.retired);
       const spaces = this.store
         .memberSpaces(me.id)
         .map((id) => this.store.space(id))
@@ -325,10 +325,10 @@ export class OAuth {
             })
           ).seat.agent.id;
           // Its first token was made with it; this sign-in gets its own, named for the client.
-          const first = this.seats.seat(agentId).tokens[0];
+          const first = (await this.seats.seat(agentId)).tokens[0];
           if (first) await this.seats.revokeToken(me.id, agentId, first.id);
         } else {
-          const seat = this.seats.mine(me.id).find((s) => s.agent.id === agentId);
+          const seat = (await this.seats.mine(me.id)).find((s) => s.agent.id === agentId);
           if (!seat || seat.agent.retired) throw new Error('Not your agent.');
         }
       } catch (error) {

@@ -493,7 +493,7 @@ export async function outsideApi(
   webhooks?: Webhooks,
   asks?: SeatAsks,
 ): Promise<{ status: number; data: unknown }> {
-  const agent = seats.agentForToken(bearer(request.authorization));
+  const agent = await seats.agentForToken(bearer(request.authorization));
   if (!agent) return { status: 401, data: { error: 'Use a live agent seat token.' } };
   const outside = new OutsideAgent(store, agent);
   const { method, query } = request;

@@ -145,7 +145,7 @@ test('webhooks: a failed delivery is retried; a revoked token or retired seat st
   assert.equal(webhooks.list(seat.agent.id)[0].lastError, null);
   // The token that made it is revoked: it stops, even though the seat has another token.
   const spare = await seats.newToken(dylan.id, seat.agent.id, 'spare');
-  const first = seats.seat(seat.agent.id).tokens.find((t) => t.label === 'First token')!;
+  const first = (await seats.seat(seat.agent.id)).tokens.find((t) => t.label === 'First token')!;
   await seats.revokeToken(dylan.id, seat.agent.id, first.id);
   await store.postMessage(maya.id, { conversationId: general.id, text: 'two' });
   await settle();

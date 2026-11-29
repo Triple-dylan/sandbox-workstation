@@ -800,6 +800,13 @@ export class Store {
       ? ({ id: row.id, kind: row.kind, name: row.name, ownerId: row.owner_id } as Space)
       : null;
   }
+  /** The shared workspaces someone is in, oldest first; deleted ones are gone. */
+  workspacesOf(userId: Id) {
+    return this.all(
+      `select m.space_id from members m join spaces s on s.id = m.space_id where m.user_id = ? and s.kind = 'project' and s.deleted_at is null order by s.created_at`,
+      userId,
+    ).map((r) => r.space_id as Id);
+  }
   requireMember(userId: Id, spaceId: Id) {
     if (!this.isMember(userId, spaceId)) throw new AccessError('Not a member of this space.');
     return this.space(spaceId)!;
