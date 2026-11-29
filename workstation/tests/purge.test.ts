@@ -25,8 +25,8 @@ async function setup() {
   });
   opened.push(app);
   const { store } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const keep = await store.createProject(maya.id, 'Keep');
@@ -204,7 +204,7 @@ test('purge: the server purges on start, using its environment', async () => {
   const dbPath = join(dir, 'workstation.db');
   try {
     const first = createApp({ dbPath, staticDir: null, runtime: scriptedRuntime });
-    const dylan = first.store.createHuman('Dylan');
+    const dylan = await first.store.createHuman('Dylan');
     const launch = await first.store.createProject(dylan.id, 'Launch');
     await first.store.deleteProject(dylan.id, launch.id, 'Launch');
     ago(first.store.db, launch.id, 10);

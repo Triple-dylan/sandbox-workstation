@@ -13,8 +13,8 @@ test(
   async () => {
     const db = openDb(':memory:');
     const store = new Store(db);
-    const dylan = store.createHuman('Dylan');
-    const maya = store.createHuman('Maya');
+    const dylan = await store.createHuman('Dylan');
+    const maya = await store.createHuman('Maya');
     const project = await store.createProject(dylan.id, 'Launch');
     await store.addMember(dylan.id, project.id, maya.id);
     const vector = new Float32Array(512).fill(1 / Math.sqrt(512));

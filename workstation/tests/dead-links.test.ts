@@ -22,7 +22,7 @@ test('dead links: expired and replaced invites and used or expired sign-in links
   const db = store.db;
   const count = (table: string) =>
     (db.prepare(`select count(*) n from ${table}`).get() as { n: number }).n;
-  const dylan = store.createHuman('Dylan');
+  const dylan = await store.createHuman('Dylan');
   const launch = await store.createProject(dylan.id, 'Launch');
   const other = await store.createProject(dylan.id, 'Other');
 

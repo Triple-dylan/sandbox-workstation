@@ -15,9 +15,9 @@ async function setup() {
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/v1`;
   const { store, seats } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
-  const sam = store.createHuman('Sam');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
+  const sam = await store.createHuman('Sam');
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const other = await store.createProject(sam.id, 'Other');

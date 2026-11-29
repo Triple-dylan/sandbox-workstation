@@ -20,9 +20,9 @@ async function setup() {
   });
   opened.push(app);
   const { store } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
-  const sam = store.createHuman('Sam');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
+  const sam = await store.createHuman('Sam');
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const role = (userId: string) =>

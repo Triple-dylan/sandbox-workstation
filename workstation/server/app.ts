@@ -327,7 +327,7 @@ export function createApp(options: AppOptions) {
           throw new AccessError(
             accessCode ? 'That setup code is not right.' : 'You need an invite link to join.',
           );
-        user = store.createHuman(String(input.name ?? ''));
+        user = await store.createHuman(String(input.name ?? ''));
         if (invite) await store.acceptInvite(user.id, invite);
       } else {
         if (accessCode && String(input.code ?? '').trim() !== accessCode)
@@ -340,7 +340,7 @@ export function createApp(options: AppOptions) {
           : undefined;
         user = input.userId
           ? store.user(String(input.userId))
-          : (returning ?? store.createHuman(String(input.name ?? '')));
+          : (returning ?? (await store.createHuman(String(input.name ?? ''))));
         if (user && typeof input.invite === 'string' && input.invite)
           await store.acceptInvite(user.id, input.invite);
       }

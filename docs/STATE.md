@@ -113,6 +113,7 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 - Postgres move, store batch 4f (second part): adding someone to a workspace and deleting a workspace go through the async database layer (still on SQLite). Deleting is one transaction, so its members, agents and invite links all go together or not at all.
 - Postgres move, store batch 4f (third part): adding an agent to the roster goes through the async database layer (still on SQLite), in one transaction with its membership, its private chat and its purpose. Making a person or a workspace still makes their agent the old way until those move.
 - Postgres move, store batch 4f (fourth part): making a workspace goes through the async database layer (still on SQLite), in one transaction: the workspace, its owner, its agent, its About page, its general channel and the agent's hello. A half-made workspace can no longer be left behind.
+- Postgres move, store batch 4f (fifth part): making a person goes through the async database layer (still on SQLite), in one transaction: the person, their private space, their agent, its private chat and their About you page. Two people taking the same name at once can't both get it; on Postgres that is held by a lock on the name.
 - Tests: the Postgres vector test looks up its search index in its own schema only, so another test file dropping its schema at the same moment can no longer fail it ("could not open relation with OID").
 ## Added 2026-11-27 (agent seats)
 

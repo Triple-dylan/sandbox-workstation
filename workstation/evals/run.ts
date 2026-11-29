@@ -23,8 +23,8 @@ type Case = { name: string; run: () => Promise<{ pass: boolean; detail: string }
 async function space() {
   const app = createApp({ dbPath: ':memory:', staticDir: null, env, maintenanceDelayMs: 600_000 });
   const { store, engine } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
   const project = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, project.id, maya.id);
   const page = (title: string, body: string, owner = dylan.id, visibility = 'space') =>

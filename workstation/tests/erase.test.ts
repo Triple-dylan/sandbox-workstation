@@ -21,8 +21,8 @@ async function setup() {
   });
   opened.push(app);
   const { store } = app;
-  const dylan = store.createHuman('Dylan');
-  const maya = store.createHuman('Maya');
+  const dylan = await store.createHuman('Dylan');
+  const maya = await store.createHuman('Maya');
   const launch = await store.createProject(maya.id, 'Launch');
   await store.addMember(maya.id, launch.id, dylan.id);
   const snap = (userId: string) =>
