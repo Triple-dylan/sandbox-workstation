@@ -99,7 +99,7 @@ test('api: it reads pages like a member, never its owner’s or anyone’s priva
     title: 'Old',
     body: 'x',
   });
-  store.updateResource(maya.id, old.id, { archived: true });
+  await store.updateResource(maya.id, old.id, { archived: true });
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
   const diary = store.createResource(dylan.id, { spaceId: personal.id, kind: 'doc', body: 'x' });
   const elsewhere = store.createResource(sam.id, { spaceId: other.id, kind: 'doc', body: 'y' });

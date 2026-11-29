@@ -49,7 +49,7 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
   await tick();
   const plan = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'a' });
   await tick();
-  store.updateResource(maya.id, plan.id, { body: 'ab' });
+  await store.updateResource(maya.id, plan.id, { body: 'ab' });
   const secret = store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
@@ -81,7 +81,7 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
   await store.deleteResource(maya.id, plan.id);
   const notes = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'n' });
   await tick();
-  store.updateResource(maya.id, notes.id, { archived: true });
+  await store.updateResource(maya.id, notes.id, { archived: true });
   await store.deleteResource(maya.id, secret.id);
   const gone = await get(`/changes?cursor=${again.body.cursor}`);
   assert.deepEqual(

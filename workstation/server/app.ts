@@ -639,7 +639,7 @@ export function createApp(options: AppOptions) {
         res,
         200,
         Array.isArray(input.edits)
-          ? store.setCells(
+          ? await store.setCells(
               me.id,
               segments[1],
               (input.edits as any[]).map((e) => ({
@@ -648,7 +648,13 @@ export function createApp(options: AppOptions) {
                 value: String(e?.value ?? ''),
               })),
             )
-          : store.setCell(me.id, segments[1], Number(input.row), Number(input.col), str('value')),
+          : await store.setCell(
+              me.id,
+              segments[1],
+              Number(input.row),
+              Number(input.col),
+              str('value'),
+            ),
       );
     if (segments[0] === 'collab' && segments[1]) {
       const page = store.resource(segments[1]);
@@ -720,7 +726,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.setSheetLayout(me.id, segments[1], {
+        await store.setSheetLayout(me.id, segments[1], {
           formats: input.formats,
           widths: input.widths,
           freeze: input.freeze,
@@ -879,7 +885,7 @@ export function createApp(options: AppOptions) {
         return send(
           res,
           200,
-          store.updateResource(me.id, segments[1], {
+          await store.updateResource(me.id, segments[1], {
             ...(typeof input.title === 'string' ? { title: input.title } : {}),
             // A browser page's contents are only ever what its browser shows.
             ...(typeof input.body === 'string' && store.resource(segments[1])?.kind !== 'browser'

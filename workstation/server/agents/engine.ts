@@ -811,7 +811,8 @@ export class AgentEngine {
     }
     // Someone stopped it while it was thinking: say nothing, change nothing.
     if (this.store.job(job.id)?.status === 'failed') return;
-    if (result.orientation) this.store.agentWriteOrientation(agent.id, spaceId, result.orientation);
+    if (result.orientation)
+      await this.store.agentWriteOrientation(agent.id, spaceId, result.orientation);
     if (result.skip || (!result.reply && !result.proposal)) {
       await this.store.setJob(job.id, 'done');
       return;

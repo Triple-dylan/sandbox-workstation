@@ -114,7 +114,7 @@ export class Connectors {
         body: JSON.stringify({ rows: fit(settleFormulas(formulas, values)), freeze: 1 }),
         source: { name: book.title, type: p.name },
       });
-      this.store.replaceLinkedSheet(page.id, null, link);
+      await this.store.replaceLinkedSheet(page.id, null, link);
       made.push({ id: page.id, title: page.title });
     }
     return made;
@@ -132,13 +132,13 @@ export class Connectors {
       const token = await this.token(link.linkedBy, p);
       const { formulas, values } = await p.read(token, link.fileId, link.tab);
       if (this.pending.has(resourceId)) return;
-      this.store.replaceLinkedSheet(resourceId, fit(settleFormulas(formulas, values)), {
+      await this.store.replaceLinkedSheet(resourceId, fit(settleFormulas(formulas, values)), {
         ...link,
         syncedAt: new Date().toISOString(),
         error: null,
       });
     } catch (error) {
-      this.store.replaceLinkedSheet(resourceId, null, { ...link, error: explain(error, p) });
+      await this.store.replaceLinkedSheet(resourceId, null, { ...link, error: explain(error, p) });
     }
   }
   private async pullAll() {
@@ -169,14 +169,14 @@ export class Connectors {
       if (!p?.ready) throw new Error(`${link.provider} is not set up on this server.`);
       await p.write(await this.token(link.linkedBy, p), link.fileId, link.tab, [...last.values()]);
       this.pending.delete(resourceId);
-      this.store.replaceLinkedSheet(resourceId, null, {
+      await this.store.replaceLinkedSheet(resourceId, null, {
         ...link,
         syncedAt: new Date().toISOString(),
         error: null,
       });
     } catch (error) {
       this.pending.delete(resourceId);
-      this.store.replaceLinkedSheet(resourceId, null, {
+      await this.store.replaceLinkedSheet(resourceId, null, {
         ...link,
         error: `Changes here did not reach ${p?.name ?? 'the original'}: ${explain(error, p)}`,
       });
