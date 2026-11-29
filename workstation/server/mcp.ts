@@ -798,8 +798,8 @@ export class Mcp {
           ['suggestion_id'],
         ),
         readOnly: true,
-        run: (seat, args) => {
-          const approval = this.store.approval(required(args, 'suggestion_id'));
+        run: async (seat, args) => {
+          const approval = await this.store.approval(required(args, 'suggestion_id'));
           if (!approval || approval.agentId !== seat.id) throw new ToolError('Unknown suggestion.');
           return {
             status: approval.status === 'pending' ? 'waiting' : approval.status,

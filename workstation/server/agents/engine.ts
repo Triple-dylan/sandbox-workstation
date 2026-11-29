@@ -691,8 +691,8 @@ export class AgentEngine {
           .map((r) => ({ title: r.title, kind: r.kind, body: this.readable(r).slice(0, 4000) })),
         focus,
         colleagues,
-        pendingProposal: (() => {
-          const waiting = this.waitingApproval(agent, conversation);
+        pendingProposal: await (async () => {
+          const waiting = await this.waitingApproval(agent, conversation);
           return waiting
             ? {
                 kind: waiting.proposal.kind,
@@ -826,7 +826,7 @@ export class AgentEngine {
     }
     let approvalId: Id | undefined;
     // A follow-up that revises a waiting draft replaces it, rather than leaving two to choose from.
-    const waiting = result.proposal ? this.waitingApproval(agent, conversation) : null;
+    const waiting = result.proposal ? await this.waitingApproval(agent, conversation) : null;
     if (result.proposal) {
       const looking = trigger ? this.store.messageContext(trigger.id) : null;
       const anchored = this.pageInQuestion(conversation, trigger);
@@ -938,7 +938,7 @@ export class AgentEngine {
     }
     await this.store.setJob(
       job.id,
-      approvalId && this.store.approval(approvalId)?.status === 'pending'
+      approvalId && (await this.store.approval(approvalId))?.status === 'pending'
         ? 'awaiting_approval'
         : 'done',
     );
@@ -964,13 +964,13 @@ export class AgentEngine {
   }
 
   /** The change this agent suggested in this conversation that is still waiting for a person. */
-  private waitingApproval(agent: User, conversation: Conversation | null) {
+  private async waitingApproval(agent: User, conversation: Conversation | null) {
     if (!conversation) return null;
     const mine = this.store
       .messages(conversation.id, 20)
       .filter((m) => m.authorId === agent.id && m.approvalId)
       .at(-1);
-    const approval = mine?.approvalId ? this.store.approval(mine.approvalId) : null;
+    const approval = mine?.approvalId ? await this.store.approval(mine.approvalId) : null;
     return approval?.status === 'pending' ? approval : null;
   }
 
