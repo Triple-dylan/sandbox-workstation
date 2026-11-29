@@ -245,11 +245,14 @@ export class Mcp {
       throw new ToolError('Unknown page, or not opened to you. Use list_pages or search.');
     return page;
   }
-  private pages(seat: User, spaceId?: string) {
+  private async pages(seat: User, spaceId?: string) {
     const spaces = spaceId ? [this.space(seat, spaceId)] : this.spacesOf(seat);
-    return spaces.flatMap((s) =>
-      this.store.readableResources(seat.id, s.id).filter((r) => isPage(r.kind) && !r.archived),
-    );
+    return (
+      await this.store.readableIn(
+        seat.id,
+        spaces.map((s) => s.id),
+      )
+    ).filter((r) => isPage(r.kind) && !r.archived);
   }
   private conversations(seat: User, spaceId?: string) {
     const spaces = new Set(
@@ -467,8 +470,13 @@ export class Mcp {
           'Pages you can open (documents, sheets, decks, canvases, files), newest change first.',
         inputSchema: obj({ workspace_id: str('Only this workspace. Leave out for all of them.') }),
         readOnly: true,
-        run: (seat, args) =>
-          this.pages(seat, typeof args.workspace_id === 'string' ? args.workspace_id : undefined)
+        run: async (seat, args) =>
+          (
+            await this.pages(
+              seat,
+              typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+            )
+          )
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
             .slice(0, 200)
             .map((r) => this.pageSummary(r)),
@@ -497,15 +505,17 @@ export class Mcp {
           ['query'],
         ),
         readOnly: true,
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const words = required(args, 'query')
             .toLowerCase()
             .split(/\s+/)
             .filter((w) => w.length > 1);
           if (!words.length) throw new ToolError('Give a word or two to look for.');
-          return this.pages(
-            seat,
-            typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+          return (
+            await this.pages(
+              seat,
+              typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+            )
           )
             .map((r) => {
               const title = r.title.toLowerCase();

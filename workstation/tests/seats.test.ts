@@ -146,7 +146,7 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
   };
   const { store, seats, engine, dylan, maya, launch, general, snap } = await setup(counting);
   const grok = (await seats.create(dylan.id, { name: 'Grok', spaceId: launch.id })).seat.agent;
-  assert.ok(store.addressableAgents(maya.id, general).some((a) => a.id === grok.id));
+  assert.ok((await store.addressableAgents(maya.id, general)).some((a) => a.id === grok.id));
   await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Grok what changed today?',

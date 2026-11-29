@@ -86,14 +86,14 @@ export class SeatAsks {
   }
 
   /** Sandbox's own agents a seat could ask in this chat: the workspace's agents, nobody's own. */
-  askable(chat: Conversation): User[] {
+  async askable(chat: Conversation): Promise<User[]> {
     if ((chat.kind !== 'channel' && chat.kind !== 'discussion') || !chat.spaceId) return [];
-    return this.store.projectAgents(chat.spaceId).filter((a) => !a.retired);
+    return (await this.store.projectAgents(chat.spaceId)).filter((a) => !a.retired);
   }
 
   /** Checks an ask before it is posted: the agent is askable here and the seat has allowance left. */
   async check(seat: User, chat: Conversation, agentId: unknown) {
-    const agent = this.askable(chat).find((a) => a.id === agentId);
+    const agent = (await this.askable(chat)).find((a) => a.id === agentId);
     if (!agent) throw new InputError("Ask one of this workspace's agents, in one of its chats.");
     const { tokensPerDay, leftToday } = await this.allowance(seat.id);
     if (leftToday <= 0)

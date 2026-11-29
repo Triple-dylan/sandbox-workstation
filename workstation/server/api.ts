@@ -116,8 +116,7 @@ export class OutsideAgent {
   /** Pages it may open in one workspace, without their contents. */
   async pages(spaceId: Id): Promise<PageInfo[]> {
     await this.space(spaceId);
-    return this.store
-      .readableResources(this.agent.id, spaceId)
+    return (await this.store.readableResources(this.agent.id, spaceId))
       .filter((r) => isPage(r.kind) && !r.archived)
       .map((r) => this.pageInfo(r));
   }
@@ -420,7 +419,7 @@ export class OutsideAgent {
   /** Sandbox's own agents it may ask in a chat it can read, by id and name. */
   async askable(chatId: Id, asks?: SeatAsks) {
     const chat = await this.readableChat(chatId);
-    return (asks?.askable(chat) ?? []).map((a) => ({
+    return ((await asks?.askable(chat)) ?? []).map((a) => ({
       id: a.id,
       name: a.name,
       purpose: a.purpose ?? '',
