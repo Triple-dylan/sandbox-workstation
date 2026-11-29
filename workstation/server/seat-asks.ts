@@ -63,7 +63,7 @@ export class SeatAsks {
 
   /** Its owner sets how many model tokens a day the seat may spend asking Sandbox's agents; 0 stops it. */
   async setAllowance(actorId: Id, seatId: Id, raw: unknown) {
-    const seat = this.ownedSeat(actorId, seatId);
+    const seat = await this.ownedSeat(actorId, seatId);
     const tokens = Math.floor(Number(raw));
     if (!Number.isFinite(tokens) || tokens < 0 || tokens > MAX_SEAT_TOKENS_PER_DAY)
       throw new InputError(`Give a number of tokens a day from 0 to ${MAX_SEAT_TOKENS_PER_DAY}.`);
@@ -78,8 +78,8 @@ export class SeatAsks {
     );
     return this.allowance(seat.id);
   }
-  ownedSeat(actorId: Id, seatId: Id) {
-    const seat = this.store.user(seatId);
+  async ownedSeat(actorId: Id, seatId: Id) {
+    const seat = await this.store.user(seatId);
     if (!seat || seat.kind !== 'agent' || seat.role !== 'outside' || seat.ownerId !== actorId)
       throw new AccessError('Not available.');
     return seat;
@@ -155,7 +155,7 @@ export async function seatAsksApi(
 ) {
   const [first, seatId, part, more] = segments;
   if (first !== 'seats' || !seatId || part !== 'asks' || more) return undefined;
-  if (method === 'GET') return asks.allowance(asks.ownedSeat(me.id, seatId).id);
+  if (method === 'GET') return asks.allowance((await asks.ownedSeat(me.id, seatId)).id);
   if (method === 'POST') return asks.setAllowance(me.id, seatId, input.tokensPerDay);
   return undefined;
 }

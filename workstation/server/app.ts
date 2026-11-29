@@ -1,3 +1,4 @@
+import { some } from './async.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -344,7 +345,7 @@ export function createApp(options: AppOptions) {
           ? (await store.profiles()).find((p) => p.name.toLowerCase() === named)
           : undefined;
         user = input.userId
-          ? store.user(String(input.userId))
+          ? await store.user(String(input.userId))
           : (returning ?? (await store.createHuman(String(input.name ?? ''))));
         if (user && typeof input.invite === 'string' && input.invite)
           await store.acceptInvite(user.id, input.invite);
@@ -495,10 +496,10 @@ export function createApp(options: AppOptions) {
                 : kind === 'gone'
                   ? { kind }
                   : null;
-      if (page && spot && store.canReadResource(me.id, page)) {
+      if (page && spot && (await store.canReadResource(me.id, page))) {
         const data = JSON.stringify({ userId: me.id, resourceId: page.id, ...spot });
         for (const [stream, userId] of streams)
-          if (userId !== me.id && store.canReadResource(userId, page))
+          if (userId !== me.id && (await store.canReadResource(userId, page)))
             stream.write(`event: cursor\ndata: ${data}\n\n`);
       }
       return send(res, 200, { ok: true });
@@ -506,7 +507,7 @@ export function createApp(options: AppOptions) {
     if (path === '/api/signal' && method === 'POST') {
       // Passes a connection message to one other person, only if the two share a space.
       const to = str('to');
-      const shared = (await store.memberSpaces(me.id)).some((spaceId) =>
+      const shared = await some(await store.memberSpaces(me.id), (spaceId) =>
         store.isMember(to, spaceId),
       );
       if (shared && input.data && typeof input.data === 'object') {
@@ -665,7 +666,7 @@ export function createApp(options: AppOptions) {
       );
     if (segments[0] === 'collab' && segments[1]) {
       const page = store.resource(segments[1]);
-      if (!page || page.kind !== 'doc' || !store.canReadResource(me.id, page))
+      if (!page || page.kind !== 'doc' || !(await store.canReadResource(me.id, page)))
         throw new AccessError('Not available.');
       if (method === 'GET') {
         const client = new URL(req.url ?? '/', 'http://local').searchParams.get('client') ?? '';
@@ -687,7 +688,7 @@ export function createApp(options: AppOptions) {
     }
     if (segments[0] === 'browser' && segments[1]) {
       const page = store.resource(segments[1]);
-      if (!page || page.kind !== 'browser' || !store.canReadResource(me.id, page))
+      if (!page || page.kind !== 'browser' || !(await store.canReadResource(me.id, page)))
         throw new AccessError('Not available.');
       if (segments[2] === 'stream' && method === 'GET') {
         res.writeHead(200, {
@@ -725,7 +726,8 @@ export function createApp(options: AppOptions) {
       );
     if (segments[0] === 'resources' && segments[1] && segments[2] === 'sync' && method === 'POST') {
       const page = store.resource(segments[1]);
-      if (!page || !store.canReadResource(me.id, page)) throw new AccessError('Not available.');
+      if (!page || !(await store.canReadResource(me.id, page)))
+        throw new AccessError('Not available.');
       await connectors.pull(page.id);
       return send(res, 200, { ok: true });
     }

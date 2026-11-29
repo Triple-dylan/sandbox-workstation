@@ -1,3 +1,4 @@
+import { each, keep } from './async.ts';
 import { AccessError, InputError, type Store } from './store.ts';
 import type { Seats } from './seats.ts';
 import type { Webhooks } from './webhooks.ts';
@@ -116,11 +117,14 @@ export class OutsideAgent {
   /** Pages it may open in one workspace, without their contents. */
   async pages(spaceId: Id): Promise<PageInfo[]> {
     await this.space(spaceId);
-    return (await this.store.readableResources(this.agent.id, spaceId))
-      .filter((r) => isPage(r.kind) && !r.archived)
-      .map((r) => this.pageInfo(r));
+    return each(
+      (await this.store.readableResources(this.agent.id, spaceId)).filter(
+        (r) => isPage(r.kind) && !r.archived,
+      ),
+      (r) => this.pageInfo(r),
+    );
   }
-  private pageInfo(r: Resource): PageInfo {
+  private async pageInfo(r: Resource): Promise<PageInfo> {
     return {
       id: r.id,
       spaceId: r.spaceId,
@@ -130,13 +134,13 @@ export class OutsideAgent {
       parentId: r.parentId,
       pinned: !!r.pinned,
       updatedAt: r.updatedAt,
-      updatedBy: who(this.store.user(r.updatedBy)),
+      updatedBy: who(await this.store.user(r.updatedBy)),
     };
   }
   /** One page with its contents: Markdown for a doc, JSON for a sheet, deck or canvas. */
   async page(pageId: Id) {
     const page = await this.readablePage(pageId);
-    return { ...this.pageInfo(page), body: page.body };
+    return { ...(await this.pageInfo(page)), body: page.body };
   }
   protected async readablePage(pageId: Id) {
     const page = this.store.resource(pageId);
@@ -144,7 +148,7 @@ export class OutsideAgent {
       !page ||
       !isPage(page.kind) ||
       !(await this.inSpace(page.spaceId)) ||
-      !this.store.canReadResource(this.agent.id, page)
+      !(await this.store.canReadResource(this.agent.id, page))
     )
       throw new AccessError('Not available.');
     return page;
@@ -157,16 +161,18 @@ export class OutsideAgent {
       `select id from conversations where space_id = ? and kind != 'agent-private' order by created_at, rowid`,
       spaceId,
     );
-    return ids
-      .map((r) => this.store.conversation(r.id)!)
-      .filter((c) => this.store.canReadConversation(this.agent.id, c))
-      .map((c) => ({
-        id: c.id,
-        spaceId: c.spaceId,
-        kind: c.kind,
-        title: c.title,
-        pageId: c.resourceId,
-      }));
+    return (
+      await keep(
+        ids.map((r) => this.store.conversation(r.id)!),
+        (c) => this.store.canReadConversation(this.agent.id, c),
+      )
+    ).map((c) => ({
+      id: c.id,
+      spaceId: c.spaceId,
+      kind: c.kind,
+      title: c.title,
+      pageId: c.resourceId,
+    }));
   }
   protected async readableChat(chatId: Id) {
     const chat = this.store.conversation(chatId);
@@ -179,7 +185,7 @@ export class OutsideAgent {
     return (
       chat.kind !== 'agent-private' &&
       (await this.inSpace(chat.spaceId)) &&
-      this.store.canReadConversation(this.agent.id, chat)
+      (await this.store.canReadConversation(this.agent.id, chat))
     );
   }
 
@@ -196,20 +202,21 @@ export class OutsideAgent {
    * so taking the seat out of a workspace also closes its DMs with the people there.
    */
   private async sharesSpace(userId: Id | null) {
-    const person = userId ? this.store.user(userId) : null;
+    const person = userId ? await this.store.user(userId) : null;
     if (!person || person.kind !== 'human') return false;
     for (const spaceId of await this.store.memberSpaces(this.agent.id))
-      if (this.store.isMember(person.id, spaceId) && (await this.inSpace(spaceId))) return true;
+      if ((await this.store.isMember(person.id, spaceId)) && (await this.inSpace(spaceId)))
+        return true;
     return false;
   }
-  private dmInfo(chat: Conversation): ChatInfo {
+  private async dmInfo(chat: Conversation): Promise<ChatInfo> {
     return {
       id: chat.id,
       spaceId: null,
       kind: chat.kind,
       title: chat.title,
       pageId: null,
-      with: who(this.store.user(this.dmOther(chat) ?? '')),
+      with: who(await this.store.user(this.dmOther(chat) ?? '')),
     };
   }
   /** Its direct messages with people it still shares a workspace with. */
@@ -221,7 +228,7 @@ export class OutsideAgent {
     const out: ChatInfo[] = [];
     for (const { id } of ids) {
       const chat = this.store.conversation(id)!;
-      if (await this.canRead(chat)) out.push(this.dmInfo(chat));
+      if (await this.canRead(chat)) out.push(await this.dmInfo(chat));
     }
     return out;
   }
@@ -280,13 +287,13 @@ export class OutsideAgent {
   }
   protected async messageInfos(rows: MessageRow[]) {
     const answers = await this.answersMe(rows.map((r) => r.id));
-    return rows.map((r) => this.messageInfo(r, answers));
+    return each(rows, (r) => this.messageInfo(r, answers));
   }
-  protected messageInfo(r: MessageRow, answers: Set<Id>): MessageInfo {
+  protected async messageInfo(r: MessageRow, answers: Set<Id>): Promise<MessageInfo> {
     return {
       id: r.id,
       chatId: r.conversation_id,
-      author: who(this.store.user(r.author_id)),
+      author: who(await this.store.user(r.author_id)),
       text: r.text,
       replyTo: r.reply_to ?? null,
       toMe:
@@ -449,14 +456,14 @@ export class OutsideAgent {
   /** A page's details as this agent would see them, or null if it cannot open it. */
   async seePage(pageId: Id): Promise<PageInfo | null> {
     try {
-      return this.pageInfo(await this.readablePage(pageId));
+      return await this.pageInfo(await this.readablePage(pageId));
     } catch {
       return null;
     }
   }
 
   async me() {
-    const owner = this.agent.ownerId ? this.store.user(this.agent.ownerId) : null;
+    const owner = this.agent.ownerId ? await this.store.user(this.agent.ownerId) : null;
     return {
       agent: { id: this.agent.id, name: this.agent.name, purpose: this.agent.purpose ?? '' },
       owner: owner ? { id: owner.id, name: owner.name } : null,

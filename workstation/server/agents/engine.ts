@@ -2,6 +2,7 @@ import { colIndex, colName, evaluate, sheetText, toNumber } from '../../shared/f
 import { rangeTable, readSheet } from '../../shared/sheet.ts';
 import { readOp, writeOp } from '../../shared/sheetOps.ts';
 import { isPage } from '../../shared/types.ts';
+import { each, keep } from '../async.ts';
 import type { ChangeEvent, Store } from '../store.ts';
 import type {
   BrowserBody,
@@ -108,7 +109,7 @@ export class AgentEngine {
   async runDueRoutines(at = new Date()) {
     for (const routine of await this.store.dueRoutines(at)) {
       if (!(await this.store.claimRoutine(routine, at))) continue;
-      const agent = this.store.user(routine.agentId);
+      const agent = await this.store.user(routine.agentId);
       const conversation = this.store.conversation(routine.conversationId);
       if (!agent || !conversation) continue;
       this.track(
@@ -136,10 +137,15 @@ export class AgentEngine {
   }
 
   private onChange(event: ChangeEvent) {
+    this.track(this.onEvent(event).catch((error) => console.error('agent event failed', error)));
+  }
+  private async onEvent(event: ChangeEvent) {
     if (event.type === 'message') {
-      const author = this.store.user(event.message.authorId);
+      const author = await this.store.user(event.message.authorId);
       // An agent seat may ask a workspace's own agent by name (the API checks its allowance first).
-      const to = event.message.addressedTo ? this.store.user(event.message.addressedTo) : null;
+      const to = event.message.addressedTo
+        ? await this.store.user(event.message.addressedTo)
+        : null;
       const seatAsks = author?.role === 'outside' && to?.role === 'project';
       if (author?.kind !== 'human' && !seatAsks) return;
       this.track(
@@ -151,7 +157,7 @@ export class AgentEngine {
       if (conversation?.spaceId) this.scheduleMaintenance(conversation.spaceId);
     }
     if (event.type === 'decided') this.scheduleMaintenance(event.spaceId);
-    if (event.type === 'resource' && this.store.user(event.actorId)?.kind === 'human') {
+    if (event.type === 'resource' && (await this.store.user(event.actorId))?.kind === 'human') {
       this.scheduleMaintenance(event.resource.spaceId);
       this.track(
         this.consolidateSource(event.resource, event.actorId).catch((error) =>
@@ -173,7 +179,7 @@ export class AgentEngine {
    * if it holds something worth keeping, offers a page that organises it, in your private chat.
    */
   private async consolidateSource(resource: Resource, actorId: Id) {
-    const space = this.store.space(resource.spaceId);
+    const space = await this.store.space(resource.spaceId);
     if (space?.kind !== 'personal' || space.ownerId !== actorId) return;
     const raw =
       !!resource.source || (resource.kind === 'asset' && !resource.body.startsWith('data:'));
@@ -226,8 +232,8 @@ export class AgentEngine {
     const page = this.store.resource(resourceId);
     if (!page) return;
     for (const w of await this.store.watchersOf(resourceId)) {
-      const agent = this.store.user(w.agentId);
-      if (!agent || agent.retired || !this.store.canReadResource(agent.id, page)) continue;
+      const agent = await this.store.user(w.agentId);
+      if (!agent || agent.retired || !(await this.store.canReadResource(agent.id, page))) continue;
       const where =
         agent.role === 'personal' && agent.ownerId
           ? await this.store.privateChat(agent.ownerId)
@@ -291,11 +297,13 @@ export class AgentEngine {
     // Your own agent's chat, or a one-to-one chat with a workspace agent: it answers without a tag.
     const agentInPrivate =
       conversation.kind === 'agent-private' || conversation.kind === 'dm'
-        ? conversation.participantIds
-            .map((id) => this.store.user(id))
-            .find((u) => u?.kind === 'agent')
+        ? (await each(conversation.participantIds, (id) => this.store.user(id))).find(
+            (u) => u?.kind === 'agent',
+          )
         : undefined;
-    const addressed = message.addressedTo ? this.store.user(message.addressedTo) : agentInPrivate;
+    const addressed = message.addressedTo
+      ? await this.store.user(message.addressedTo)
+      : agentInPrivate;
     const delegate = message.delegated;
     const request = message.text;
     // An agent seat answers from wherever it runs; Sandbox's own model never speaks for it.
@@ -303,7 +311,9 @@ export class AgentEngine {
     if (addressed?.kind === 'agent') {
       const looking = (await this.store.messageContext(message.id))?.spaceId;
       const spaceId =
-        addressed.role === 'personal' && looking && this.store.isMember(addressed.id, looking)
+        addressed.role === 'personal' &&
+        looking &&
+        (await this.store.isMember(addressed.id, looking))
           ? looking
           : await this.spaceFor(addressed);
       if (!spaceId) return;
@@ -312,11 +322,11 @@ export class AgentEngine {
       const chosen = (await this.store.messageContext(message.id))?.handTo;
       const colleague =
         chosen && conversation.kind === 'agent-private'
-          ? (await await this.store.projectAgents(spaceId)).find((a) => a.id === chosen)
+          ? (await this.store.projectAgents(spaceId)).find((a) => a.id === chosen)
           : undefined;
       // Picked a teammate's own agent: that is a request to the teammate, and your agent says so.
       const theirs =
-        chosen && conversation.kind === 'agent-private' ? this.store.user(chosen) : null;
+        chosen && conversation.kind === 'agent-private' ? await this.store.user(chosen) : null;
       if (
         theirs?.kind === 'agent' &&
         theirs.role === 'personal' &&
@@ -324,7 +334,7 @@ export class AgentEngine {
         theirs.ownerId !== message.authorId &&
         addressed.role === 'personal'
       ) {
-        const who = this.store.user(theirs.ownerId)?.name ?? 'They';
+        const who = (await this.store.user(theirs.ownerId))?.name ?? 'They';
         try {
           await this.store.createAgentRequest(addressed.id, {
             toUserId: theirs.ownerId,
@@ -350,7 +360,7 @@ export class AgentEngine {
         }
         return;
       }
-      if (colleague && this.store.isMember(message.authorId, spaceId)) {
+      if (colleague && (await this.store.isMember(message.authorId, spaceId))) {
         await this.runJob(
           colleague,
           conversation,
@@ -443,7 +453,6 @@ export class AgentEngine {
   }
 
   scheduleMaintenance(spaceId: Id) {
-    if (!this.store.space(spaceId)) return;
     clearTimeout(this.timers.get(spaceId));
     this.timers.set(
       spaceId,
@@ -462,7 +471,7 @@ export class AgentEngine {
    * "About you" from the pages there and the owner's private chats.
    */
   private async maintain(spaceId: Id) {
-    const space = this.store.space(spaceId);
+    const space = await this.store.space(spaceId);
     if (!space) return;
     if (space.kind === 'personal') {
       const agent = await this.store.personalAgent(space.ownerId);
@@ -499,7 +508,7 @@ export class AgentEngine {
     for (const assignment of await this.store.activeAssignments(spaceId)) {
       if (/orientation|context|up to date/i.test(assignment.instruction)) continue;
       const conversation = this.store.conversation(assignment.conversationId);
-      const assignee = this.store.user(assignment.agentId);
+      const assignee = await this.store.user(assignment.agentId);
       if (!conversation || !assignee) continue;
       await this.store.touchAssignment(assignment.id);
       await this.runJob(
@@ -523,11 +532,11 @@ export class AgentEngine {
     relay = false,
     focusOn: Id[] = [],
   ): Promise<AgentTask> {
-    const space = this.store.space(spaceId)!;
+    const space = (await this.store.space(spaceId))!;
     // Your agent answers from every space you're in, but keeps "About you" from your private space only.
     const spaces =
       agent.role === 'personal' && !(kind === 'maintenance' && space.kind === 'personal')
-        ? await this.store.memberSpaces(this.store.principal(agent.id))
+        ? await this.store.memberSpaces(await this.store.principal(agent.id))
         : [spaceId];
     const resources = (await this.store.readableIn(agent.id, spaces)).filter(
       (r) =>
@@ -536,7 +545,7 @@ export class AgentEngine {
         !r.archived &&
         r.role !== 'orientation',
     );
-    const orientation = (await await this.store.resourcesIn(spaceId)).find(
+    const orientation = (await this.store.resourcesIn(spaceId)).find(
       (r) => r.role === 'orientation',
     );
     const pages = resources.map((r) => ({
@@ -561,36 +570,38 @@ export class AgentEngine {
               conversation,
               // Its owner's agent also hears the conversations in view, with its owner's access.
               ...(agent.role === 'personal' && trigger
-                ? ((await this.store.messageContext(trigger.id))?.conversationIds ?? [])
-                    .map((id) => this.store.conversation(id))
-                    .filter(
-                      (c): c is Conversation =>
-                        !!c &&
-                        c.id !== conversation.id &&
-                        this.store.canReadConversation(agent.id, c),
-                    )
+                ? await keep(
+                    ((await this.store.messageContext(trigger.id))?.conversationIds ?? [])
+                      .map((id) => this.store.conversation(id))
+                      .filter((c): c is Conversation => !!c && c.id !== conversation.id),
+                    (c) => this.store.canReadConversation(agent.id, c),
+                  )
                 : []),
             ]
           : [];
     const said: Message[] = [];
     for (const c of shared) said.push(...(await this.store.messages(c.id, 40)));
-    const recent = said
-      .filter(
-        (m) =>
-          kind !== 'maintenance' ||
-          this.store.user(m.authorId)?.kind === 'human' ||
-          // What your agent answered you is part of your context too.
-          (space.kind === 'personal' && m.authorId === agent.id),
+    const recent = await each(
+      (
+        await keep(
+          said,
+          async (m) =>
+            kind !== 'maintenance' ||
+            (await this.store.user(m.authorId))?.kind === 'human' ||
+            // What your agent answered you is part of your context too.
+            (space.kind === 'personal' && m.authorId === agent.id),
+        )
       )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .slice(-30)
-      .map((m) => ({
-        author: this.store.user(m.authorId)?.name ?? 'Someone',
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .slice(-30),
+      async (m) => ({
+        author: (await this.store.user(m.authorId))?.name ?? 'Someone',
         // Marked decided by someone in a channel: agents treat it as settled.
         text: m.resolved && !m.anchor ? `[decided] ${m.text}` : m.text,
         at: m.createdAt,
         where: shared.find((c) => c.id === m.conversationId)?.title || 'private',
-      }));
+      }),
+    );
     const anchorResource = trigger?.anchor ? this.store.resource(trigger.anchor.resourceId) : null;
     const looking = trigger ? await this.store.messageContext(trigger.id) : null;
     const focusIds = [
@@ -601,9 +612,14 @@ export class AgentEngine {
       ...(looking?.resourceIds ?? []),
       ...focusOn,
     ];
-    const focus = [...new Set(focusIds)]
-      .map((id) => this.store.resource(id))
-      .filter((r): r is NonNullable<typeof r> => !!r && this.store.canReadResource(agent.id, r))
+    const focus = (
+      await keep(
+        [...new Set(focusIds)]
+          .map((id) => this.store.resource(id))
+          .filter((r): r is NonNullable<typeof r> => !!r),
+        (r) => this.store.canReadResource(agent.id, r),
+      )
+    )
       .filter((r) => !['image', 'folder', 'arrow', 'plan'].includes(r.kind))
       .slice(0, 8)
       .map((r) => ({ title: r.title, kind: r.kind, body: this.readable(r).slice(0, 6000) }));
@@ -613,13 +629,14 @@ export class AgentEngine {
         ? await this.store.ensureAboutYou(agent.ownerId)
         : null;
     const colleagueSpace = looking?.spaceId ?? spaceId;
+    const inColleagueSpace = await this.store.isMember(agent.id, colleagueSpace);
     const colleagues = (await this.store.projectAgents(colleagueSpace))
-      .filter((a) => a.id !== agent.id && this.store.isMember(agent.id, colleagueSpace))
+      .filter((a) => a.id !== agent.id && inColleagueSpace)
       .map((a) => ({ name: a.name, purpose: a.purpose ?? '' }))
       .concat(
         agent.role === 'personal'
-          ? (await this.teammateAgents(agent, colleagueSpace)).map((a) => {
-              const who = this.store.user(a.ownerId!)?.name ?? 'Their owner';
+          ? await each(await this.teammateAgents(agent, colleagueSpace), async (a) => {
+              const who = (await this.store.user(a.ownerId!))?.name ?? 'Their owner';
               return {
                 name: a.name,
                 purpose: `${who}'s own agent. Asking it sends ${who} a request; ${who} decides what it shares, so the answer comes later.`,
@@ -644,7 +661,7 @@ export class AgentEngine {
         })),
       },
       spaceName: space.name,
-      requester: trigger ? (this.store.user(trigger.authorId)?.name ?? null) : null,
+      requester: trigger ? ((await this.store.user(trigger.authorId))?.name ?? null) : null,
       request,
       conversation: relay
         ? { kind: 'handoff', title: '' }
@@ -657,18 +674,18 @@ export class AgentEngine {
               // Cells chosen on a sheet go as a table read fresh from the sheet, not as the quote.
               ...(anchorResource.kind === 'sheet' &&
               trigger.anchor.range &&
-              this.store.canReadResource(agent.id, anchorResource)
+              (await this.store.canReadResource(agent.id, anchorResource))
                 ? rangeTable(readSheet(anchorResource.body).rows, trigger.anchor.range)
                 : {}),
             }
           : null,
       context: {
         orientation:
-          orientation && this.store.canReadResource(agent.id, orientation)
+          orientation && (await this.store.canReadResource(agent.id, orientation))
             ? orientation.body
             : null,
         aboutYou:
-          aboutYou && !relay && this.store.canReadResource(agent.id, aboutYou)
+          aboutYou && !relay && (await this.store.canReadResource(agent.id, aboutYou))
             ? aboutYou.body.slice(0, 8000)
             : null,
         resources: resources.map((r) => ({
@@ -681,10 +698,10 @@ export class AgentEngine {
             ? []
             : this.retriever.search(`${request} ${trigger?.anchor?.quote ?? ''}`, pages),
         recent,
-        plan: (await this.store.goals(spaceId)).map((g) => ({
+        plan: await each(await this.store.goals(spaceId), async (g) => ({
           step: g.title,
-          owner: g.ownerId ? (this.store.user(g.ownerId)?.name ?? null) : null,
-          agent: g.agentId ? (this.store.user(g.agentId)?.name ?? null) : null,
+          owner: g.ownerId ? ((await this.store.user(g.ownerId))?.name ?? null) : null,
+          agent: g.agentId ? ((await this.store.user(g.agentId))?.name ?? null) : null,
           due: g.due,
           done: g.done,
         })),
@@ -725,7 +742,8 @@ export class AgentEngine {
     if (agent.role === 'outside') return;
     const spaceId = explicitSpaceId ?? (await this.spaceFor(agent));
     if (!spaceId) return;
-    if (conversation && !relay && !this.store.canReadConversation(agent.id, conversation)) return;
+    if (conversation && !relay && !(await this.store.canReadConversation(agent.id, conversation)))
+      return;
     const job = await this.store.createJob({
       agentId: agent.id,
       spaceId,
@@ -737,13 +755,17 @@ export class AgentEngine {
         focusOn[0] ??
         (conversation?.kind === 'discussion' ? conversation.resourceId : null) ??
         // What the person was looking at when they asked: the page the agent is working on.
-        (trigger ? ((await this.store.messageContext(trigger.id))?.resourceIds ?? []) : [])
-          .map((id) => this.store.resource(id))
-          .find((r) => !!r && this.store.canReadResource(agent.id, r) && r.spaceId === spaceId)
-          ?.id ??
+        (
+          await keep(
+            (trigger ? ((await this.store.messageContext(trigger.id))?.resourceIds ?? []) : [])
+              .map((id) => this.store.resource(id))
+              .filter((r): r is Resource => !!r && r.spaceId === spaceId),
+            (r) => this.store.canReadResource(agent.id, r),
+          )
+        )[0]?.id ??
         (kind === 'maintenance'
-          ? ((await await this.store.resourcesIn(spaceId)).find((r) => r.role === 'orientation')
-              ?.id ?? null)
+          ? ((await this.store.resourcesIn(spaceId)).find((r) => r.role === 'orientation')?.id ??
+            null)
           : null),
       runtime: this.runtime.id,
     });
@@ -792,7 +814,7 @@ export class AgentEngine {
       ]);
       const remembered = cacheable ? this.answers.get(key) : undefined;
       // A seat that asked is metered like a person, so its own allowance can be checked.
-      const asker = trigger ? this.store.user(trigger.authorId) : null;
+      const asker = trigger ? await this.store.user(trigger.authorId) : null;
       const requester =
         asker && (asker.kind === 'human' || asker.role === 'outside') ? asker.id : null;
       if (!remembered) await this.guard(task.spaceName, spaceId, requester);
@@ -853,7 +875,7 @@ export class AgentEngine {
         result.proposal.kind === 'sheet-ops';
       // An operation is stored with its cells named, so it reads the same when decided later.
       if (result.proposal.kind === 'sheet-ops' && target) {
-        const chosen = this.chosenCells(agent, trigger);
+        const chosen = await this.chosenCells(agent, trigger);
         const op = readOp(
           result.proposal.body,
           chosen && this.store.resource(target)?.title.toLowerCase() === chosen.title.toLowerCase()
@@ -873,7 +895,9 @@ export class AgentEngine {
           await this.store.replaceApproval(waiting.id);
         // "Small fixes without asking": a few cells or a short line are changed at once, with Undo.
         const requester =
-          trigger && this.store.user(trigger.authorId)?.kind === 'human' ? trigger.authorId : null;
+          trigger && (await this.store.user(trigger.authorId))?.kind === 'human'
+            ? trigger.authorId
+            : null;
         if (agent.approvals === 'small' && requester && isSmall(result.proposal))
           try {
             await this.store.decideApproval(requester, approvalId, 'approved');
@@ -928,7 +952,7 @@ export class AgentEngine {
           spaceId: where,
           request: result.handoff.request,
         });
-      else if (colleague && this.store.isMember(trigger.authorId, colleague.spaceId ?? ''))
+      else if (colleague && (await this.store.isMember(trigger.authorId, colleague.spaceId ?? '')))
         await this.runJob(
           colleague,
           conversation,
@@ -950,11 +974,11 @@ export class AgentEngine {
 
   /** The sheet a proposed change names, by title, among those the agent can read; the one in question first. */
   /** The cells the person chose on a sheet, when the request was anchored to them. */
-  private chosenCells(agent: User, trigger: Message | null) {
+  private async chosenCells(agent: User, trigger: Message | null) {
     const anchor = trigger?.anchor;
     const sheet = anchor?.range ? this.store.resource(anchor.resourceId) : null;
     if (!anchor?.range || !sheet || sheet.kind !== 'sheet') return null;
-    if (!this.store.canReadResource(agent.id, sheet)) return null;
+    if (!(await this.store.canReadResource(agent.id, sheet))) return null;
     return { title: sheet.title, range: anchor.range };
   }
 
@@ -1003,7 +1027,7 @@ export class AgentEngine {
 
   /** Teammates' own agents in a workspace: reachable from your agent, through the teammate. */
   private async teammateAgents(agent: User, spaceId: Id): Promise<User[]> {
-    const owner = this.store.principal(agent.id);
+    const owner = await this.store.principal(agent.id);
     const agents: User[] = [];
     for (const u of await this.store.people(spaceId)) {
       const theirs = u.id === owner ? null : await this.store.personalAgent(u.id);
@@ -1047,7 +1071,7 @@ export class AgentEngine {
       kind: task.kind,
       titles: new Set(readable.map((r) => r.title.toLowerCase())),
       editTarget:
-        target && this.store.canReadResource(agent.id, target)
+        target && (await this.store.canReadResource(agent.id, target))
           ? { title: target.title, body: target.body }
           : null,
       sheets: new Set(sheets.map((r) => r.title.toLowerCase())),
@@ -1056,7 +1080,7 @@ export class AgentEngine {
         const id = this.sheetNamed(sheets, title, targetId);
         return id ? readSheet(this.store.resource(id)?.body).rows : null;
       },
-      chosen: this.chosenCells(agent, trigger),
+      chosen: await this.chosenCells(agent, trigger),
     };
     const problems = problemsWith(first, ctx);
     if (!problems.length) return first;

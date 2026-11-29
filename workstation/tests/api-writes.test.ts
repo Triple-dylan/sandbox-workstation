@@ -74,13 +74,13 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
   assert.equal(made.status, 200);
   assert.equal(made.body.kind, 'doc');
   assert.equal(made.body.visibility, 'space');
-  assert.ok(store.canReadResource(maya.id, store.resource(made.body.id)!));
+  assert.ok(await store.canReadResource(maya.id, store.resource(made.body.id)!));
   const scratch = await call('POST', `/spaces/${launch.id}/pages`, {
     title: 'Scratch',
     body: 'mine',
     visibility: 'private',
   });
-  assert.equal(store.canReadResource(maya.id, store.resource(scratch.body.id)!), false);
+  assert.equal(await store.canReadResource(maya.id, store.resource(scratch.body.id)!), false);
   assert.equal((await call('POST', `/spaces/${other.id}/pages`, { title: 'x' })).status, 403);
 
   const plan = await store.createResource(maya.id, {

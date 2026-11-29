@@ -658,7 +658,7 @@ test('roster: project agents are shared, personal agents stay with their owner, 
     (await store.updateAgent(maya.id, scout.id, { name: 'Scout 2', hue: 400 })).name,
     'Scout 2',
   );
-  assert.equal(store.user(scout.id)!.character!.hue, 40);
+  assert.equal((await store.user(scout.id))!.character!.hue, 40);
   await assert.rejects(() => store.updateAgent(maya.id, mine.id, { name: 'Taken' }));
   await assert.rejects(() => store.updateAgent(sam.id, scout.id, { name: 'Taken' }));
   assert.equal(
@@ -924,9 +924,9 @@ test('a private page can be opened to one person or agent without sharing it wit
   assert.deepEqual((await snap(dylan.id)).resources.find((r) => r.id === page.id)!.grants, [
     maya.id,
   ]);
-  assert.equal(store.canReadResource(agent.id, page), false);
+  assert.equal(await store.canReadResource(agent.id, page), false);
   await store.setGrant(dylan.id, page.id, agent.id, true);
-  assert.equal(store.canReadResource(agent.id, page), true);
+  assert.equal(await store.canReadResource(agent.id, page), true);
   await store.setGrant(dylan.id, page.id, maya.id, false);
   assert.equal(await can(maya.id), false);
 });
@@ -2868,7 +2868,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
   )!;
   assert.equal(about.title, 'About you');
   assert.equal(about.visibility, 'private');
-  assert.ok(!store.canReadResource(maya.id, about), 'nobody else reads it');
+  assert.ok(!(await store.canReadResource(maya.id, about)), 'nobody else reads it');
 
   await store.createResource(dylan.id, {
     spaceId: project.id,
@@ -2939,7 +2939,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
   const made = (await snap(dylan.id)).resources.find((r) => r.title === 'Suppliers')!;
   assert.equal(made.spaceId, personal);
   assert.equal(made.visibility, 'private');
-  assert.ok(!store.canReadResource(maya.id, made));
+  assert.ok(!(await store.canReadResource(maya.id, made)));
 });
 
 test('your private space: a file your agent could not read is said in your private chat, not dropped', async () => {

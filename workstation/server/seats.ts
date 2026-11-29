@@ -1,3 +1,4 @@
+import { each } from './async.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AccessError, InputError, type Store } from './store.ts';
 import type { Id, User } from '../shared/types.ts';
@@ -132,8 +133,8 @@ export class Seats {
   }
 
   /** The seat, if this person owns it. */
-  private owned(actorId: Id, agentId: Id) {
-    const agent = this.store.user(agentId);
+  private async owned(actorId: Id, agentId: Id) {
+    const agent = await this.store.user(agentId);
     if (!agent || agent.kind !== 'agent' || agent.role !== 'outside' || agent.ownerId !== actorId)
       throw new AccessError('Not available.');
     return agent;
@@ -141,13 +142,13 @@ export class Seats {
 
   /** A new seat and its first token. The token is returned once and only its hash is kept. */
   async create(actorId: Id, input: { name: string; purpose?: string; spaceId?: Id | null }) {
-    const actor = this.store.user(actorId);
+    const actor = await this.store.user(actorId);
     if (!actor || actor.kind !== 'human') throw new AccessError('Only people make agent seats.');
     const name = String(input.name ?? '')
       .trim()
       .slice(0, 40);
     if (!name) throw new InputError('Give the agent a name.');
-    if (input.spaceId) this.checkJoin(actorId, input.spaceId);
+    if (input.spaceId) await this.checkJoin(actorId, input.spaceId);
     const made = await this.store.sql.transaction(async (tx) => {
       const agentId = await this.store.addAgent(tx, name, { ownerId: actorId, role: 'outside' });
       await tx.run(
@@ -178,7 +179,7 @@ export class Seats {
       agentId,
     );
     return {
-      agent: this.store.user(agentId)!,
+      agent: (await this.store.user(agentId))!,
       spaceIds: this.spacesOf(agentId),
       tokens: tokens.map(toToken),
     };
@@ -187,24 +188,24 @@ export class Seats {
     return this.store.workspacesOf(agentId);
   }
 
-  private checkJoin(actorId: Id, spaceId: Id) {
-    const space = this.store.requireMember(actorId, spaceId);
+  private async checkJoin(actorId: Id, spaceId: Id) {
+    const space = await this.store.requireMember(actorId, spaceId);
     if (space.kind !== 'project')
       throw new InputError('Agent seats join shared workspaces, not your private space.');
     return space;
   }
   /** Its owner brings the seat into a workspace they are in. It is then a member like anyone. */
   async join(actorId: Id, agentId: Id, spaceId: Id) {
-    const agent = this.owned(actorId, agentId);
+    const agent = await this.owned(actorId, agentId);
     if (agent.retired) throw new InputError('This agent is retired.');
-    this.checkJoin(actorId, spaceId);
+    await this.checkJoin(actorId, spaceId);
     await this.store.sql.run(JOIN, spaceId, agentId, 'agent');
     this.store.changed();
   }
   /** Its owner takes it out, or the workspace's owner does. It loses that workspace at once. */
   async leave(actorId: Id, agentId: Id, spaceId: Id) {
-    const agent = this.store.user(agentId);
-    const space = this.store.space(spaceId);
+    const agent = await this.store.user(agentId);
+    const space = await this.store.space(spaceId);
     if (!agent || agent.role !== 'outside' || !space) throw new AccessError('Not available.');
     if (agent.ownerId !== actorId && space.ownerId !== actorId)
       throw new AccessError(`Only its owner or the person who started ${space.name} can do that.`);
@@ -218,7 +219,7 @@ export class Seats {
 
   /** Another token, for another machine or tool. Shown once. */
   async newToken(actorId: Id, agentId: Id, rawLabel: string) {
-    const agent = this.owned(actorId, agentId);
+    const agent = await this.owned(actorId, agentId);
     if (agent.retired) throw new InputError('This agent is retired.');
     const { token, row } = tokenRow(agentId, rawLabel);
     await this.store.sql.run(...row);
@@ -226,7 +227,7 @@ export class Seats {
     return token;
   }
   async revokeToken(actorId: Id, agentId: Id, tokenId: Id) {
-    this.owned(actorId, agentId);
+    await this.owned(actorId, agentId);
     await this.store.sql.run(
       'update agent_tokens set revoked = 1 where id = ? and agent_id = ?',
       tokenId,
@@ -237,7 +238,7 @@ export class Seats {
 
   /** Retiring stops it for good: every token stops working and it leaves its workspaces' work. */
   async retire(actorId: Id, agentId: Id) {
-    this.owned(actorId, agentId);
+    await this.owned(actorId, agentId);
     await this.store.retireAgent(actorId, agentId);
     await this.store.sql.run('update agent_tokens set revoked = 1 where agent_id = ?', agentId);
     this.store.changed();
@@ -283,29 +284,31 @@ export class Seats {
    * the owner may see it too: a page someone opened to the seat alone shows as hidden.
    */
   async activity(actorId: Id, agentId: Id, limit = 100): Promise<SeatActivity[]> {
-    this.owned(actorId, agentId);
+    await this.owned(actorId, agentId);
     const rows = await this.all(
       'select * from seat_activity where agent_id = ? order by id desc limit ?',
       agentId,
       Math.min(Math.max(limit, 1), KEEP),
     );
-    return rows.map((r) => {
+    return each(rows, async (r) => {
       let hidden = false;
       const resource = r.page_id ? this.store.resource(r.page_id) : null;
       const page =
-        resource && this.store.canReadResource(actorId, resource)
+        resource && (await this.store.canReadResource(actorId, resource))
           ? { id: resource.id, title: resource.title }
           : null;
       if (resource && !page) hidden = true;
       const conversation = r.chat_id ? this.store.conversation(r.chat_id) : null;
       const chat =
-        conversation && this.store.canReadConversation(actorId, conversation)
+        conversation && (await this.store.canReadConversation(actorId, conversation))
           ? { id: conversation.id, title: conversation.title }
           : null;
       if (conversation && !chat) hidden = true;
-      const space = r.space_id ? this.store.space(r.space_id) : null;
+      const space = r.space_id ? await this.store.space(r.space_id) : null;
       const workspace =
-        space && this.store.isMember(actorId, space.id) ? { id: space.id, name: space.name } : null;
+        space && (await this.store.isMember(actorId, space.id))
+          ? { id: space.id, name: space.name }
+          : null;
       if (space && !workspace) hidden = true;
       return {
         id: String(r.id),
@@ -328,7 +331,7 @@ export class Seats {
    * paste is matched against this seat's own, live or revoked, without counting as a sign-in.
    */
   async check(actorId: Id, agentId: Id, token?: string): Promise<SeatCheck> {
-    const agent = this.owned(actorId, agentId);
+    const agent = await this.owned(actorId, agentId);
     const seat = await this.seat(agentId);
     const used = seat.tokens
       .filter((t) => t.lastUsedAt)
@@ -408,7 +411,7 @@ export class Seats {
       hash(token),
     );
     if (!row) return null;
-    const agent = this.store.user(row.agent_id);
+    const agent = await this.store.user(row.agent_id);
     if (!agent || agent.kind !== 'agent' || agent.role !== 'outside') return null;
     if (agent.retired || row.revoked) {
       await this.refused(
@@ -417,7 +420,7 @@ export class Seats {
       );
       return null;
     }
-    const owner = agent.ownerId ? this.store.user(agent.ownerId) : null;
+    const owner = agent.ownerId ? await this.store.user(agent.ownerId) : null;
     if (!owner) return null;
     await this.store.sql.run(
       'update agent_tokens set last_used_at = ? where id = ?',

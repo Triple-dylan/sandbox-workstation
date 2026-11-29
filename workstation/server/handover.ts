@@ -13,13 +13,13 @@ export async function handOverProject(
   toId: Id,
   confirm: string,
 ) {
-  const space = store.requireMember(actorId, spaceId);
+  const space = await store.requireMember(actorId, spaceId);
   if (space.kind !== 'project') throw new InputError('Your private space cannot be handed over.');
   if (space.ownerId !== actorId)
     throw new AccessError(`Only the person who started ${space.name} can do that.`);
   if (toId === actorId) throw new InputError(`You already own ${space.name}.`);
-  const to = store.user(toId);
-  if (!to || to.kind !== 'human' || !store.isMember(toId, spaceId))
+  const to = await store.user(toId);
+  if (!to || to.kind !== 'human' || !(await store.isMember(toId, spaceId)))
     throw new InputError(`Choose someone who is in ${space.name}.`);
   if (confirm.trim() !== space.name)
     throw new InputError(`Type ${space.name} exactly to hand it to ${to.name}.`);
@@ -46,5 +46,5 @@ export async function handOverProject(
     );
   });
   store.changed();
-  return store.space(spaceId)!;
+  return (await store.space(spaceId))!;
 }
