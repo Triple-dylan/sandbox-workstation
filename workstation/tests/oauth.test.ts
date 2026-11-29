@@ -190,7 +190,7 @@ test('oauth: the person signs in, picks the agent, and the client gets a seat to
   });
   assert.equal(init.status, 200);
   // Revoking it on the seat's page signs the client out.
-  app.seats.revokeToken(dylan.id, seat.agent.id, seat.tokens[0].id);
+  await app.seats.revokeToken(dylan.id, seat.agent.id, seat.tokens[0].id);
   assert.equal(app.seats.agentForToken(access_token), null);
 
   // Signing in again can pick the same agent rather than making another.

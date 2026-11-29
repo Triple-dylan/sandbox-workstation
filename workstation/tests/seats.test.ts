@@ -30,7 +30,7 @@ async function setup(runtime: AgentRuntime = scriptedRuntime) {
 
 test('seats: a token is shown once, only its hash is kept, and it stops when revoked or retired', async () => {
   const { store, seats, dylan, maya } = await setup();
-  const { seat, token } = seats.create(dylan.id, { name: 'Claude Code', purpose: 'Codes' });
+  const { seat, token } = await seats.create(dylan.id, { name: 'Claude Code', purpose: 'Codes' });
   assert.equal(seat.agent.role, 'outside');
   assert.equal(seat.agent.ownerId, dylan.id);
   assert.match(token.token, /^sbx_[\w-]{40,}$/);
@@ -45,22 +45,22 @@ test('seats: a token is shown once, only its hash is kept, and it stops when rev
   assert.ok(!JSON.stringify(listed).includes(token.token));
   assert.ok(listed.tokens[0].lastUsedAt);
   // Only the owner makes or revokes tokens.
-  assert.throws(() => seats.newToken(maya.id, seat.agent.id, 'mine'), /Not available/);
-  const second = seats.newToken(dylan.id, seat.agent.id, 'Laptop');
-  assert.throws(() => seats.revokeToken(maya.id, seat.agent.id, second.id), /Not available/);
-  seats.revokeToken(dylan.id, seat.agent.id, second.id);
+  await assert.rejects(() => seats.newToken(maya.id, seat.agent.id, 'mine'), /Not available/);
+  const second = await seats.newToken(dylan.id, seat.agent.id, 'Laptop');
+  await assert.rejects(() => seats.revokeToken(maya.id, seat.agent.id, second.id), /Not available/);
+  await seats.revokeToken(dylan.id, seat.agent.id, second.id);
   assert.equal(seats.agentForToken(second.token), null);
   assert.equal(seats.agentForToken(token.token)?.id, seat.agent.id);
   // Retiring stops every token.
   await assert.rejects(() => seats.retire(maya.id, seat.agent.id));
   await seats.retire(dylan.id, seat.agent.id);
   assert.equal(seats.agentForToken(token.token), null);
-  assert.throws(() => seats.newToken(dylan.id, seat.agent.id, 'again'), /retired/);
+  await assert.rejects(() => seats.newToken(dylan.id, seat.agent.id, 'again'), /retired/);
 });
 
 test('seats: a seat reads what its workspaces share, like a member, and nothing private', async () => {
   const { store, seats, dylan, maya, sam, launch, other, snap } = await setup();
-  const { seat } = seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
+  const { seat } = await seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   const codex = seat.agent.id;
   assert.deepEqual(seats.seat(codex).spaceIds, [launch.id]);
   const shared = await store.createResource(maya.id, {
@@ -109,24 +109,24 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
 test('seats: only the owner brings a seat into spaces they are in; the owner or space owner takes it out', async () => {
   const { store, seats, dylan, maya, sam, launch, other, snap } = await setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
-  assert.throws(
+  await assert.rejects(
     () => seats.create(dylan.id, { name: 'X', spaceId: other.id }),
     /Not a member/,
     'not into a workspace the owner is not in',
   );
-  assert.throws(() => seats.create(dylan.id, { name: 'X', spaceId: personal.id }), /shared/);
-  assert.throws(() => seats.create(dylan.id, { name: '  ' }), /name/);
-  const mine = seats.create(maya.id, { name: 'Hermes' }).seat.agent.id;
+  await assert.rejects(() => seats.create(dylan.id, { name: 'X', spaceId: personal.id }), /shared/);
+  await assert.rejects(() => seats.create(dylan.id, { name: '  ' }), /name/);
+  const mine = (await seats.create(maya.id, { name: 'Hermes' })).seat.agent.id;
   assert.deepEqual(seats.seat(mine).spaceIds, []);
-  assert.throws(() => seats.join(dylan.id, mine, launch.id), /Not available/);
-  seats.join(maya.id, mine, launch.id);
+  await assert.rejects(() => seats.join(dylan.id, mine, launch.id), /Not available/);
+  await seats.join(maya.id, mine, launch.id);
   assert.ok(store.isMember(mine, launch.id));
-  assert.throws(() => seats.leave(sam.id, mine, launch.id), /Only its owner/);
+  await assert.rejects(() => seats.leave(sam.id, mine, launch.id), /Only its owner/);
   // The workspace's owner can take someone else's seat out.
-  seats.leave(dylan.id, mine, launch.id);
+  await seats.leave(dylan.id, mine, launch.id);
   assert.equal(store.isMember(mine, launch.id), false);
-  seats.join(maya.id, mine, launch.id);
-  seats.leave(maya.id, mine, launch.id);
+  await seats.join(maya.id, mine, launch.id);
+  await seats.leave(maya.id, mine, launch.id);
   assert.equal(store.isMember(mine, launch.id), false);
   // Its owner edits its name and purpose; nobody else does.
   assert.equal((await store.updateAgent(maya.id, mine, { name: 'Hermes 2' })).name, 'Hermes 2');
@@ -143,7 +143,7 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
     },
   };
   const { store, seats, engine, dylan, maya, launch, general, snap } = await setup(counting);
-  const grok = seats.create(dylan.id, { name: 'Grok', spaceId: launch.id }).seat.agent;
+  const grok = (await seats.create(dylan.id, { name: 'Grok', spaceId: launch.id })).seat.agent;
   assert.ok(store.addressableAgents(maya.id, general).some((a) => a.id === grok.id));
   await store.postMessage(maya.id, {
     conversationId: general.id,

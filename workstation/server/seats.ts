@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AccessError, InputError, type Store } from './store.ts';
 import type { Id, User } from '../shared/types.ts';
+import type { Value } from './sql/index.ts';
 
 /**
  * Agent seats: an agent that runs somewhere else (Claude Code, Codex, Hermes, a Grok bot) joins
@@ -88,6 +89,28 @@ export type SeatCheck = {
   pasted?: { state: 'live' | 'revoked' | 'not-this-agent'; label: string | null };
 };
 
+const JOIN =
+  'insert into members (space_id, user_id, role) values (?, ?, ?) on conflict do nothing';
+
+/** A new token's row. The token itself is returned once; only its hash is kept. */
+function tokenRow(agentId: Id, rawLabel: string) {
+  const label =
+    String(rawLabel ?? '')
+      .trim()
+      .slice(0, 60) || 'Token';
+  const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
+  const tokenId = randomUUID();
+  const row: [string, ...Value[]] = [
+    'insert into agent_tokens (id, token_hash, agent_id, label, created_at) values (?, ?, ?, ?, ?)',
+    tokenId,
+    hash(token),
+    agentId,
+    label,
+    now(),
+  ];
+  return { token: { id: tokenId, label, token }, row };
+}
+
 export class Seats {
   private store: Store;
   constructor(store: Store) {
@@ -120,7 +143,7 @@ export class Seats {
   }
 
   /** A new seat and its first token. The token is returned once and only its hash is kept. */
-  create(actorId: Id, input: { name: string; purpose?: string; spaceId?: Id | null }) {
+  async create(actorId: Id, input: { name: string; purpose?: string; spaceId?: Id | null }) {
     const actor = this.store.user(actorId);
     if (!actor || actor.kind !== 'human') throw new AccessError('Only people make agent seats.');
     const name = String(input.name ?? '')
@@ -128,16 +151,20 @@ export class Seats {
       .slice(0, 40);
     if (!name) throw new InputError('Give the agent a name.');
     if (input.spaceId) this.checkJoin(actorId, input.spaceId);
-    const agentId = this.store.createAgent(name, { ownerId: actorId, role: 'outside' });
-    this.run(
-      'update users set purpose = ? where id = ?',
-      String(input.purpose ?? '').slice(0, 300),
-      agentId,
-    );
-    if (input.spaceId) this.join(actorId, agentId, input.spaceId);
-    const token = this.newToken(actorId, agentId, 'First token');
+    const made = await this.store.sql.transaction(async (tx) => {
+      const agentId = await this.store.addAgent(tx, name, { ownerId: actorId, role: 'outside' });
+      await tx.run(
+        'update users set purpose = ? where id = ?',
+        String(input.purpose ?? '').slice(0, 300),
+        agentId,
+      );
+      if (input.spaceId) await tx.run(JOIN, input.spaceId, agentId, 'agent');
+      const { token, row } = tokenRow(agentId, 'First token');
+      await tx.run(...row);
+      return { agentId, token };
+    });
     this.store.changed();
-    return { seat: this.seat(agentId), token };
+    return { seat: this.seat(made.agentId), token: made.token };
   }
 
   /** Every seat this person owns, retired ones included so their history stays findable. */
@@ -171,53 +198,44 @@ export class Seats {
     return space;
   }
   /** Its owner brings the seat into a workspace they are in. It is then a member like anyone. */
-  join(actorId: Id, agentId: Id, spaceId: Id) {
+  async join(actorId: Id, agentId: Id, spaceId: Id) {
     const agent = this.owned(actorId, agentId);
     if (agent.retired) throw new InputError('This agent is retired.');
     this.checkJoin(actorId, spaceId);
-    this.run(
-      'insert into members (space_id, user_id, role) values (?, ?, ?) on conflict do nothing',
-      spaceId,
-      agentId,
-      'agent',
-    );
+    await this.store.sql.run(JOIN, spaceId, agentId, 'agent');
     this.store.changed();
   }
   /** Its owner takes it out, or the workspace's owner does. It loses that workspace at once. */
-  leave(actorId: Id, agentId: Id, spaceId: Id) {
+  async leave(actorId: Id, agentId: Id, spaceId: Id) {
     const agent = this.store.user(agentId);
     const space = this.store.space(spaceId);
     if (!agent || agent.role !== 'outside' || !space) throw new AccessError('Not available.');
     if (agent.ownerId !== actorId && space.ownerId !== actorId)
       throw new AccessError(`Only its owner or the person who started ${space.name} can do that.`);
-    this.run('delete from members where space_id = ? and user_id = ?', spaceId, agentId);
+    await this.store.sql.run(
+      'delete from members where space_id = ? and user_id = ?',
+      spaceId,
+      agentId,
+    );
     this.store.changed();
   }
 
   /** Another token, for another machine or tool. Shown once. */
-  newToken(actorId: Id, agentId: Id, rawLabel: string) {
+  async newToken(actorId: Id, agentId: Id, rawLabel: string) {
     const agent = this.owned(actorId, agentId);
     if (agent.retired) throw new InputError('This agent is retired.');
-    const label =
-      String(rawLabel ?? '')
-        .trim()
-        .slice(0, 60) || 'Token';
-    const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
-    const tokenId = randomUUID();
-    this.run(
-      'insert into agent_tokens (id, token_hash, agent_id, label, created_at) values (?, ?, ?, ?, ?)',
-      tokenId,
-      hash(token),
-      agentId,
-      label,
-      now(),
-    );
+    const { token, row } = tokenRow(agentId, rawLabel);
+    await this.store.sql.run(...row);
     this.store.changed();
-    return { id: tokenId, label, token };
+    return token;
   }
-  revokeToken(actorId: Id, agentId: Id, tokenId: Id) {
+  async revokeToken(actorId: Id, agentId: Id, tokenId: Id) {
     this.owned(actorId, agentId);
-    this.run('update agent_tokens set revoked = 1 where id = ? and agent_id = ?', tokenId, agentId);
+    await this.store.sql.run(
+      'update agent_tokens set revoked = 1 where id = ? and agent_id = ?',
+      tokenId,
+      agentId,
+    );
     this.store.changed();
   }
 
@@ -225,7 +243,7 @@ export class Seats {
   async retire(actorId: Id, agentId: Id) {
     this.owned(actorId, agentId);
     await this.store.retireAgent(actorId, agentId);
-    this.run('update agent_tokens set revoked = 1 where agent_id = ?', agentId);
+    await this.store.sql.run('update agent_tokens set revoked = 1 where agent_id = ?', agentId);
     this.store.changed();
     return this.seat(agentId);
   }
@@ -414,7 +432,7 @@ export class Seats {
  * The seat routes under /api/seats, for the person who owns them (signed in with their cookie).
  * Returns undefined when the path is not a seat route.
  */
-export function seatsApi(
+export async function seatsApi(
   seats: Seats,
   me: User,
   method: string,
@@ -432,17 +450,17 @@ export function seatsApi(
       spaceId: str('spaceId') || null,
     });
   if (agentId && part === 'spaces' && !partId && method === 'POST') {
-    seats.join(me.id, agentId, str('spaceId'));
+    await seats.join(me.id, agentId, str('spaceId'));
     return seats.seat(agentId);
   }
   if (agentId && part === 'spaces' && partId && method === 'DELETE') {
-    seats.leave(me.id, agentId, partId);
+    await seats.leave(me.id, agentId, partId);
     return { ok: true };
   }
   if (agentId && part === 'tokens' && !partId && method === 'POST')
     return seats.newToken(me.id, agentId, str('label'));
   if (agentId && part === 'tokens' && partId && method === 'DELETE') {
-    seats.revokeToken(me.id, agentId, partId);
+    await seats.revokeToken(me.id, agentId, partId);
     return { ok: true };
   }
   if (agentId && part === 'retire' && method === 'POST') return seats.retire(me.id, agentId);

@@ -21,7 +21,7 @@ async function setup() {
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   await store.createProject(sam.id, 'Other');
-  const { seat, token } = seats.create(dylan.id, { name: 'Hermes', spaceId: launch.id });
+  const { seat, token } = await seats.create(dylan.id, { name: 'Hermes', spaceId: launch.id });
   const call = async (method: string, path: string, data?: unknown) => {
     const res = await fetch(base + path, {
       method,
@@ -96,7 +96,7 @@ test('seat dms: it opens DMs only with people it works with, and loses them when
   // Taken out of the only workspace it shared with Maya, their DM closes to it.
   const dm = await store.openDm(maya.id, seat.agent.id);
   await store.postMessage(maya.id, { conversationId: dm.id, text: 'still there?' });
-  seats.leave(dylan.id, seat.agent.id, launch.id);
+  await seats.leave(dylan.id, seat.agent.id, launch.id);
   assert.deepEqual((await call('GET', '/dms')).body, []);
   assert.equal((await call('GET', `/chats/${dm.id}/messages`)).status, 403);
   assert.deepEqual((await call('GET', '/inbox')).body, []);
