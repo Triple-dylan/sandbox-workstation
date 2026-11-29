@@ -4,6 +4,7 @@ import { OutsideAgent } from './api.ts';
 import { isPrivateAddress, mayVisit } from './browser/guard.ts';
 import { isPage } from '../shared/types.ts';
 import type { Id } from '../shared/types.ts';
+import type { Value } from './sql/index.ts';
 
 /**
  * Webhooks: an agent seat hears about what happens in its workspaces without asking every minute.
@@ -120,35 +121,36 @@ export class Webhooks {
     this.unsubscribe = store.onChange((event) => this.onChange(event));
   }
 
-  private all(sql: string, ...args: any[]) {
-    return this.store.db.prepare(sql).all(...args) as Row[];
+  private all(sql: string, ...args: Value[]) {
+    return this.store.sql.all(sql, ...args) as Promise<Row[]>;
   }
-  private run(sql: string, ...args: any[]) {
-    this.store.db.prepare(sql).run(...args);
+  private async run(sql: string, ...args: Value[]) {
+    await this.store.sql.run(sql, ...args);
   }
 
   /** The seat's webhooks, without their secrets. */
-  list(agentId: Id) {
-    return this.all(
+  async list(agentId: Id) {
+    const rows = await this.all(
       'select * from agent_webhooks where agent_id = ? and revoked = 0 order by created_at, rowid',
       agentId,
-    ).map(toInfo);
+    );
+    return rows.map(toInfo);
   }
 
   /** A new webhook for this seat. Its secret is returned once; keep it to check signatures. */
-  add(agentId: Id, token: string, rawUrl: unknown) {
+  async add(agentId: Id, token: string, rawUrl: unknown) {
     const url = this.checkUrl(rawUrl);
-    if (this.list(agentId).length >= MAX_PER_SEAT)
+    if ((await this.list(agentId)).length >= MAX_PER_SEAT)
       throw new InputError(`A seat can have at most ${MAX_PER_SEAT} webhooks. Remove one first.`);
-    const tokenRow = this.all(
+    const [tokenRow] = await this.all(
       'select id from agent_tokens where token_hash = ? and agent_id = ? and revoked = 0',
       tokenHash(token),
       agentId,
-    )[0];
+    );
     if (!tokenRow) throw new AccessError('Use a live agent seat token.');
     const id = randomUUID();
     const secret = 'whsec_' + randomBytes(24).toString('base64url');
-    this.run(
+    await this.run(
       'insert into agent_webhooks (id, agent_id, token_id, url, secret, created_at) values (?, ?, ?, ?, ?, ?)',
       id,
       agentId,
@@ -157,24 +159,28 @@ export class Webhooks {
       secret,
       now(),
     );
-    return { ...toInfo(this.all('select * from agent_webhooks where id = ?', id)[0]), secret };
+    const [made] = await this.all('select * from agent_webhooks where id = ?', id);
+    return { ...toInfo(made), secret };
   }
 
   /** The latest tries of one of the seat's webhooks, newest first. */
-  deliveries(agentId: Id, webhookId: Id, rawLimit?: unknown): WebhookDelivery[] {
-    const owned = this.all(
-      'select 1 from agent_webhooks where id = ? and agent_id = ? and revoked = 0',
-      webhookId,
-      agentId,
+  async deliveries(agentId: Id, webhookId: Id, rawLimit?: unknown): Promise<WebhookDelivery[]> {
+    const owned = (
+      await this.all(
+        'select 1 from agent_webhooks where id = ? and agent_id = ? and revoked = 0',
+        webhookId,
+        agentId,
+      )
     ).length;
     if (!owned) throw new AccessError('Not available.');
     const n = Math.floor(Number(rawLimit));
     const limit = Number.isFinite(n) && n > 0 ? Math.min(n, 100) : 50;
-    return this.all(
+    const rows = await this.all(
       'select * from agent_webhook_deliveries where webhook_id = ? order by at desc, rowid desc limit ?',
       webhookId,
       limit,
-    ).map((r) => ({
+    );
+    return rows.map((r) => ({
       id: r.id,
       eventId: r.event_id,
       type: r.type,
@@ -185,9 +191,9 @@ export class Webhooks {
       ms: r.ms,
     }));
   }
-  private logTry(hook: Row, event: WebhookEvent, attempt: number, result: TryResult) {
-    this.run(
-      'insert into agent_webhook_deliveries values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  private async logTry(hook: Row, event: WebhookEvent, attempt: number, result: TryResult) {
+    await this.run(
+      'insert into agent_webhook_deliveries (id, webhook_id, event_id, type, attempt, at, status, error, ms) values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       randomUUID(),
       hook.id,
       event.id,
@@ -198,7 +204,7 @@ export class Webhooks {
       result.error,
       result.ms,
     );
-    this.run(
+    await this.run(
       `delete from agent_webhook_deliveries where webhook_id = ? and rowid not in (
          select rowid from agent_webhook_deliveries where webhook_id = ? order by at desc, rowid desc limit ?)`,
       hook.id,
@@ -207,14 +213,16 @@ export class Webhooks {
     );
   }
 
-  remove(agentId: Id, webhookId: Id) {
-    const found = this.all(
-      'select 1 from agent_webhooks where id = ? and agent_id = ? and revoked = 0',
-      webhookId,
-      agentId,
+  async remove(agentId: Id, webhookId: Id) {
+    const found = (
+      await this.all(
+        'select 1 from agent_webhooks where id = ? and agent_id = ? and revoked = 0',
+        webhookId,
+        agentId,
+      )
     ).length;
     if (!found) throw new AccessError('Not available.');
-    this.run('update agent_webhooks set revoked = 1 where id = ?', webhookId);
+    await this.run('update agent_webhooks set revoked = 1 where id = ?', webhookId);
   }
 
   private checkUrl(raw: unknown) {
@@ -255,7 +263,7 @@ export class Webhooks {
         (async () => {
           await this.before();
           if (this.stopped) return;
-          for (const hook of this.live()) {
+          for (const hook of await this.live()) {
             if (hook.agent_id === message.authorId) continue;
             const agent = this.store.user(hook.agent_id);
             const seen = agent && new OutsideAgent(this.store, agent).seeMessage(message);
@@ -266,24 +274,30 @@ export class Webhooks {
     }
     if (event.type === 'resource' && isPage(event.resource.kind)) {
       const { resource, actorId } = event;
-      for (const hook of this.live()) {
-        if (hook.agent_id === actorId) continue;
-        const key = `${hook.id}:${resource.id}`;
-        const waiting = this.pageTimers.get(key);
-        if (waiting) clearTimeout(waiting);
-        const timer = setTimeout(() => {
-          this.pageTimers.delete(key);
-          if (this.stopped) return;
-          // Checked again when it goes: the page may have been closed to the seat meanwhile.
-          const still = this.live().find((h) => h.id === hook.id);
-          const agent = still && this.store.user(still.agent_id);
-          const seen = agent && new OutsideAgent(this.store, agent).seePage(resource.id);
-          if (still && seen) this.send(still, 'page.changed', { page: seen });
-        }, this.settleMs);
-        timer.unref?.();
-        this.pageTimers.set(key, timer);
-      }
+      this.track(
+        (async () => {
+          for (const hook of await this.live()) {
+            if (hook.agent_id === actorId) continue;
+            const key = `${hook.id}:${resource.id}`;
+            const waiting = this.pageTimers.get(key);
+            if (waiting) clearTimeout(waiting);
+            const timer = setTimeout(() => {
+              this.pageTimers.delete(key);
+              if (!this.stopped) this.track(this.pageChanged(hook.id, resource.id));
+            }, this.settleMs);
+            timer.unref?.();
+            this.pageTimers.set(key, timer);
+          }
+        })(),
+      );
     }
+  }
+  /** A page settled: checked again as it goes, as it may have been closed to the seat meanwhile. */
+  private async pageChanged(hookId: Id, resourceId: Id) {
+    const still = (await this.live()).find((h) => h.id === hookId);
+    const agent = still && this.store.user(still.agent_id);
+    const seen = agent && new OutsideAgent(this.store, agent).seePage(resourceId);
+    if (still && seen) this.send(still, 'page.changed', { page: seen });
   }
 
   private send(hook: Row, type: WebhookEvent['type'], data: unknown) {
@@ -333,8 +347,8 @@ export class Webhooks {
             (e as Error).name === 'TimeoutError' ? 'No answer in time.' : 'Could not connect.';
         }
       if (this.stopped) return;
-      this.logTry(hook, event, attempt + 1, { status, error, ms: Date.now() - started });
-      this.run(
+      await this.logTry(hook, event, attempt + 1, { status, error, ms: Date.now() - started });
+      await this.run(
         'update agent_webhooks set last_status = ?, last_error = ?, last_delivery_at = ? where id = ?',
         status,
         error,

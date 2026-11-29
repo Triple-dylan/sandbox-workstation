@@ -7,16 +7,20 @@ import { openSql } from '../server/sql/open.ts';
 
 // The store's SQL must also be SQL that Postgres understands, ahead of the move (see
 // server/sql/index.ts for the usual swaps). This asks Postgres to parse and plan every query
-// written in server/store.ts, against the Postgres schema. It runs where TEST_DATABASE_URL is set.
+// written in server/store.ts, and in the modules already on the async layer, against the Postgres
+// schema. It runs where TEST_DATABASE_URL is set.
+const FILES = ['store.ts', 'seats.ts', 'seat-asks.ts', 'webhooks.ts'];
 const postgresUrl = process.env.TEST_DATABASE_URL;
 if (process.env.CI && !postgresUrl) throw new Error('CI must set TEST_DATABASE_URL');
 
-/** Quoted strings and templates in the store that start like a query; `${…}` stands for values. */
+/** Quoted strings and templates in those files that start like a query; `${…}` stands for values. */
 function storeQueries() {
-  const source = readFileSync(new URL('../server/store.ts', import.meta.url), 'utf8');
   const queries = new Set<string>();
-  for (const m of source.matchAll(/(['`])((?:select|insert|update|delete|with)\s[\s\S]*?)\1/gi))
-    queries.add(m[2].replace(/\$\{[^}]*\}/g, '?'));
+  for (const file of FILES) {
+    const source = readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8');
+    for (const m of source.matchAll(/(['`])((?:select|insert|update|delete|with)\s[\s\S]*?)\1/gi))
+      queries.add(m[2].replace(/\$\{[^}]*\}/g, '?'));
+  }
   return [...queries];
 }
 
