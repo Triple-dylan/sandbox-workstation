@@ -91,15 +91,15 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
     kind: 'doc',
     body: 'y',
   });
-  assert.ok(store.canReadResource(codex, shared));
+  assert.ok(await store.canReadResource(codex, shared));
   // Unlike a personal agent, a seat does not act with its owner's access.
-  assert.equal(store.canReadResource(codex, dylanDraft), false);
-  assert.equal(store.canReadResource(codex, mayaDraft), false);
-  assert.equal(store.canReadResource(codex, diary), false);
-  assert.equal(store.canReadResource(codex, elsewhere), false);
+  assert.equal(await store.canReadResource(codex, dylanDraft), false);
+  assert.equal(await store.canReadResource(codex, mayaDraft), false);
+  assert.equal(await store.canReadResource(codex, diary), false);
+  assert.equal(await store.canReadResource(codex, elsewhere), false);
   // A private page can be opened to it by name, as to a person.
   await store.setGrant(dylan.id, dylanDraft.id, codex, true);
-  assert.ok(store.canReadResource(codex, dylanDraft));
+  assert.ok(await store.canReadResource(codex, dylanDraft));
   // Teammates see it as a member of the workspace.
   assert.ok((await snap(maya.id)).users.some((u) => u.id === codex));
   assert.ok(
@@ -122,14 +122,14 @@ test('seats: only the owner brings a seat into spaces they are in; the owner or 
   assert.deepEqual((await seats.seat(mine)).spaceIds, []);
   await assert.rejects(() => seats.join(dylan.id, mine, launch.id), /Not available/);
   await seats.join(maya.id, mine, launch.id);
-  assert.ok(store.isMember(mine, launch.id));
+  assert.ok(await store.isMember(mine, launch.id));
   await assert.rejects(() => seats.leave(sam.id, mine, launch.id), /Only its owner/);
   // The workspace's owner can take someone else's seat out.
   await seats.leave(dylan.id, mine, launch.id);
-  assert.equal(store.isMember(mine, launch.id), false);
+  assert.equal(await store.isMember(mine, launch.id), false);
   await seats.join(maya.id, mine, launch.id);
   await seats.leave(maya.id, mine, launch.id);
-  assert.equal(store.isMember(mine, launch.id), false);
+  assert.equal(await store.isMember(mine, launch.id), false);
   // Its owner edits its name and purpose; nobody else does.
   assert.equal((await store.updateAgent(maya.id, mine, { name: 'Hermes 2' })).name, 'Hermes 2');
   await assert.rejects(() => store.updateAgent(dylan.id, mine, { name: 'Taken' }));
@@ -215,7 +215,7 @@ test('http: seat routes need the owner signed in and the app header', async () =
     body: JSON.stringify({ form: 'weaving' }),
   });
   assert.equal(looked.status, 200);
-  assert.equal(app.store.user(made.seat.agent.id)?.character?.form, 'weaving');
+  assert.equal((await app.store.user(made.seat.agent.id))?.character?.form, 'weaving');
   const revoked = await fetch(`${base}/api/seats/${made.seat.agent.id}/tokens/${extra.id}`, {
     method: 'DELETE',
     headers: { ...h, cookie },
@@ -233,8 +233,12 @@ test('http: seat routes need the owner signed in and the app header', async () =
   );
   await app.seats.agentForToken(extra.token);
   assert.equal(
-    (await app.seats.activity(app.store.user(made.seat.agent.ownerId!)!.id, made.seat.agent.id))
-      .length,
+    (
+      await app.seats.activity(
+        (await app.store.user(made.seat.agent.ownerId!))!.id,
+        made.seat.agent.id,
+      )
+    ).length,
     1,
     'retries are noted once a minute',
   );

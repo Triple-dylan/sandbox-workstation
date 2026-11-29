@@ -46,8 +46,8 @@ test('hand over: the owner gives the workspace to someone in it, and becomes a m
   await assert.rejects(() => store.removeMember(maya.id, launch.id, maya.id), /can't leave it/);
   // Dylan can now leave like anyone else.
   await store.removeMember(dylan.id, launch.id, dylan.id);
-  assert.equal(store.isMember(dylan.id, launch.id), false);
-  assert.equal(store.isMember(maya.id, launch.id), true);
+  assert.equal(await store.isMember(dylan.id, launch.id), false);
+  assert.equal(await store.isMember(maya.id, launch.id), true);
 });
 
 test('hand over: only the owner, only to a person in it, and only after typing its name', async () => {
@@ -82,7 +82,7 @@ test('hand over: only the owner, only to a person in it, and only after typing i
     () => handOverProject(store, dylan.id, personal, maya.id, 'x'),
     /private space/,
   );
-  assert.equal(store.space(launch.id)!.ownerId, dylan.id, 'nothing changed');
+  assert.equal((await store.space(launch.id))!.ownerId, dylan.id, 'nothing changed');
   assert.equal(role(dylan.id), 'owner');
   assert.equal(role(maya.id), 'member');
 });
@@ -106,11 +106,11 @@ test('hand over: from the app, with its own header', async () => {
     });
   assert.equal((await ask({ 'content-type': 'application/json' }, 'Launch')).status, 403);
   assert.equal((await ask(h, 'Nope')).status, 400);
-  assert.equal(store.space(launch.id)!.ownerId, dylan.id);
+  assert.equal((await store.space(launch.id))!.ownerId, dylan.id);
   const done = await ask(h, 'Launch');
   assert.equal(done.status, 200);
   assert.equal(((await done.json()) as { ownerId: string }).ownerId, maya.id);
-  assert.equal(store.space(launch.id)!.ownerId, maya.id);
+  assert.equal((await store.space(launch.id))!.ownerId, maya.id);
 });
 
 test('hand over: two at once, only one goes through', async () => {
@@ -123,7 +123,7 @@ test('hand over: two at once, only one goes through', async () => {
     both.map((r) => r.status),
     ['fulfilled', 'rejected'],
   );
-  assert.equal(store.space(launch.id)!.ownerId, maya.id);
+  assert.equal((await store.space(launch.id))!.ownerId, maya.id);
   assert.equal(role(maya.id), 'owner');
   assert.equal(role(dylan.id), 'member');
 });

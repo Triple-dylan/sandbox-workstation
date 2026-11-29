@@ -10,7 +10,7 @@ import type { Id } from '../shared/types.ts';
  * private page. Everything comes through the same access checks as the app itself.
  */
 export async function exportMyData(store: Store, userId: Id) {
-  const me = store.user(userId);
+  const me = await store.user(userId);
   if (!me || me.kind !== 'human') throw new InputError('Unknown person.');
   const sql = store.sql;
   const view = await store.snapshot(userId, [], { id: 'export', label: 'export' });

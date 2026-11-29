@@ -69,16 +69,16 @@ test('settings: download my data, and delete my data asks for your name, refuses
 
   // Someone else joins Rosa's workspace: she can't delete her data until she deletes it.
   const rosa = (await app.store.profiles()).find((p) => p.name === 'Rosa')!;
-  const garden = (await app.store.memberSpaces(rosa.id)).find(
-    (id) => app.store.space(id)?.name === 'Garden',
-  )!;
+  let garden = '';
+  for (const id of await app.store.memberSpaces(rosa.id))
+    if ((await app.store.space(id))?.name === 'Garden') garden = id;
   const ben = await app.store.createHuman('Ben');
   await app.store.addMember(rosa.id, garden, ben.id);
   await settings.getByRole('button', { name: 'Delete my data…' }).click();
   await typed.fill('Rosa');
   await remove.click();
   await owner.getByText(/You started Garden, and others are still in it/).waitFor();
-  assert.equal(app.store.user(rosa.id)!.name, 'Rosa');
+  assert.equal((await app.store.user(rosa.id))!.name, 'Rosa');
 
   // Someone with only their own space deletes their data and lands back at the sign-in page.
   const solo = await join('Ines');
@@ -96,6 +96,6 @@ test('settings: download my data, and delete my data asks for your name, refuses
   await theirs.getByLabel('Type your name to delete your data').fill('Ines');
   await theirs.getByRole('button', { name: 'Delete', exact: true }).click();
   await solo.getByPlaceholder('Name').waitFor();
-  assert.equal(app.store.user(ines.id)!.name, 'Deleted person');
+  assert.equal((await app.store.user(ines.id))!.name, 'Deleted person');
   assert.equal(await app.store.personalSpace(ines.id), null);
 });

@@ -16,7 +16,7 @@ export const DELETED_NAME = 'Deleted person';
  * theirs alone to remove, so they delete it first (there is no handing one over yet).
  */
 export async function deleteMyData(store: Store, userId: Id, confirm: string) {
-  const me = store.user(userId);
+  const me = await store.user(userId);
   if (!me || me.kind !== 'human') throw new InputError('Unknown person.');
   if (confirm.trim() !== me.name) throw new InputError(`Type ${me.name} exactly to delete it all.`);
   const owned = (await store.sql.all(

@@ -4,7 +4,15 @@ import type { Seats } from './seats.ts';
 import { OAuth } from './oauth.ts';
 import { cellEdits, colName, evaluate } from '../shared/formula.ts';
 import { readSheet, toTsv } from '../shared/sheet.ts';
-import { isPage, type Conversation, type Id, type Resource, type User } from '../shared/types.ts';
+import {
+  isPage,
+  type Conversation,
+  type Id,
+  type Resource,
+  type Space,
+  type User,
+} from '../shared/types.ts';
+import { each, keep } from './async.ts';
 
 /**
  * One remote MCP server (Streamable HTTP, at /mcp) that any agent seat signs in to with its token:
@@ -142,7 +150,7 @@ export class Mcp {
         protocolVersion: MCP_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: this.instructions(seat),
+        instructions: await this.instructions(seat),
       });
     }
     if (method === 'ping') return rpcResult(id, {});
@@ -160,7 +168,7 @@ export class Mcp {
       const tool = this.tools.find((t) => t.name === params?.name);
       if (!tool) return rpcError(id, -32602, `Unknown tool: ${text(params?.name, 60)}`);
       // The seat may have been retired or taken out a moment ago: look again for every call.
-      const current = this.store.user(seat.id);
+      const current = await this.store.user(seat.id);
       if (!current || current.retired) return rpcError(id, -32001, 'This agent is retired.');
       const args =
         params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
@@ -208,10 +216,9 @@ export class Mcp {
     return rpcError(id, -32601, `Unknown method: ${text(method, 60)}`);
   }
 
-  private instructions(seat: User) {
-    const spaces = this.seats
-      .spacesOf(seat.id)
-      .map((id) => this.store.space(id)?.name)
+  private async instructions(seat: User) {
+    const spaces = (await each(this.seats.spacesOf(seat.id), (id) => this.store.space(id)))
+      .map((space) => space?.name)
       .filter(Boolean);
     return [
       `You are ${seat.name}, an agent seat in Sandbox, a shared workspace for people and their agents.`,
@@ -228,25 +235,24 @@ export class Mcp {
 
   // ---------- what the seat can reach ----------
 
-  private spacesOf(seat: User) {
-    return this.seats
-      .spacesOf(seat.id)
-      .map((id) => this.store.space(id)!)
-      .filter(Boolean);
+  private async spacesOf(seat: User) {
+    return (await each(this.seats.spacesOf(seat.id), (id) => this.store.space(id))).filter(
+      (space): space is Space => !!space,
+    );
   }
-  private space(seat: User, spaceId: string) {
-    const space = this.spacesOf(seat).find((s) => s.id === spaceId);
+  private async space(seat: User, spaceId: string) {
+    const space = (await this.spacesOf(seat)).find((s) => s.id === spaceId);
     if (!space) throw new ToolError('Unknown workspace. Use list_workspaces.');
     return space;
   }
-  private page(seat: User, pageId: string) {
+  private async page(seat: User, pageId: string) {
     const page = this.store.resource(pageId);
-    if (!page || !isPage(page.kind) || !this.store.canReadResource(seat.id, page))
+    if (!page || !isPage(page.kind) || !(await this.store.canReadResource(seat.id, page)))
       throw new ToolError('Unknown page, or not opened to you. Use list_pages or search.');
     return page;
   }
   private async pages(seat: User, spaceId?: string) {
-    const spaces = spaceId ? [this.space(seat, spaceId)] : this.spacesOf(seat);
+    const spaces = spaceId ? [await this.space(seat, spaceId)] : await this.spacesOf(seat);
     return (
       await this.store.readableIn(
         seat.id,
@@ -254,21 +260,21 @@ export class Mcp {
       )
     ).filter((r) => isPage(r.kind) && !r.archived);
   }
-  private conversations(seat: User, spaceId?: string) {
+  private async conversations(seat: User, spaceId?: string) {
     const spaces = new Set(
-      (spaceId ? [this.space(seat, spaceId)] : this.spacesOf(seat)).map((s) => s.id),
+      (spaceId ? [await this.space(seat, spaceId)] : await this.spacesOf(seat)).map((s) => s.id),
     );
-    return this.store
-      .conversationIds()
-      .map((id) => this.store.conversation(id)!)
-      .filter(
-        (c) =>
-          !!c && !!c.spaceId && spaces.has(c.spaceId) && this.store.canReadConversation(seat.id, c),
-      );
+    return keep(
+      this.store
+        .conversationIds()
+        .map((id) => this.store.conversation(id)!)
+        .filter((c) => !!c && !!c.spaceId && spaces.has(c.spaceId)),
+      (c) => this.store.canReadConversation(seat.id, c),
+    );
   }
-  private conversation(seat: User, conversationId: string) {
+  private async conversation(seat: User, conversationId: string) {
     const c = this.store.conversation(conversationId);
-    if (!c || !c.spaceId || !this.store.canReadConversation(seat.id, c))
+    if (!c || !c.spaceId || !(await this.store.canReadConversation(seat.id, c)))
       throw new ToolError('Unknown chat. Use list_chats.');
     return c;
   }
@@ -276,19 +282,19 @@ export class Mcp {
     const id = this.store.generalChannel(spaceId);
     return id ? this.store.conversation(id) : null;
   }
-  private name(userId: Id) {
-    return this.store.user(userId)?.name ?? 'Someone';
+  private async name(userId: Id) {
+    return (await this.store.user(userId))?.name ?? 'Someone';
   }
-  private pageSummary(r: Resource) {
+  private async pageSummary(r: Resource) {
     return {
       id: r.id,
       title: r.title,
       kind: r.kind,
-      workspace: this.store.space(r.spaceId)?.name ?? '',
+      workspace: (await this.store.space(r.spaceId))?.name ?? '',
       workspaceId: r.spaceId,
       shared: r.visibility === 'space',
       updatedAt: r.updatedAt,
-      updatedBy: this.name(r.updatedBy),
+      updatedBy: await this.name(r.updatedBy),
     };
   }
   private chatSummary(c: Conversation) {
@@ -300,16 +306,16 @@ export class Mcp {
       ...(c.resourceId ? { pageId: c.resourceId } : {}),
     };
   }
-  private messageSummary(m: Awaited<ReturnType<Store['messages']>>[number]) {
+  private async messageSummary(m: Awaited<ReturnType<Store['messages']>>[number]) {
     return {
       id: m.id,
       chatId: m.conversationId,
-      from: this.name(m.authorId),
+      from: await this.name(m.authorId),
       fromId: m.authorId,
       text: m.text,
       at: m.createdAt,
       ...(m.replyTo ? { replyTo: m.replyTo } : {}),
-      ...(m.addressedTo ? { to: this.name(m.addressedTo) } : {}),
+      ...(m.addressedTo ? { to: await this.name(m.addressedTo) } : {}),
       ...(m.anchor ? { about: { pageId: m.anchor.resourceId, quote: m.anchor.quote } } : {}),
     };
   }
@@ -382,7 +388,7 @@ export class Mcp {
   }
   private async whereToSuggest(seat: User, page: Resource | null, spaceId: Id, chatId: unknown) {
     if (typeof chatId === 'string' && chatId) {
-      const c = this.conversation(seat, chatId);
+      const c = await this.conversation(seat, chatId);
       if (c.spaceId !== spaceId) throw new ToolError('That chat is in another workspace.');
       return c;
     }
@@ -442,12 +448,12 @@ export class Mcp {
         description: 'Your name in Sandbox, who you belong to, and the workspaces you are in.',
         inputSchema: obj({}),
         readOnly: true,
-        run: (seat) => ({
+        run: async (seat) => ({
           name: seat.name,
           id: seat.id,
           purpose: seat.purpose ?? '',
-          owner: seat.ownerId ? this.name(seat.ownerId) : '',
-          workspaces: this.spacesOf(seat).map((s) => ({ id: s.id, name: s.name })),
+          owner: seat.ownerId ? await this.name(seat.ownerId) : '',
+          workspaces: (await this.spacesOf(seat)).map((s) => ({ id: s.id, name: s.name })),
         }),
       },
       {
@@ -458,7 +464,7 @@ export class Mcp {
         readOnly: true,
         run: async (seat) => {
           const out = [];
-          for (const s of this.spacesOf(seat))
+          for (const s of await this.spacesOf(seat))
             out.push({ id: s.id, name: s.name, members: await this.store.membersOf(s.id) });
           return out;
         },
@@ -471,15 +477,17 @@ export class Mcp {
         inputSchema: obj({ workspace_id: str('Only this workspace. Leave out for all of them.') }),
         readOnly: true,
         run: async (seat, args) =>
-          (
-            await this.pages(
-              seat,
-              typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+          each(
+            (
+              await this.pages(
+                seat,
+                typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+              )
             )
-          )
-            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-            .slice(0, 200)
-            .map((r) => this.pageSummary(r)),
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(0, 200),
+            (r) => this.pageSummary(r),
+          ),
       },
       {
         name: 'read_page',
@@ -488,9 +496,9 @@ export class Mcp {
           'A page in full: a document as Markdown, a sheet as tab-separated values with its formulas.',
         inputSchema: obj({ page_id: str('The page id, from list_pages or search.') }, ['page_id']),
         readOnly: true,
-        run: (seat, args) => {
-          const page = this.page(seat, required(args, 'page_id'));
-          return { ...this.pageSummary(page), ...this.readBody(page) };
+        run: async (seat, args) => {
+          const page = await this.page(seat, required(args, 'page_id'));
+          return { ...(await this.pageSummary(page)), ...this.readBody(page) };
         },
       },
       {
@@ -511,7 +519,7 @@ export class Mcp {
             .split(/\s+/)
             .filter((w) => w.length > 1);
           if (!words.length) throw new ToolError('Give a word or two to look for.');
-          return (
+          const found = (
             await this.pages(
               seat,
               typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
@@ -528,14 +536,17 @@ export class Mcp {
               const at = body.indexOf(words.find((w) => body.includes(w)) ?? '\u0000');
               return {
                 score,
-                page: this.pageSummary(r),
+                page: r,
                 ...(at >= 0 ? { snippet: r.body.slice(Math.max(0, at - 80), at + 160) } : {}),
               };
             })
             .filter((x) => x.score > 0)
             .sort((a, b) => b.score - a.score)
-            .slice(0, 20)
-            .map(({ score: _score, ...rest }) => rest);
+            .slice(0, 20);
+          return each(found, async ({ score: _score, page, ...rest }) => ({
+            page: await this.pageSummary(page),
+            ...rest,
+          }));
         },
       },
       {
@@ -544,10 +555,12 @@ export class Mcp {
         description: 'Channels and page discussions you can read.',
         inputSchema: obj({ workspace_id: str('Only this workspace. Leave out for all of them.') }),
         readOnly: true,
-        run: (seat, args) =>
-          this.conversations(
-            seat,
-            typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+        run: async (seat, args) =>
+          (
+            await this.conversations(
+              seat,
+              typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+            )
           ).map((c) => this.chatSummary(c)),
       },
       {
@@ -564,15 +577,17 @@ export class Mcp {
         ),
         readOnly: true,
         run: async (seat, args) => {
-          const c = this.conversation(seat, required(args, 'chat_id'));
+          const c = await this.conversation(seat, required(args, 'chat_id'));
           const since = typeof args.since === 'string' ? args.since : '';
           const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
           return {
             chat: this.chatSummary(c),
-            messages: (await this.store.messages(c.id))
-              .filter((m) => !since || m.createdAt > since)
-              .slice(-limit)
-              .map((m) => this.messageSummary(m)),
+            messages: await each(
+              (await this.store.messages(c.id))
+                .filter((m) => !since || m.createdAt > since)
+                .slice(-limit),
+              (m) => this.messageSummary(m),
+            ),
           };
         },
       },
@@ -591,7 +606,7 @@ export class Mcp {
           const limit = Math.min(100, Math.max(1, Number(args.limit) || 30));
           const tag = `@${seat.name.toLowerCase()}`;
           const toMe: Awaited<ReturnType<Store['messages']>> = [];
-          for (const c of this.conversations(seat)) {
+          for (const c of await this.conversations(seat)) {
             const messages = await this.store.messages(c.id);
             const mine = new Set(messages.filter((m) => m.authorId === seat.id).map((m) => m.id));
             toMe.push(
@@ -604,11 +619,13 @@ export class Mcp {
               ),
             );
           }
-          return toMe
-            .filter((m) => !since || m.createdAt > since)
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-            .slice(0, limit)
-            .map((m) => this.messageSummary(m));
+          return each(
+            toMe
+              .filter((m) => !since || m.createdAt > since)
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+              .slice(0, limit),
+            (m) => this.messageSummary(m),
+          );
         },
       },
       {
@@ -624,7 +641,7 @@ export class Mcp {
           ['chat_id', 'text'],
         ),
         run: async (seat, args) => {
-          const c = this.conversation(seat, required(args, 'chat_id'));
+          const c = await this.conversation(seat, required(args, 'chat_id'));
           const message = await this.store.postMessage(
             seat.id,
             {
@@ -634,7 +651,7 @@ export class Mcp {
             },
             { runtime: 'outside' },
           );
-          return this.messageSummary(message);
+          return await this.messageSummary(message);
         },
       },
       {
@@ -652,7 +669,7 @@ export class Mcp {
           ['page_id', 'text'],
         ),
         run: async (seat, args) => {
-          const page = this.page(seat, required(args, 'page_id'));
+          const page = await this.page(seat, required(args, 'page_id'));
           const quote = typeof args.quote === 'string' ? args.quote.trim() : '';
           if (quote && page.kind === 'doc' && !plain(page.body).includes(plain(quote)))
             throw new ToolError('That text is not on the page. Quote it exactly, from read_page.');
@@ -667,7 +684,7 @@ export class Mcp {
             },
             { runtime: 'outside' },
           );
-          return this.messageSummary(message);
+          return await this.messageSummary(message);
         },
       },
       {
@@ -678,11 +695,11 @@ export class Mcp {
         inputSchema: obj({ page_id: str('The page id.') }, ['page_id']),
         readOnly: true,
         run: async (seat, args) => {
-          const page = this.page(seat, required(args, 'page_id'));
+          const page = await this.page(seat, required(args, 'page_id'));
           const discussion = this.store.discussionOf(page.id);
           if (!discussion) return [];
-          return (await this.store.messages(discussion)).map((m) => ({
-            ...this.messageSummary(m),
+          return each(await this.store.messages(discussion), async (m) => ({
+            ...(await this.messageSummary(m)),
             resolved: !!m.resolved,
           }));
         },
@@ -724,7 +741,7 @@ export class Mcp {
           ['page_id', 'find', 'replace'],
         ),
         run: async (seat, args) => {
-          const page = this.page(seat, required(args, 'page_id'));
+          const page = await this.page(seat, required(args, 'page_id'));
           if (page.kind !== 'doc')
             throw new ToolError('suggest_edit is for documents. Use suggest_cells for sheets.');
           if (page.role === 'orientation')
@@ -760,7 +777,7 @@ export class Mcp {
           ['page_id', 'changes'],
         ),
         run: async (seat, args) => {
-          const page = this.page(seat, required(args, 'page_id'));
+          const page = await this.page(seat, required(args, 'page_id'));
           if (page.kind !== 'sheet') throw new ToolError('suggest_cells is for sheets.');
           const changes = required(args, 'changes');
           if (!cellEdits(changes))
@@ -789,7 +806,7 @@ export class Mcp {
           ['workspace_id', 'title', 'body'],
         ),
         run: async (seat, args) => {
-          const space = this.space(seat, required(args, 'workspace_id'));
+          const space = await this.space(seat, required(args, 'workspace_id'));
           return this.suggest(seat, {
             spaceId: space.id,
             conversation: await this.whereToSuggest(seat, null, space.id, args.chat_id),
@@ -816,7 +833,7 @@ export class Mcp {
           if (!approval || approval.agentId !== seat.id) throw new ToolError('Unknown suggestion.');
           return {
             status: approval.status === 'pending' ? 'waiting' : approval.status,
-            ...(approval.decidedBy ? { decidedBy: this.name(approval.decidedBy) } : {}),
+            ...(approval.decidedBy ? { decidedBy: await this.name(approval.decidedBy) } : {}),
             ...(approval.resultResourceId ? { pageId: approval.resultResourceId } : {}),
           };
         },
@@ -836,10 +853,12 @@ export class Mcp {
           if (args.done === true)
             return { working: false, stopped: await this.stopWorking(seat.id) };
           const page =
-            typeof args.page_id === 'string' && args.page_id ? this.page(seat, args.page_id) : null;
+            typeof args.page_id === 'string' && args.page_id
+              ? await this.page(seat, args.page_id)
+              : null;
           const chat =
             typeof args.chat_id === 'string' && args.chat_id
-              ? this.conversation(seat, args.chat_id)
+              ? await this.conversation(seat, args.chat_id)
               : null;
           const spaceId = page?.spaceId ?? chat?.spaceId;
           if (!spaceId) throw new ToolError('Name a page_id or chat_id, or send done: true.');

@@ -364,7 +364,7 @@ export class SharedBrowsers {
     }
     if (driving && input.t !== 'take') {
       if (input.t === 'move') return this.pointers(room);
-      const who = this.store.user(room.driver!)?.name ?? 'Someone';
+      const who = (await this.store.user(room.driver!))?.name ?? 'Someone';
       throw new InputError(`${who} is driving. Take control to use it.`);
     }
     const changed = room.driver !== userId;

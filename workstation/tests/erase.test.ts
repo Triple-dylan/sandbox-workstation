@@ -118,7 +118,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
     ],
     'only shared work (a page, its history, a goal) and their side of the one-to-one chat point at them',
   );
-  const gone = store.user(dylan.id)!;
+  const gone = (await store.user(dylan.id))!;
   assert.equal(gone.name, DELETED_NAME);
   assert.ok(
     !(await store.profiles()).some((p) => p.id === dylan.id),
@@ -156,7 +156,7 @@ test('delete my data: a workspace others are still in must be deleted first; sol
     () => deleteMyData(store, maya.id, 'Maya'),
     /You started Launch, and others are still in it\. Delete it in People first\./,
   );
-  assert.equal(store.user(maya.id)!.name, 'Maya', 'nothing changed');
+  assert.equal((await store.user(maya.id))!.name, 'Maya', 'nothing changed');
   assert.ok(store.resource(page.id));
   await store.deleteProject(maya.id, launch.id, 'Launch');
   await deleteMyData(store, maya.id, 'Maya');
@@ -191,7 +191,7 @@ test('delete my data: only a person can ask, only for themselves, from the app',
     body: JSON.stringify({ confirm: 'Maya' }),
   });
   assert.equal(wrong.status, 400);
-  assert.equal(store.user(maya.id)!.name, 'Maya');
+  assert.equal((await store.user(maya.id))!.name, 'Maya');
   const done = await fetch(`${base}/api/me/delete`, {
     method: 'POST',
     headers: { ...h, cookie },
@@ -200,6 +200,6 @@ test('delete my data: only a person can ask, only for themselves, from the app',
   assert.equal(done.status, 200);
   assert.match(done.headers.get('set-cookie') ?? '', /Max-Age=0/);
   assert.equal((await fetch(`${base}/api/snapshot`, { headers: { cookie } })).status, 401);
-  assert.equal(store.user(dylan.id)!.name, DELETED_NAME);
-  assert.equal(store.user(maya.id)!.name, 'Maya');
+  assert.equal((await store.user(dylan.id))!.name, DELETED_NAME);
+  assert.equal((await store.user(maya.id))!.name, 'Maya');
 });

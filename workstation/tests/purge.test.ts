@@ -216,7 +216,7 @@ test('purge: the server purges on start, using its environment', async () => {
     // Ten days is inside the default grace period, so a restart keeps it.
     const second = createApp({ dbPath, staticDir: null, runtime: scriptedRuntime, env: {} });
     await second.purged();
-    assert.ok(second.store.space(launch.id));
+    assert.ok(await second.store.space(launch.id));
     await second.close();
     // With a week's grace, the next start purges it.
     const third = createApp({
@@ -226,7 +226,7 @@ test('purge: the server purges on start, using its environment', async () => {
       env: { PURGE_AFTER_DAYS: '7' },
     });
     await third.purged();
-    assert.equal(third.store.space(launch.id), null);
+    assert.equal(await third.store.space(launch.id), null);
     assert.ok(await third.store.personalSpace(dylan.id), 'their own space stays');
     await third.close();
   } finally {
@@ -245,7 +245,7 @@ test('purge: a purge that fails part way leaves the workspace as it was', async 
   );
   await assert.rejects(() => purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), /kept/);
   assert.equal(rows(), before, 'its pages are all still there');
-  assert.ok(store.space(launch.id));
+  assert.ok(await store.space(launch.id));
   store.db.exec('drop trigger keep_space');
   assert.deepEqual(await purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), [launch.id]);
 });

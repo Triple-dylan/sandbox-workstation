@@ -3,6 +3,7 @@ import { MAX_COLS, MAX_ROWS, readRange, readSheet } from '../shared/sheet.ts';
 import { readOp, runOp } from '../shared/sheetOps.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Db } from './db.ts';
+import { keep, some } from './async.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
 import { sqliteSql } from './sql/sqlite.ts';
 import { passageVectors, type PassageVectors } from './sql/vectors.ts';
@@ -367,9 +368,9 @@ export class Store {
       `select distinct space_id, owner_id from resources where deleted = 0 and parent_id is null and kind in ('note','pin','image','plan')`,
     );
     for (const spaceId of new Set(loose.map((r) => r.space_id as Id))) {
-      const space = this.space(spaceId);
+      const space = this.get('select owner_id, kind from spaces where id = ?', spaceId);
       if (!space) continue;
-      const board = this.insertResource(space.ownerId, {
+      const board = this.insertResource(space.owner_id, {
         spaceId,
         kind: 'canvas',
         title: 'Board',
@@ -420,8 +421,9 @@ export class Store {
     );
     return rows.map(toUser);
   }
-  user(userId: Id) {
-    const row = this.get('select * from users where id = ?', userId);
+  /** `sql` is the transaction to read in, when there is one. */
+  async user(userId: Id, sql: Sql = this.sql) {
+    const row = await sql.get('select * from users where id = ?', userId);
     return row ? toUser(row) : null;
   }
   /** The Google email a person signed in with, if they used Google. */
@@ -432,7 +434,7 @@ export class Store {
   /** The person who signed in with this Google account before, if any. */
   async googleUser(subject: string) {
     const row = await this.sql.get('select user_id from identities where subject = ?', subject);
-    return row ? this.user(String(row.user_id)) : null;
+    return row ? await this.user(String(row.user_id)) : null;
   }
   /** A new person from a Google account, under the first free version of their Google name. */
   async createGoogleUser(subject: string, googleName: string, email: string | null) {
@@ -496,7 +498,7 @@ export class Store {
       await this.addResource(tx, userId, { spaceId, ...ABOUT_YOU });
     });
     this.changed();
-    return this.user(userId)!;
+    return (await this.user(userId))!;
   }
   /** A new agent's row; its look follows how many agents there are already. */
   private agentRow(
@@ -536,12 +538,12 @@ export class Store {
   }
   /** A personal agent is edited by its owner; a project agent by any member of that project. */
   /** An agent this person may change: a workspace agent of theirs, or their own agent. */
-  private manageableAgent(actorId: Id, agentId: Id) {
-    const agent = this.user(agentId);
+  private async manageableAgent(actorId: Id, agentId: Id) {
+    const agent = await this.user(agentId);
     if (!agent || agent.kind !== 'agent') throw new AccessError('Not available.');
     const allowed =
       agent.role === 'project'
-        ? !!agent.spaceId && this.isMember(actorId, agent.spaceId)
+        ? !!agent.spaceId && (await this.isMember(actorId, agent.spaceId))
         : agent.ownerId === actorId;
     if (!allowed) throw new AccessError('Not available.');
     return agent;
@@ -558,7 +560,7 @@ export class Store {
       approvals?: string;
     },
   ) {
-    const agent = this.manageableAgent(actorId, agentId);
+    const agent = await this.manageableAgent(actorId, agentId);
     const name = patch.name === undefined ? agent.name : patch.name.trim().slice(0, 40);
     if (!name) throw new InputError('Give the agent a name.');
     const hue =
@@ -597,11 +599,11 @@ export class Store {
       }
     });
     this.changed();
-    return this.user(agentId)!;
+    return (await this.user(agentId))!;
   }
   /** Retiring stops new work and ongoing responsibilities; the agent's history stays readable. */
   async retireAgent(actorId: Id, agentId: Id) {
-    const agent = this.manageableAgent(actorId, agentId);
+    const agent = await this.manageableAgent(actorId, agentId);
     // Every workspace keeps its own agent: it is the workspace's front door.
     if (
       agent.role === 'project' &&
@@ -617,10 +619,10 @@ export class Store {
       await tx.run('update goals set agent_id = null where agent_id = ?', agentId);
     });
     this.changed();
-    return this.user(agentId)!;
+    return (await this.user(agentId))!;
   }
   async createSession(userId: Id) {
-    if (!this.user(userId) || this.user(userId)!.kind !== 'human')
+    if (!(await this.user(userId)) || (await this.user(userId))!.kind !== 'human')
       throw new InputError('Unknown person.');
     const token = randomBytes(24).toString('base64url');
     // Only a hash is kept, so the database alone never lets anyone sign in as someone.
@@ -633,7 +635,7 @@ export class Store {
       (await this.sql.get('select user_id from sessions where token = ?', hash(token))) ??
       // Sessions made before tokens were hashed.
       (await this.sql.get('select user_id from sessions where token = ?', token));
-    return row ? this.user(row.user_id) : null;
+    return row ? await this.user(row.user_id) : null;
   }
   async endSession(token: string | undefined) {
     if (token) await this.sql.run('delete from sessions where token in (?, ?)', hash(token), token);
@@ -643,7 +645,7 @@ export class Store {
 
   /** The space's current invite link, made if there is none. Anyone in a shared space may invite. */
   async invite(actorId: Id, spaceId: Id, fresh = false) {
-    const space = this.requireMember(actorId, spaceId);
+    const space = await this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Only shared spaces take invitations.');
     if (fresh) await this.sql.run('update invites set revoked = 1 where space_id = ?', spaceId);
     const current = await this.sql.get(
@@ -678,8 +680,8 @@ export class Store {
   async inviteInfo(token: string) {
     const row = await this.liveInvite(token);
     return {
-      spaceName: this.space(row.space_id)!.name,
-      invitedBy: this.user(row.created_by)?.name ?? 'Someone',
+      spaceName: (await this.space(row.space_id))!.name,
+      invitedBy: (await this.user(row.created_by))?.name ?? 'Someone',
     };
   }
   async acceptInvite(userId: Id, token: string) {
@@ -692,7 +694,7 @@ export class Store {
     );
     await this.sql.run('update invites set uses = uses + 1 where token = ?', row.token);
     this.changed();
-    return this.space(row.space_id)!;
+    return (await this.space(row.space_id))!;
   }
   /** A one-time link to sign in as yourself on another device, good for fifteen minutes. */
   async signInLink(userId: Id) {
@@ -714,33 +716,33 @@ export class Store {
     if (!row)
       throw new AccessError('This sign-in link has been used or has expired. Make a new one.');
     await this.sql.run('update signin_links set used = 1 where token_hash = ?', row.token_hash);
-    return this.user(row.user_id)!;
+    return (await this.user(row.user_id))!;
   }
 
   // ---------- access ----------
 
   /** Personal agents act with their owner's access; project agents with their own membership. */
-  principal(userId: Id) {
-    const user = this.user(userId);
+  async principal(userId: Id, sql: Sql = this.sql) {
+    const user = await this.user(userId, sql);
     return user?.kind === 'agent' && user.role === 'personal' && user.ownerId
       ? user.ownerId
       : userId;
   }
-  isMember(userId: Id, spaceId: Id | null) {
+  async isMember(userId: Id, spaceId: Id | null, sql: Sql = this.sql) {
     if (!spaceId) return false;
-    return !!this.get(
+    return !!(await sql.get(
       'select 1 from members where space_id = ? and user_id = ?',
       spaceId,
-      this.principal(userId),
-    );
+      await this.principal(userId, sql),
+    ));
   }
-  canReadResource(userId: Id, resource: Resource) {
-    const who = this.principal(userId);
-    if (!this.isMember(userId, resource.spaceId)) return false;
+  async canReadResource(userId: Id, resource: Resource, sql: Sql = this.sql): Promise<boolean> {
+    const who = await this.principal(userId, sql);
+    if (!(await this.isMember(userId, resource.spaceId, sql))) return false;
     if ((CANVAS_KINDS as readonly string[]).includes(resource.kind)) {
       // A piece on a canvas is seen by whoever can open the canvas, unless the piece itself is private.
       const canvas = resource.parentId ? this.resource(resource.parentId) : null;
-      if (!canvas || canvas.kind !== 'canvas' || !this.canReadResource(userId, canvas))
+      if (!canvas || canvas.kind !== 'canvas' || !(await this.canReadResource(userId, canvas, sql)))
         return false;
       return (
         resource.visibility === 'space' ||
@@ -752,20 +754,20 @@ export class Store {
     if (resource.visibility === 'space' || resource.ownerId === who || resource.ownerId === userId)
       return true;
     // A private page can be opened to named people or agents without sharing it with everyone.
-    return !!this.get(
+    return !!(await sql.get(
       'select 1 from grants where resource_id = ? and user_id in (?, ?)',
       resource.id,
       userId,
       who,
-    );
+    ));
   }
   /** The owner opens a private page to one more person or agent in the same space, or closes it again. */
   async setGrant(actorId: Id, resourceId: Id, userId: Id, on: boolean) {
     const resource = this.resource(resourceId);
     if (!resource || resource.ownerId !== actorId)
       throw new AccessError('Only the owner can do this.');
-    const who = this.user(userId);
-    if (!who || !this.isMember(userId, resource.spaceId))
+    const who = await this.user(userId);
+    if (!who || !(await this.isMember(userId, resource.spaceId)))
       throw new InputError('They are not in this space.');
     if (on)
       await this.sql.run(
@@ -781,19 +783,19 @@ export class Store {
       );
     this.changed();
   }
-  canReadConversation(userId: Id, conversation: Conversation) {
-    const who = this.principal(userId);
-    if (conversation.kind === 'channel') return this.isMember(userId, conversation.spaceId);
+  async canReadConversation(userId: Id, conversation: Conversation) {
+    const who = await this.principal(userId);
+    if (conversation.kind === 'channel') return await this.isMember(userId, conversation.spaceId);
     if (conversation.kind === 'discussion') {
       const resource = conversation.resourceId && this.resource(conversation.resourceId);
-      return !!resource && this.canReadResource(userId, resource);
+      return !!resource && (await this.canReadResource(userId, resource));
     }
     return (
       conversation.participantIds.includes(userId) || conversation.participantIds.includes(who)
     );
   }
-  space(spaceId: Id) {
-    const row = this.get('select * from spaces where id = ?', spaceId);
+  async space(spaceId: Id, sql: Sql = this.sql) {
+    const row = await sql.get('select * from spaces where id = ?', spaceId);
     return row
       ? ({ id: row.id, kind: row.kind, name: row.name, ownerId: row.owner_id } as Space)
       : null;
@@ -833,9 +835,10 @@ export class Store {
       userId,
     ).map((r) => r.space_id as Id);
   }
-  requireMember(userId: Id, spaceId: Id) {
-    if (!this.isMember(userId, spaceId)) throw new AccessError('Not a member of this space.');
-    return this.space(spaceId)!;
+  async requireMember(userId: Id, spaceId: Id) {
+    if (!(await this.isMember(userId, spaceId)))
+      throw new AccessError('Not a member of this space.');
+    return (await this.space(spaceId))!;
   }
 
   // ---------- spaces ----------
@@ -885,14 +888,17 @@ export class Store {
     const greeting = await this.sql.get('select * from messages where id = ?', hello);
     this.changed({ type: 'message', message: toMessage(greeting!) });
     this.changed();
-    return this.space(spaceId)!;
+    return (await this.space(spaceId))!;
   }
   async addMember(actorId: Id, spaceId: Id, userId: Id) {
-    const space = this.requireMember(actorId, spaceId);
+    const space = await this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Only projects can be shared.');
-    const user = this.user(userId);
+    const user = await this.user(userId);
     if (!user || user.kind !== 'human') throw new InputError('Unknown person.');
-    if (this.closed && !(await this.memberSpaces(actorId)).some((id) => this.isMember(userId, id)))
+    if (
+      this.closed &&
+      !(await some(await this.memberSpaces(actorId), (id) => this.isMember(userId, id)))
+    )
       throw new InputError('Invite them with a link instead.');
     await this.sql.run(
       'insert into members (space_id, user_id, role) values (?, ?, ?) on conflict do nothing',
@@ -903,18 +909,18 @@ export class Store {
     this.changed();
   }
   /** A workspace its owner manages: renaming, removing people and deleting are theirs alone. */
-  private ownedProject(actorId: Id, spaceId: Id) {
-    const space = this.requireMember(actorId, spaceId);
+  private async ownedProject(actorId: Id, spaceId: Id) {
+    const space = await this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Your private space cannot be changed.');
     if (space.ownerId !== actorId)
       throw new AccessError(`Only the person who started ${space.name} can do that.`);
     return space;
   }
   async renameProject(actorId: Id, spaceId: Id, rawName: string) {
-    const space = this.ownedProject(actorId, spaceId);
+    const space = await this.ownedProject(actorId, spaceId);
     const name = rawName.trim().slice(0, 60);
     if (!name) throw new InputError('A workspace needs a name.');
-    if (name === space.name) return this.space(spaceId)!;
+    if (name === space.name) return (await this.space(spaceId))!;
     // Names that were made from the old one follow it; anything renamed by hand stays as it is.
     const agent = await this.projectAgent(spaceId);
     const about = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
@@ -926,7 +932,7 @@ export class Store {
         await tx.run('update resources set title = ? where id = ?', `About ${name}`, about.id);
     });
     this.changed();
-    return this.space(spaceId)!;
+    return (await this.space(spaceId))!;
   }
   /**
    * Someone stops being in a workspace: removed by its owner, or leaving on their own. Their pages
@@ -934,9 +940,9 @@ export class Store {
    * their own agent, from now on, because every read checks membership first.
    */
   async removeMember(actorId: Id, spaceId: Id, userId: Id) {
-    const space = this.requireMember(actorId, spaceId);
+    const space = await this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Your private space cannot be changed.');
-    if (userId !== actorId) this.ownedProject(actorId, spaceId);
+    if (userId !== actorId) await this.ownedProject(actorId, spaceId);
     if (userId === space.ownerId)
       throw new InputError(
         `You started ${space.name}, so you can't leave it. Delete it instead if it is done.`,
@@ -955,7 +961,7 @@ export class Store {
    * until a purge exists.
    */
   async deleteProject(actorId: Id, spaceId: Id, confirm: string) {
-    const space = this.ownedProject(actorId, spaceId);
+    const space = await this.ownedProject(actorId, spaceId);
     if (confirm.trim() !== space.name)
       throw new InputError(`Type ${space.name} exactly to delete it.`);
     await this.sql.transaction(async (tx) => {
@@ -997,7 +1003,7 @@ export class Store {
       .trim()
       .slice(0, 40);
     if (!name) throw new InputError('Give the agent a name.');
-    const space = input.spaceId ? this.requireMember(actorId, input.spaceId) : null;
+    const space = input.spaceId ? await this.requireMember(actorId, input.spaceId) : null;
     const personal = space?.kind === 'project' ? null : (await this.personalSpace(actorId))!;
     const agentId = await this.sql.transaction(async (tx) => {
       let agentId: Id;
@@ -1018,7 +1024,7 @@ export class Store {
       return agentId;
     });
     this.changed();
-    return this.user(agentId)!;
+    return (await this.user(agentId))!;
   }
   /** The people in a space. */
   async people(spaceId: Id) {
@@ -1056,7 +1062,10 @@ export class Store {
   }
   async memberSpaces(userId: Id) {
     return (
-      await this.sql.all('select space_id from members where user_id = ?', this.principal(userId))
+      await this.sql.all(
+        'select space_id from members where user_id = ?',
+        await this.principal(userId),
+      )
     ).map((r) => r.space_id as Id);
   }
   async personalAgent(userId: Id) {
@@ -1086,12 +1095,15 @@ export class Store {
    * their own conversation, and only what they send reaches you.
    */
   async createAgentRequest(fromAgentId: Id, input: { toUserId: Id; spaceId: Id; request: string }) {
-    const fromAgent = this.user(fromAgentId);
+    const fromAgent = await this.user(fromAgentId);
     if (fromAgent?.kind !== 'agent' || fromAgent.role !== 'personal' || !fromAgent.ownerId)
       throw new AccessError('Only your own agent can ask on your behalf.');
     const fromUserId = fromAgent.ownerId;
     if (fromUserId === input.toUserId) throw new InputError('That is your own agent.');
-    if (!this.isMember(fromUserId, input.spaceId) || !this.isMember(input.toUserId, input.spaceId))
+    if (
+      !(await this.isMember(fromUserId, input.spaceId)) ||
+      !(await this.isMember(input.toUserId, input.spaceId))
+    )
       throw new AccessError('You can only ask people you share a workspace with.');
     const request = input.request.trim().slice(0, 2000);
     if (!request) throw new InputError('Say what to ask.');
@@ -1132,7 +1144,7 @@ export class Store {
     if (r.status !== 'pending') throw new InputError('Already answered.');
     const chat = await this.privateChat(actorId);
     if (!chat) throw new InputError('You have no agent to draft with.');
-    const asker = this.user(r.fromUserId)?.name ?? 'Someone';
+    const asker = (await this.user(r.fromUserId))?.name ?? 'Someone';
     const draft = await this.postMessage(actorId, {
       conversationId: chat.id,
       text: `${asker} asked, through their agent: "${r.request}"\n\nDraft a short answer I could send ${asker}. Use only what is fine to share with them.`,
@@ -1202,7 +1214,7 @@ export class Store {
     ).map(toResource);
   }
   async readableResources(userId: Id, spaceId: Id) {
-    return (await this.resourcesIn(spaceId)).filter((r) => this.canReadResource(userId, r));
+    return keep(await this.resourcesIn(spaceId), (r) => this.canReadResource(userId, r));
   }
   /** What this person can read across these spaces, space by space. */
   async readableIn(userId: Id, spaceIds: readonly Id[]) {
@@ -1216,7 +1228,7 @@ export class Store {
       'select space_id, updated_by from resources where id = ? and deleted = 1',
       resourceId,
     );
-    if (!row || row.updated_by !== actorId || !this.isMember(actorId, row.space_id))
+    if (!row || row.updated_by !== actorId || !(await this.isMember(actorId, row.space_id)))
       throw new AccessError('Not available.');
     await this.sql.run(
       'update resources set deleted = 0, updated_at = ? where id = ?',
@@ -1286,7 +1298,7 @@ export class Store {
       source?: { name: string; type: string } | null;
     },
   ) {
-    const space = this.requireMember(actorId, input.spaceId);
+    const space = await this.requireMember(actorId, input.spaceId);
     if ((CANVAS_KINDS as readonly string[]).includes(input.kind) && !input.parentId)
       throw new InputError('Choose a canvas to put this on.');
     if (
@@ -1302,7 +1314,7 @@ export class Store {
         !parent ||
         parent.spaceId !== space.id ||
         parent.kind !== wanted ||
-        !this.canReadResource(actorId, parent)
+        !(await this.canReadResource(actorId, parent))
       )
         throw new InputError(wanted === 'folder' ? 'Unknown folder.' : 'Unknown canvas.');
     }
@@ -1318,7 +1330,7 @@ export class Store {
       const wanted = parse<{ messageId?: string }>(body)?.messageId;
       const row = wanted && this.get('select * from messages where id = ?', wanted);
       const source = row && this.conversation(row.conversation_id);
-      if (!row || !source || !this.canReadConversation(actorId, source))
+      if (!row || !source || !(await this.canReadConversation(actorId, source)))
         throw new AccessError('Not available.');
       const shared = source.kind === 'channel' && source.spaceId === space.id;
       if (!shared) visibility = 'private';
@@ -1364,7 +1376,7 @@ export class Store {
       title = title || input.source?.name || 'Asset';
     } else if (input.kind === 'screen') {
       body = json({ by: actorId })!;
-      title = `${this.user(actorId)?.name ?? 'Someone'}’s window`;
+      title = `${(await this.user(actorId))?.name ?? 'Someone'}’s window`;
     } else if (input.kind === 'canvas') {
       body = '';
       title = title || 'Untitled canvas';
@@ -1375,7 +1387,7 @@ export class Store {
         !chat ||
         chat.kind !== 'channel' ||
         chat.spaceId !== space.id ||
-        !this.canReadConversation(actorId, chat)
+        !(await this.canReadConversation(actorId, chat))
       )
         throw new InputError('That conversation cannot be placed here.');
       body = json({ conversationId: chat.id })!;
@@ -1386,7 +1398,7 @@ export class Store {
         !target ||
         target.spaceId !== space.id ||
         !isPage(target.kind) ||
-        !this.canReadResource(actorId, target)
+        !(await this.canReadResource(actorId, target))
       )
         throw new InputError('That page cannot be placed here.');
       body = json({ resourceId: target.id })!;
@@ -1429,7 +1441,7 @@ export class Store {
     return resource;
   }
   async createFolder(actorId: Id, input: { spaceId: Id; title: string; parentId?: Id | null }) {
-    const space = this.requireMember(actorId, input.spaceId);
+    const space = await this.requireMember(actorId, input.spaceId);
     if (input.parentId) {
       const parent = this.resource(input.parentId);
       if (!parent || parent.spaceId !== space.id || parent.kind !== 'folder')
@@ -1472,7 +1484,7 @@ export class Store {
         resourceId,
       );
       const resource = row ? toResource(row) : null;
-      if (!resource || !this.canReadResource(actorId, resource))
+      if (!resource || !(await this.canReadResource(actorId, resource, tx)))
         throw new AccessError('Not available.');
       const patch = change(resource);
       if (resource.kind === 'folder') {
@@ -1484,7 +1496,7 @@ export class Store {
       if (patch.visibility && patch.visibility !== resource.visibility) {
         if (resource.ownerId !== actorId)
           throw new AccessError('Only the owner can change sharing.');
-        if (this.space(resource.spaceId)!.kind === 'personal')
+        if ((await this.space(resource.spaceId, tx))!.kind === 'personal')
           throw new InputError('Personal space items are always private.');
       }
       const body =
@@ -1586,7 +1598,7 @@ export class Store {
   }
   async deleteResource(actorId: Id, resourceId: Id) {
     const resource = this.resource(resourceId);
-    if (!resource || !this.canReadResource(actorId, resource))
+    if (!resource || !(await this.canReadResource(actorId, resource)))
       throw new AccessError('Not available.');
     if (resource.role) throw new InputError('Project structure cannot be removed.');
     // Arrows joined to it, and cards or pins showing it, go with it.
@@ -1618,7 +1630,7 @@ export class Store {
     edits: { row: number; col: number; value: string }[],
   ) {
     const sheet = this.resource(resourceId);
-    if (!sheet || sheet.kind !== 'sheet' || !this.canReadResource(actorId, sheet))
+    if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
       throw new AccessError('Not available.');
     if (!Array.isArray(edits) || !edits.length || edits.length > MAX_ROWS * MAX_COLS)
       throw new InputError('Nothing to change.');
@@ -1652,7 +1664,7 @@ export class Store {
     layout: { formats?: unknown; widths?: unknown; freeze?: unknown; filter?: unknown },
   ) {
     const sheet = this.resource(resourceId);
-    if (!sheet || sheet.kind !== 'sheet' || !this.canReadResource(actorId, sheet))
+    if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
       throw new AccessError('Not available.');
     return this.writeResource(actorId, resourceId, (current) => {
       const body = readSheet(current.body);
@@ -1833,7 +1845,7 @@ export class Store {
   syncOut?: (resourceId: Id, edits: { row: number; col: number; value: string }[]) => void;
   async revisions(actorId: Id, resourceId: Id) {
     const resource = this.resource(resourceId);
-    if (!resource || !this.canReadResource(actorId, resource))
+    if (!resource || !(await this.canReadResource(actorId, resource)))
       throw new AccessError('Not available.');
     const rows = await this.sql.all(
       'select * from revisions where resource_id = ? order by created_at desc, rowid desc',
@@ -1873,9 +1885,13 @@ export class Store {
   async setPin(actorId: Id, conversationId: Id, resourceId: Id, on: boolean) {
     const conversation = this.conversation(conversationId);
     const resource = this.resource(resourceId);
-    if (!conversation || !this.canReadConversation(actorId, conversation))
+    if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
-    if (!resource || !this.canReadResource(actorId, resource) || resource.visibility !== 'space')
+    if (
+      !resource ||
+      !(await this.canReadResource(actorId, resource)) ||
+      resource.visibility !== 'space'
+    )
       throw new InputError('Only shared pages can be pinned.');
     if (on)
       await this.sql.run(
@@ -1895,7 +1911,7 @@ export class Store {
   async resolveMessage(actorId: Id, messageId: Id, resolved: boolean) {
     const row = await this.sql.get('select conversation_id from messages where id = ?', messageId);
     const conversation = row && this.conversation(String(row.conversation_id));
-    if (!conversation || !this.canReadConversation(actorId, conversation))
+    if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run(
       'update messages set resolved = ? where id = ?',
@@ -1951,7 +1967,7 @@ export class Store {
     return conversationId;
   }
   async createChannel(actorId: Id, spaceId: Id, rawTitle: string) {
-    const space = this.requireMember(actorId, spaceId);
+    const space = await this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Channels belong to projects.');
     const title = rawTitle
       .trim()
@@ -1967,25 +1983,25 @@ export class Store {
   }
   /** A one-to-one chat with someone: the one there already is, or a new one. */
   async openDm(actorId: Id, otherId: Id) {
-    const other = this.user(otherId);
+    const other = await this.user(otherId);
     // A workspace agent can be talked to one to one, like a person; your own agent lives in the rail.
     const agent =
       other?.kind === 'agent' &&
       other.role === 'project' &&
       !other.retired &&
       !!other.spaceId &&
-      this.isMember(actorId, other.spaceId);
+      (await this.isMember(actorId, other.spaceId));
     // An agent seat someone brought in can be messaged by the people it shares a workspace with.
     const seat =
       other?.kind === 'agent' &&
       other.role === 'outside' &&
       !other.retired &&
-      (await this.memberSpaces(actorId)).some((spaceId) => this.isMember(otherId, spaceId));
+      (await some(await this.memberSpaces(actorId), (spaceId) => this.isMember(otherId, spaceId)));
     if (!other || (other.kind !== 'human' && !agent && !seat) || otherId === actorId)
       throw new InputError('Choose another person.');
     if (
       this.closed &&
-      !(await this.memberSpaces(actorId)).some((spaceId) => this.isMember(otherId, spaceId))
+      !(await some(await this.memberSpaces(actorId), (spaceId) => this.isMember(otherId, spaceId)))
     )
       throw new InputError('You can message people you share a space with.');
     const opened = await this.sql.transaction(async (tx) => {
@@ -2009,7 +2025,7 @@ export class Store {
   /** A page's discussion: the one there already is, or a new one. */
   async openDiscussion(actorId: Id, resourceId: Id) {
     const resource = this.resource(resourceId);
-    if (!resource || !this.canReadResource(actorId, resource))
+    if (!resource || !(await this.canReadResource(actorId, resource)))
       throw new AccessError('Not available.');
     const opened = await this.sql.transaction(async (tx) => {
       await lockKey(tx, `discussion:${resourceId}`);
@@ -2036,14 +2052,14 @@ export class Store {
     const agents: User[] = [];
     if (conversation.kind === 'agent-private')
       for (const p of conversation.participantIds) {
-        const u = this.user(p);
+        const u = await this.user(p);
         if (u?.kind === 'agent' && !u.retired) agents.push(u);
       }
     if (
       (conversation.kind === 'channel' || conversation.kind === 'discussion') &&
       conversation.spaceId
     ) {
-      if (this.isMember(userId, conversation.spaceId))
+      if (await this.isMember(userId, conversation.spaceId))
         agents.push(
           ...(await this.projectAgents(conversation.spaceId)),
           // Agent seats that joined this space: a message to one waits for it to read.
@@ -2110,11 +2126,12 @@ export class Store {
   ) {
     const conversation = this.conversation(request.conversationId);
     // relay: an agent answering in someone's private conversation because their own agent asked it to.
-    if (!conversation || (!extra.relay && !this.canReadConversation(actorId, conversation)))
+    if (!conversation || (!extra.relay && !(await this.canReadConversation(actorId, conversation))))
       throw new AccessError('Not available.');
     if (request.embed) {
       const piece = this.resource(request.embed.resourceId);
-      if (!piece || !this.canReadResource(actorId, piece)) throw new AccessError('Not available.');
+      if (!piece || !(await this.canReadResource(actorId, piece)))
+        throw new AccessError('Not available.');
       if (piece.visibility === 'private' && conversation.kind !== 'agent-private')
         throw new InputError('Share this page before putting part of it in a conversation.');
     }
@@ -2122,7 +2139,7 @@ export class Store {
       .trim()
       .slice(0, 8000);
     if (!text) throw new InputError('Message is empty.');
-    const actor = this.user(actorId)!;
+    const actor = (await this.user(actorId))!;
     if (request.addressedTo && actor.kind === 'human') {
       if (
         !(await this.addressableAgents(actorId, conversation)).some(
@@ -2136,7 +2153,7 @@ export class Store {
       throw new InputError('Choose an agent to delegate to.');
     if (request.anchor) {
       const resource = this.resource(request.anchor.resourceId);
-      if (!resource || !this.canReadResource(actorId, resource))
+      if (!resource || !(await this.canReadResource(actorId, resource)))
         throw new AccessError('Not available.');
       if (
         resource.visibility === 'private' &&
@@ -2161,18 +2178,21 @@ export class Store {
         !from ||
         from.kind !== 'agent-private' ||
         !from.participantIds.includes(actorId) ||
-        this.user(String(original.author_id))?.kind !== 'agent'
+        (await this.user(String(original.author_id)))?.kind !== 'agent'
       )
         throw new AccessError('Not available.');
       shared = { agentId: String(original.author_id), ownerId: actorId };
-      sharedSources = (parse<Id[]>(original.sources as string | null) ?? []).filter((sourceId) => {
-        const source = this.resource(sourceId);
-        return (
-          !!source &&
-          this.canReadResource(actorId, source) &&
-          (conversation.kind === 'agent-private' || source.visibility !== 'private')
-        );
-      });
+      sharedSources = await keep(
+        parse<Id[]>(original.sources as string | null) ?? [],
+        async (sourceId) => {
+          const source = this.resource(sourceId);
+          return (
+            !!source &&
+            (await this.canReadResource(actorId, source)) &&
+            (conversation.kind === 'agent-private' || source.visibility !== 'private')
+          );
+        },
+      );
     }
     if (request.replyTo) {
       const parent = await this.sql.get(
@@ -2281,7 +2301,7 @@ export class Store {
   async toggleReaction(actorId: Id, messageId: Id, emoji: string) {
     const row = await this.sql.get('select conversation_id from messages where id = ?', messageId);
     const conversation = row && this.conversation(String(row.conversation_id));
-    if (!conversation || !this.canReadConversation(actorId, conversation))
+    if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     if (!(REACTIONS as readonly string[]).includes(emoji))
       throw new InputError('Unknown reaction.');
@@ -2305,7 +2325,7 @@ export class Store {
   }
   async markRead(userId: Id, conversationId: Id) {
     const conversation = this.conversation(conversationId);
-    if (!conversation || !this.canReadConversation(userId, conversation))
+    if (!conversation || !(await this.canReadConversation(userId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run(READ, userId, conversationId, now());
   }
@@ -2368,10 +2388,11 @@ export class Store {
       throw new InputError('That has already finished.');
     const conversation = job.conversationId ? this.conversation(job.conversationId) : null;
     const allowed = conversation
-      ? this.canReadConversation(actorId, conversation)
-      : this.isMember(actorId, job.spaceId);
-    if (!allowed || this.user(actorId)?.kind !== 'human') throw new AccessError('Not available.');
-    await this.setJob(jobId, 'failed', { error: `Stopped by ${this.user(actorId)!.name}` });
+      ? await this.canReadConversation(actorId, conversation)
+      : await this.isMember(actorId, job.spaceId);
+    if (!allowed || (await this.user(actorId))?.kind !== 'human')
+      throw new AccessError('Not available.');
+    await this.setJob(jobId, 'failed', { error: `Stopped by ${(await this.user(actorId))!.name}` });
   }
   async createAssignment(input: {
     agentId: Id;
@@ -2413,7 +2434,7 @@ export class Store {
   async stopAssignment(actorId: Id, assignmentId: Id) {
     const assignment = await this.assignment(assignmentId);
     const conversation = assignment && this.conversation(assignment.conversationId);
-    if (!assignment || !conversation || !this.canReadConversation(actorId, conversation))
+    if (!assignment || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('update assignments set active = 0 where id = ?', assignmentId);
     this.changed();
@@ -2434,7 +2455,7 @@ export class Store {
       conversationId?: Id | null;
     },
   ) {
-    const agent = this.user(input.agentId);
+    const agent = await this.user(input.agentId);
     if (!agent || agent.kind !== 'agent' || agent.retired) throw new AccessError('Not available.');
     const instruction = input.instruction.trim().slice(0, 1000);
     if (!instruction) throw new InputError('Say what it should do.');
@@ -2448,13 +2469,13 @@ export class Store {
     if (!Number.isFinite(tz) || Math.abs(tz) > 840) throw new InputError('Unknown timezone.');
     let conversation: Conversation | null;
     if (agent.role === 'personal') {
-      if (this.principal(agent.id) !== actorId) throw new AccessError('Not available.');
+      if ((await this.principal(agent.id)) !== actorId) throw new AccessError('Not available.');
       conversation =
         (await this.sql.all(`select id from conversations where kind = 'agent-private'`))
           .map((r) => this.conversation(r.id)!)
           .find((c) => c.participantIds.includes(agent.id)) ?? null;
     } else {
-      if (!agent.spaceId || !this.isMember(actorId, agent.spaceId))
+      if (!agent.spaceId || !(await this.isMember(actorId, agent.spaceId)))
         throw new AccessError('Not available.');
       conversation = input.conversationId
         ? this.conversation(input.conversationId)
@@ -2470,7 +2491,7 @@ export class Store {
       )
         throw new InputError('Choose a channel in this workspace.');
     }
-    if (!conversation || !this.canReadConversation(actorId, conversation))
+    if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     const routineId = id();
     await this.sql.run(
@@ -2493,18 +2514,18 @@ export class Store {
   async deleteRoutine(actorId: Id, routineId: Id) {
     const row = await this.sql.get('select * from routines where id = ?', routineId);
     const conversation = row && this.conversation(row.conversation_id);
-    if (!row || !conversation || !this.canReadConversation(actorId, conversation))
+    if (!row || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('delete from routines where id = ?', routineId);
     this.changed();
   }
   /** Routines whose time has come since they last ran (or since they were set up). */
   async dueRoutines(at: Date) {
-    return (await this.sql.all('select * from routines')).map(toRoutine).filter((r) => {
+    return keep((await this.sql.all('select * from routines')).map(toRoutine), async (r) => {
       const due = lastOccurrence(r, at);
       if (!due) return false;
       const since = Date.parse(r.lastRunAt ?? r.createdAt);
-      return due.getTime() > since && !this.user(r.agentId)?.retired;
+      return due.getTime() > since && !(await this.user(r.agentId))?.retired;
     });
   }
   /**
@@ -2543,20 +2564,25 @@ export class Store {
   }
   // ---------- pages agents look after ----------
   /** Who may change what an agent does: its owner, or anyone in its workspace. */
-  private mayDirect(actorId: Id, agent: User) {
+  private async mayDirect(actorId: Id, agent: User) {
     return agent.role === 'personal'
       ? agent.ownerId === actorId
-      : !!agent.spaceId && this.isMember(actorId, agent.spaceId);
+      : !!agent.spaceId && (await this.isMember(actorId, agent.spaceId));
   }
   /** An agent looks after a page, saying something in its feed when the rule is met. */
   async setWatch(actorId: Id, agentId: Id, resourceId: Id, rule: string) {
-    const agent = this.user(agentId);
+    const agent = await this.user(agentId);
     const page = this.resource(resourceId);
-    if (!agent || agent.kind !== 'agent' || agent.retired || !this.mayDirect(actorId, agent))
+    if (
+      !agent ||
+      agent.kind !== 'agent' ||
+      agent.retired ||
+      !(await this.mayDirect(actorId, agent))
+    )
       throw new AccessError('Not available.');
-    if (!page || !isPage(page.kind) || !this.canReadResource(actorId, page))
+    if (!page || !isPage(page.kind) || !(await this.canReadResource(actorId, page)))
       throw new AccessError('Not available.');
-    if (!this.canReadResource(agentId, page))
+    if (!(await this.canReadResource(agentId, page)))
       throw new InputError(`${agent.name} can't open ${page.title}, so it can't look after it.`);
     await this.sql.run(
       `insert into watches (agent_id, resource_id, rule, set_by, last_state, created_at) values (?, ?, ?, ?, null, ?)
@@ -2571,8 +2597,8 @@ export class Store {
     return { ok: true };
   }
   async dropWatch(actorId: Id, agentId: Id, resourceId: Id) {
-    const agent = this.user(agentId);
-    if (!agent || agent.kind !== 'agent' || !this.mayDirect(actorId, agent))
+    const agent = await this.user(agentId);
+    if (!agent || agent.kind !== 'agent' || !(await this.mayDirect(actorId, agent)))
       throw new AccessError('Not available.');
     await this.sql.run(
       'delete from watches where agent_id = ? and resource_id = ?',
@@ -2602,12 +2628,13 @@ export class Store {
   }
   private async undo(actorId: Id, approvalId: Id) {
     const approval = await this.approval(approvalId);
-    if (!approval || !this.isMember(actorId, approval.spaceId))
+    if (!approval || !(await this.isMember(actorId, approval.spaceId)))
       throw new AccessError('Not available.');
     if (approval.status !== 'approved' || !approval.proposal.undo)
       throw new InputError('This change cannot be undone here.');
     const page = this.resource(approval.proposal.resourceId ?? '');
-    if (!page || !this.canReadResource(actorId, page)) throw new AccessError('Not available.');
+    if (!page || !(await this.canReadResource(actorId, page)))
+      throw new AccessError('Not available.');
     if (approval.proposal.kind === 'edit-cells') {
       const edits = cellEdits(approval.proposal.undo);
       if (edits) await this.setCells(actorId, page.id, edits);
@@ -2685,8 +2712,9 @@ export class Store {
   ) {
     const approval = await this.approval(approvalId);
     if (!approval) throw new AccessError('Not available.');
-    const space = this.requireMember(actorId, approval.spaceId);
-    if (this.user(actorId)?.kind !== 'human') throw new AccessError('People decide approvals.');
+    const space = await this.requireMember(actorId, approval.spaceId);
+    if ((await this.user(actorId))?.kind !== 'human')
+      throw new AccessError('People decide approvals.');
     if (approval.status !== 'pending') throw new InputError('Already decided.');
     if (decision === 'approved' && typeof edited === 'string') {
       if (approval.proposal.kind === 'edit-cells' && !cellEdits(edited))
@@ -2703,7 +2731,8 @@ export class Store {
     }
     const job = await this.job(approval.jobId);
     const from = job?.conversationId ? this.conversation(job.conversationId) : null;
-    if (from && !this.canReadConversation(actorId, from)) throw new AccessError('Not available.');
+    if (from && !(await this.canReadConversation(actorId, from)))
+      throw new AccessError('Not available.');
     // What comes out of a private conversation stays private to the person until they share it.
     const personal = from?.kind === 'agent-private' || from?.kind === 'dm';
     let resultResourceId: Id | null = null;
@@ -2742,7 +2771,8 @@ export class Store {
     }
     if (decision === 'approved' && approval.proposal.kind === 'edit-doc') {
       const page = this.resource(approval.proposal.resourceId ?? '');
-      if (!page || !this.canReadResource(actorId, page)) throw new AccessError('Not available.');
+      if (!page || !(await this.canReadResource(actorId, page)))
+        throw new AccessError('Not available.');
       if (!approval.proposal.title || !page.body.includes(approval.proposal.title))
         throw new InputError('The page has changed since this was suggested. Ask again.');
       await this.updateResource(approval.agentId, page.id, {
@@ -2758,7 +2788,7 @@ export class Store {
     }
     if (decision === 'approved' && approval.proposal.kind === 'edit-cells') {
       const sheet = this.resource(approval.proposal.resourceId ?? '');
-      if (!sheet || sheet.kind !== 'sheet' || !this.canReadResource(actorId, sheet))
+      if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
         throw new AccessError('Not available.');
       const edits = cellEdits(approval.proposal.body);
       if (!edits) throw new InputError('This change could not be read. Ask again.');
@@ -2780,7 +2810,7 @@ export class Store {
     if (decision === 'approved' && approval.proposal.kind === 'sheet-ops') {
       // Worked out again on the sheet as it is now, so it is right even if cells changed since.
       const sheet = this.resource(approval.proposal.resourceId ?? '');
-      if (!sheet || sheet.kind !== 'sheet' || !this.canReadResource(actorId, sheet))
+      if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
         throw new AccessError('Not available.');
       const op = readOp(approval.proposal.body, null);
       if (typeof op === 'string') throw new InputError('This change could not be read. Ask again.');
@@ -2814,10 +2844,10 @@ export class Store {
       await this.createGoal(actorId, { spaceId: space.id, title: approval.proposal.title });
     if (decision === 'approved' && approval.proposal.kind === 'create-skill') {
       // A skill an agent wrote for itself: saved where the work happened and given to that agent.
-      const author = this.user(approval.agentId);
+      const author = await this.user(approval.agentId);
       const home =
         author?.role === 'personal'
-          ? await this.personalSpace(this.principal(approval.agentId))
+          ? await this.personalSpace(await this.principal(approval.agentId))
           : space.id;
       const skill = await this.createSkill(actorId, {
         spaceId: home ?? space.id,
@@ -2853,7 +2883,8 @@ export class Store {
   /** Agent-side resource write: routine context upkeep (orientation) needs no approval. */
   async agentWriteOrientation(agentId: Id, spaceId: Id, body: string) {
     const orientation = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
-    if (!orientation || !this.isMember(agentId, spaceId)) throw new AccessError('Not available.');
+    if (!orientation || !(await this.isMember(agentId, spaceId)))
+      throw new AccessError('Not available.');
     return this.updateResource(agentId, orientation.id, { body });
   }
   // ---------- skills ----------
@@ -2886,7 +2917,7 @@ export class Store {
     actorId: Id,
     input: { spaceId: Id; name: string; description?: string; body?: string },
   ) {
-    const space = this.requireMember(actorId, input.spaceId);
+    const space = await this.requireMember(actorId, input.spaceId);
     const name = String(input.name ?? '')
       .trim()
       .slice(0, 60);
@@ -2896,7 +2927,7 @@ export class Store {
       'insert into skills (id, space_id, owner_id, name, description, body, updated_at) values (?, ?, ?, ?, ?, ?, ?)',
       skillId,
       space.id,
-      this.principal(actorId),
+      await this.principal(actorId),
       name,
       String(input.description ?? '').slice(0, 300),
       String(input.body ?? '').slice(0, 8000),
@@ -2911,7 +2942,8 @@ export class Store {
     patch: { name?: string; description?: string; body?: string },
   ) {
     const skill = await this.skill(skillId);
-    if (!skill || !this.isMember(actorId, skill.spaceId)) throw new AccessError('Not available.');
+    if (!skill || !(await this.isMember(actorId, skill.spaceId)))
+      throw new AccessError('Not available.');
     const name = patch.name === undefined ? skill.name : patch.name.trim().slice(0, 60);
     if (!name) throw new InputError('Name the skill.');
     await this.sql.run(
@@ -2927,7 +2959,8 @@ export class Store {
   }
   async deleteSkill(actorId: Id, skillId: Id) {
     const skill = await this.skill(skillId);
-    if (!skill || !this.isMember(actorId, skill.spaceId)) throw new AccessError('Not available.');
+    if (!skill || !(await this.isMember(actorId, skill.spaceId)))
+      throw new AccessError('Not available.');
     await this.sql.transaction(async (tx) => {
       await tx.run('update skills set deleted = 1 where id = ?', skillId);
       await tx.run('delete from agent_skills where skill_id = ?', skillId);
@@ -2936,9 +2969,10 @@ export class Store {
   }
   /** Gives an agent a skill, or takes it away. A shared agent can only carry shared skills. */
   async setAgentSkill(actorId: Id, agentId: Id, skillId: Id, on: boolean) {
-    const agent = this.manageableAgent(actorId, agentId);
+    const agent = await this.manageableAgent(actorId, agentId);
     const skill = await this.skill(skillId);
-    if (!skill || !this.isMember(actorId, skill.spaceId)) throw new AccessError('Not available.');
+    if (!skill || !(await this.isMember(actorId, skill.spaceId)))
+      throw new AccessError('Not available.');
     if (on && agent.role === 'project' && skill.spaceId !== agent.spaceId)
       throw new InputError('A shared agent can only use skills shared with its space.');
     if (on)
@@ -2985,7 +3019,7 @@ export class Store {
     actorId: Id,
     input: { spaceId: Id; title: string; sourceMessageId?: Id | null },
   ) {
-    const space = this.requireMember(actorId, input.spaceId);
+    const space = await this.requireMember(actorId, input.spaceId);
     const title = String(input.title ?? '')
       .trim()
       .slice(0, 200);
@@ -3000,7 +3034,7 @@ export class Store {
       const conversation = row && this.conversation(row.conversation_id);
       if (
         conversation &&
-        this.canReadConversation(actorId, conversation) &&
+        (await this.canReadConversation(actorId, conversation)) &&
         (space.kind === 'personal' ||
           (conversation.kind === 'channel' && conversation.spaceId === space.id))
       )
@@ -3042,19 +3076,19 @@ export class Store {
   ) {
     const row = await this.sql.get('select * from goals where id = ?', goalId);
     if (!row) throw new AccessError('Not available.');
-    this.requireMember(actorId, row.space_id);
-    const memberOf = (userId: Id | null | undefined, kind: 'human' | 'agent') => {
+    await this.requireMember(actorId, row.space_id);
+    const memberOf = async (userId: Id | null | undefined, kind: 'human' | 'agent') => {
       if (!userId) return null;
-      const u = this.user(userId);
-      return u && u.kind === kind && this.isMember(userId, row.space_id) ? userId : null;
+      const u = await this.user(userId);
+      return u && u.kind === kind && (await this.isMember(userId, row.space_id)) ? userId : null;
     };
     const title =
       patch.title === undefined ? row.title : patch.title.trim().slice(0, 200) || row.title;
     await this.sql.run(
       'update goals set title = ?, owner_id = ?, agent_id = ?, due = ?, done = ? where id = ?',
       title,
-      patch.ownerId === undefined ? row.owner_id : memberOf(patch.ownerId, 'human'),
-      patch.agentId === undefined ? row.agent_id : memberOf(patch.agentId, 'agent'),
+      patch.ownerId === undefined ? row.owner_id : await memberOf(patch.ownerId, 'human'),
+      patch.agentId === undefined ? row.agent_id : await memberOf(patch.agentId, 'agent'),
       patch.due === undefined
         ? row.due
         : patch.due && /^\d{4}-\d{2}-\d{2}$/.test(patch.due)
@@ -3070,7 +3104,7 @@ export class Store {
   async moveGoal(actorId: Id, goalId: Id, direction: 'up' | 'down') {
     const row = await this.sql.get('select space_id from goals where id = ?', goalId);
     if (!row) throw new AccessError('Not available.');
-    this.requireMember(actorId, row.space_id);
+    await this.requireMember(actorId, row.space_id);
     const order = await this.goals(row.space_id);
     const index = order.findIndex((g) => g.id === goalId);
     const other = order[index + (direction === 'up' ? -1 : 1)];
@@ -3084,7 +3118,7 @@ export class Store {
   async deleteGoal(actorId: Id, goalId: Id) {
     const row = await this.sql.get('select space_id from goals where id = ?', goalId);
     if (!row) return;
-    this.requireMember(actorId, row.space_id);
+    await this.requireMember(actorId, row.space_id);
     await this.sql.run('delete from goals where id = ?', goalId);
     this.changed();
   }
@@ -3150,7 +3184,7 @@ export class Store {
     presence: Presence[],
     runtime: Snapshot['runtime'],
   ): Promise<Snapshot> {
-    const me = this.user(userId)!;
+    const me = (await this.user(userId))!;
     const spaces: Space[] = [];
     for (const r of await this.sql.all(
       'select s.* from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
@@ -3178,11 +3212,10 @@ export class Store {
         spaces.map((s) => s.id),
       )
     ).map((r) => (grants.has(r.id) ? { ...r, grants: grants.get(r.id) } : r));
-    const conversations = (
+    const everyConversation = (
       await this.sql.all('select id from conversations order by created_at, rowid')
-    )
-      .map((r) => this.conversation(r.id)!)
-      .filter((c) => this.canReadConversation(userId, c));
+    ).map((r) => this.conversation(r.id)!);
+    const conversations = await keep(everyConversation, (c) => this.canReadConversation(userId, c));
     const conversationIds = new Set(conversations.map((c) => c.id));
     const messages: Message[] = [];
     for (const c of conversations) messages.push(...(await this.messages(c.id)));
