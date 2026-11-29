@@ -78,11 +78,11 @@ test('changes: from a cursor it gets what is new and it can see, in order, once'
   assert.deepEqual(again.body.changes, []);
 
   // A shared page deleted, and one archived, are reported gone; a deleted private one is not.
-  store.deleteResource(maya.id, plan.id);
+  await store.deleteResource(maya.id, plan.id);
   const notes = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'n' });
   await tick();
   store.updateResource(maya.id, notes.id, { archived: true });
-  store.deleteResource(maya.id, secret.id);
+  await store.deleteResource(maya.id, secret.id);
   const gone = await get(`/changes?cursor=${again.body.cursor}`);
   assert.deepEqual(
     gone.body.changes.map((c: any) => [c.type, c.page.id]),

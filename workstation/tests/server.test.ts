@@ -736,7 +736,7 @@ test('a canvas is arranged together, and its pieces follow who can open it', asy
       body: JSON.stringify({ from: sticky.id, to: shape.id }),
     }),
   );
-  store.deleteResource(dylan.id, shape.id);
+  await store.deleteResource(dylan.id, shape.id);
   assert.equal(seen(dylan.id, arrow.id), undefined);
   // A page placed on the canvas as a live card: a private page gives a private card.
   const mine = store.createResource(dylan.id, {
@@ -842,7 +842,7 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
   ]);
   assert.throws(() => store.setCell(sam.id, sheet.id, 0, 0, 'x'), /Not available/);
   // Removing the page takes its pin down.
-  store.deleteResource(dylan.id, sheet.id);
+  await store.deleteResource(dylan.id, sheet.id);
   assert.deepEqual(snap(dylan.id).conversations.find((c) => c.id === general.id)!.pinnedIds, []);
 });
 
@@ -971,10 +971,10 @@ test('a removed item can be brought back by the person who removed it', async ()
     kind: 'doc',
     body: 'Keep me',
   });
-  store.deleteResource(dylan.id, note.id);
+  await store.deleteResource(dylan.id, note.id);
   assert.ok(!snap(dylan.id).resources.some((r) => r.id === note.id));
-  assert.throws(() => store.restoreResource(maya.id, note.id));
-  store.restoreResource(dylan.id, note.id);
+  await assert.rejects(() => store.restoreResource(maya.id, note.id));
+  await store.restoreResource(dylan.id, note.id);
   assert.ok(snap(maya.id).resources.some((r) => r.id === note.id));
 });
 
