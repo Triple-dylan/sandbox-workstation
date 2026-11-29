@@ -73,21 +73,21 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   const kept = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Keep' });
   await app.engine.idle();
 
-  store.deleteResource(dylan.id, page.id);
+  await store.deleteResource(dylan.id, page.id);
   assert.deepEqual(purgeDeletedPages(store.db), [], 'not on the day it is deleted');
   ago(store.db, [page.id], PURGE_AFTER_DAYS - 1);
   assert.deepEqual(purgeDeletedPages(store.db), [], 'nor a day before the grace period ends');
-  store.restoreResource(dylan.id, page.id);
+  await store.restoreResource(dylan.id, page.id);
   assert.ok(
     snap(maya.id).resources.some((r) => r.id === page.id),
     'so it can still be restored',
   );
 
-  store.deleteResource(dylan.id, page.id);
+  await store.deleteResource(dylan.id, page.id);
   ago(store.db, [page.id], PURGE_AFTER_DAYS);
   assert.deepEqual(purgeDeletedPages(store.db), [page.id]);
   assert.deepEqual(leftovers(store.db, [page.id, talk.id, said.id]), [], 'nothing names it');
-  assert.throws(() => store.restoreResource(dylan.id, page.id), /Not available/);
+  await assert.rejects(() => store.restoreResource(dylan.id, page.id), /Not available/);
   assert.ok(
     snap(maya.id).resources.some((r) => r.id === kept.id),
     'live pages stay',
@@ -96,7 +96,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   assert.deepEqual(purgeDeletedPages(store.db), [], 'a second run finds nothing');
 });
 
-test('purge pages: arrows and cards that went with a page go too; a folder waits for what is in it', () => {
+test('purge pages: arrows and cards that went with a page go too; a folder waits for what is in it', async () => {
   const { store, dylan, launch } = setup();
   const canvas = store.createResource(dylan.id, { spaceId: launch.id, kind: 'canvas', body: '' });
   const piece = (body: string) =>
@@ -115,7 +115,7 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
     parentId: canvas.id,
     body: JSON.stringify({ from: a.id, to: b.id }),
   });
-  store.deleteResource(dylan.id, b.id);
+  await store.deleteResource(dylan.id, b.id);
   ago(store.db, [b.id, arrow.id], PURGE_AFTER_DAYS + 1);
   assert.deepEqual(purgeDeletedPages(store.db).sort(), [arrow.id, b.id].sort());
   assert.ok(store.resource(a.id) && store.resource(canvas.id), 'the rest of the canvas stays');
@@ -128,20 +128,20 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
     body: 'Quote',
     parentId: folder.id,
   });
-  store.deleteResource(dylan.id, folder.id);
+  await store.deleteResource(dylan.id, folder.id);
   ago(store.db, [folder.id], PURGE_AFTER_DAYS + 1);
   assert.deepEqual(purgeDeletedPages(store.db), [], 'its page still points at it');
-  store.deleteResource(dylan.id, inside.id);
+  await store.deleteResource(dylan.id, inside.id);
   assert.deepEqual(purgeDeletedPages(store.db), [], 'nor while its page can still be restored');
   ago(store.db, [inside.id], PURGE_AFTER_DAYS + 1);
   assert.deepEqual(purgeDeletedPages(store.db).sort(), [folder.id, inside.id].sort(), 'then both');
   assert.deepEqual(leftovers(store.db, [folder.id, inside.id]), []);
 });
 
-test('purge pages: pages in a deleted workspace wait for the workspace purge', () => {
+test('purge pages: pages in a deleted workspace wait for the workspace purge', async () => {
   const { store, dylan, launch } = setup();
   const page = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Old' });
-  store.deleteResource(dylan.id, page.id);
+  await store.deleteResource(dylan.id, page.id);
   ago(store.db, [page.id], PURGE_AFTER_DAYS + 1);
   store.deleteProject(dylan.id, launch.id, 'Launch');
   assert.deepEqual(purgeDeletedPages(store.db), []);

@@ -1013,11 +1013,18 @@ export class Store {
     return this.resourcesIn(spaceId).filter((r) => this.canReadResource(userId, r));
   }
   /** Brings back something the same person removed. */
-  restoreResource(actorId: Id, resourceId: Id) {
-    const row = this.get('select * from resources where id = ? and deleted = 1', resourceId);
+  async restoreResource(actorId: Id, resourceId: Id) {
+    const row = await this.sql.get(
+      'select space_id, updated_by from resources where id = ? and deleted = 1',
+      resourceId,
+    );
     if (!row || row.updated_by !== actorId || !this.isMember(actorId, row.space_id))
       throw new AccessError('Not available.');
-    this.run('update resources set deleted = 0, updated_at = ? where id = ?', now(), resourceId);
+    await this.sql.run(
+      'update resources set deleted = 0, updated_at = ? where id = ?',
+      now(),
+      resourceId,
+    );
     this.changed();
     return this.resource(resourceId)!;
   }
@@ -1360,24 +1367,27 @@ export class Store {
     this.changed({ type: 'resource', resource: updated, actorId });
     return updated;
   }
-  deleteResource(actorId: Id, resourceId: Id) {
+  async deleteResource(actorId: Id, resourceId: Id) {
     const resource = this.resource(resourceId);
     if (!resource || !this.canReadResource(actorId, resource))
       throw new AccessError('Not available.');
     if (resource.role) throw new InputError('Project structure cannot be removed.');
-    this.run(
-      'update resources set deleted = 1, updated_at = ?, updated_by = ? where id = ?',
-      now(),
-      actorId,
-      resourceId,
-    );
     // Arrows joined to it, and cards or pins showing it, go with it.
-    for (const other of this.resourcesIn(resource.spaceId)) {
+    const joined = this.resourcesIn(resource.spaceId).filter((other) => {
       const link = other.kind === 'arrow' || other.kind === 'embed' ? parse<any>(other.body) : null;
-      if (link && [link.from, link.to, link.resourceId].includes(resourceId))
-        this.run('update resources set deleted = 1 where id = ?', other.id);
-    }
-    this.run('delete from channel_pins where resource_id = ?', resourceId);
+      return link && [link.from, link.to, link.resourceId].includes(resourceId);
+    });
+    await this.sql.transaction(async (tx) => {
+      await tx.run(
+        'update resources set deleted = 1, updated_at = ?, updated_by = ? where id = ?',
+        now(),
+        actorId,
+        resourceId,
+      );
+      for (const other of joined)
+        await tx.run('update resources set deleted = 1 where id = ?', other.id);
+      await tx.run('delete from channel_pins where resource_id = ?', resourceId);
+    });
     this.changed();
   }
   /** One cell of a sheet. Two people editing different cells never overwrite each other. */

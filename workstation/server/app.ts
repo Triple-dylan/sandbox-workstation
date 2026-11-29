@@ -863,7 +863,7 @@ export function createApp(options: AppOptions) {
       segments[2] === 'restore' &&
       method === 'POST'
     )
-      return send(res, 200, store.restoreResource(me.id, segments[1]));
+      return send(res, 200, await store.restoreResource(me.id, segments[1]));
     if (segments[0] === 'resources' && segments[1]) {
       if (segments[2] === 'revisions' && method === 'GET')
         return send(res, 200, store.revisions(me.id, segments[1]));
@@ -896,7 +896,7 @@ export function createApp(options: AppOptions) {
           }),
         );
       if (method === 'DELETE') {
-        store.deleteResource(me.id, segments[1]);
+        await store.deleteResource(me.id, segments[1]);
         return send(res, 200, { ok: true });
       }
     }
