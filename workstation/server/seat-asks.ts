@@ -49,18 +49,18 @@ export class SeatAsks {
     this.store.db.prepare(sql).run(...args);
   }
 
-  allowance(seatId: Id): SeatAllowance {
+  async allowance(seatId: Id): Promise<SeatAllowance> {
     const set = this.all(
       'select tokens_per_day from seat_ask_limits where agent_id = ?',
       seatId,
     )[0];
     const tokensPerDay = set ? Number(set.tokens_per_day) : DEFAULT_SEAT_TOKENS_PER_DAY;
-    const usedToday = this.store.agentUsageToday('person', seatId);
+    const usedToday = await this.store.agentUsageToday('person', seatId);
     return { tokensPerDay, usedToday, leftToday: Math.max(0, tokensPerDay - usedToday) };
   }
 
   /** Its owner sets how many model tokens a day the seat may spend asking Sandbox's agents; 0 stops it. */
-  setAllowance(actorId: Id, seatId: Id, raw: unknown) {
+  async setAllowance(actorId: Id, seatId: Id, raw: unknown) {
     const seat = this.ownedSeat(actorId, seatId);
     const tokens = Math.floor(Number(raw));
     if (!Number.isFinite(tokens) || tokens < 0 || tokens > MAX_SEAT_TOKENS_PER_DAY)
@@ -89,10 +89,10 @@ export class SeatAsks {
   }
 
   /** Checks an ask before it is posted: the agent is askable here and the seat has allowance left. */
-  check(seat: User, chat: Conversation, agentId: unknown) {
+  async check(seat: User, chat: Conversation, agentId: unknown) {
     const agent = this.askable(chat).find((a) => a.id === agentId);
     if (!agent) throw new InputError("Ask one of this workspace's agents, in one of its chats.");
-    const { tokensPerDay, leftToday } = this.allowance(seat.id);
+    const { tokensPerDay, leftToday } = await this.allowance(seat.id);
     if (leftToday <= 0)
       throw new AllowanceUsed(
         tokensPerDay === 0
@@ -143,7 +143,7 @@ export class SeatAsks {
 export class AllowanceUsed extends Error {}
 
 /** `GET` and `POST /api/seats/:id/asks`, for the seat's owner. */
-export function seatAsksApi(
+export async function seatAsksApi(
   asks: SeatAsks,
   me: User,
   method: string,

@@ -18,8 +18,8 @@ import { plainDetail, ProviderBusy, sendWithRetry, type Sleep } from './retry.ts
 type Options = {
   apiKey: string;
   dailyTokenLimit: number;
-  usageToday: () => number;
-  addUsage: (tokens: number) => void;
+  usageToday: () => number | Promise<number>;
+  addUsage: (tokens: number) => void | Promise<void>;
   fetch?: typeof fetch;
   baseUrl?: string;
   /** How to wait between tries when OpenAI is busy; tests pass one that does not really wait. */
@@ -30,7 +30,7 @@ type Options = {
     fetch?: typeof fetch;
     baseUrl?: string;
     /** Records what the fallback used, so its prepaid credit can be watched. */
-    addUsage: (tokens: number, dollars: number) => void;
+    addUsage: (tokens: number, dollars: number) => void | Promise<void>;
   };
 };
 
@@ -109,7 +109,7 @@ export function createOpenAIRuntime(options: Options): AgentRuntime {
     model: AGENT_MODEL,
     ...(fallback ? { fallback: FALLBACK_LABEL } : {}),
     async run(task: AgentTask): Promise<AgentResult> {
-      if (options.usageToday() >= options.dailyTokenLimit)
+      if ((await options.usageToday()) >= options.dailyTokenLimit)
         throw new BudgetExceeded(`Daily token budget of ${options.dailyTokenLimit} reached.`);
       let answer: Answer;
       try {
@@ -123,11 +123,11 @@ export function createOpenAIRuntime(options: Options): AgentRuntime {
             `${error.message} The ${FALLBACK_LABEL} fallback could not answer either: ${second instanceof Error ? second.message : 'unknown error'}`,
           );
         }
-        options.addUsage(answer.result.tokens ?? 0);
-        options.fallback!.addUsage(answer.result.tokens ?? 0, answer.dollars);
+        await options.addUsage(answer.result.tokens ?? 0);
+        await options.fallback!.addUsage(answer.result.tokens ?? 0, answer.dollars);
         return { ...answer.result, runtime: FALLBACK_RUNTIME };
       }
-      options.addUsage(answer.result.tokens ?? 0);
+      await options.addUsage(answer.result.tokens ?? 0);
       return answer.result;
     },
   };
