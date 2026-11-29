@@ -10,7 +10,7 @@ after(async () => {
   for (const app of opened) await app.close();
 });
 
-function setup(runtime: AgentRuntime = scriptedRuntime) {
+async function setup(runtime: AgentRuntime = scriptedRuntime) {
   const app = createApp({ dbPath: ':memory:', staticDir: null, runtime, maintenanceDelayMs: 5 });
   opened.push(app);
   const { store, seats, engine } = app;
@@ -18,7 +18,7 @@ function setup(runtime: AgentRuntime = scriptedRuntime) {
   const maya = store.createHuman('Maya');
   const sam = store.createHuman('Sam');
   const launch = store.createProject(dylan.id, 'Launch');
-  store.addMember(dylan.id, launch.id, maya.id);
+  await store.addMember(dylan.id, launch.id, maya.id);
   const other = store.createProject(sam.id, 'Other');
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: runtime.id, label: runtime.label });
@@ -29,7 +29,7 @@ function setup(runtime: AgentRuntime = scriptedRuntime) {
 }
 
 test('seats: a token is shown once, only its hash is kept, and it stops when revoked or retired', async () => {
-  const { store, seats, dylan, maya } = setup();
+  const { store, seats, dylan, maya } = await setup();
   const { seat, token } = seats.create(dylan.id, { name: 'Claude Code', purpose: 'Codes' });
   assert.equal(seat.agent.role, 'outside');
   assert.equal(seat.agent.ownerId, dylan.id);
@@ -59,7 +59,7 @@ test('seats: a token is shown once, only its hash is kept, and it stops when rev
 });
 
 test('seats: a seat reads what its workspaces share, like a member, and nothing private', async () => {
-  const { store, seats, dylan, maya, sam, launch, other, snap } = setup();
+  const { store, seats, dylan, maya, sam, launch, other, snap } = await setup();
   const { seat } = seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   const codex = seat.agent.id;
   assert.deepEqual(seats.seat(codex).spaceIds, [launch.id]);
@@ -107,7 +107,7 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
 });
 
 test('seats: only the owner brings a seat into spaces they are in; the owner or space owner takes it out', async () => {
-  const { store, seats, dylan, maya, sam, launch, other, snap } = setup();
+  const { store, seats, dylan, maya, sam, launch, other, snap } = await setup();
   const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
   assert.throws(
     () => seats.create(dylan.id, { name: 'X', spaceId: other.id }),
@@ -142,7 +142,7 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
       return scriptedRuntime.run(task);
     },
   };
-  const { store, seats, engine, dylan, maya, launch, general, snap } = setup(counting);
+  const { store, seats, engine, dylan, maya, launch, general, snap } = await setup(counting);
   const grok = seats.create(dylan.id, { name: 'Grok', spaceId: launch.id }).seat.agent;
   assert.ok(store.addressableAgents(maya.id, general).some((a) => a.id === grok.id));
   await store.postMessage(maya.id, {

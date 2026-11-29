@@ -41,8 +41,8 @@ export async function seedExample(store, meId: string) {
   const jon = store.createHuman('Jon (example)');
   const project = store.createProject(meId, 'Relay 2.0 launch (example)');
   const spaceId = project.id;
-  store.addMember(meId, spaceId, maya.id);
-  store.addMember(meId, spaceId, jon.id);
+  await store.addMember(meId, spaceId, maya.id);
+  await store.addMember(meId, spaceId, jon.id);
   const keeper = store.projectAgent(spaceId);
   if (keeper)
     await store.updateAgent(meId, keeper.id, {

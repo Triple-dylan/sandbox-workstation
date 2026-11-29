@@ -524,7 +524,7 @@ export function createApp(options: AppOptions) {
       return send(res, 200, store.createProject(me.id, str('name')));
     }
     if (segments[0] === 'projects' && segments[2] === 'members' && method === 'POST') {
-      store.addMember(me.id, segments[1], str('userId'));
+      await store.addMember(me.id, segments[1], str('userId'));
       return send(res, 200, { ok: true });
     }
     if (
@@ -545,7 +545,7 @@ export function createApp(options: AppOptions) {
     if (segments[0] === 'projects' && segments[1] && !segments[2] && method === 'PATCH')
       return send(res, 200, await store.renameProject(me.id, segments[1], str('name')));
     if (segments[0] === 'projects' && segments[1] && !segments[2] && method === 'DELETE') {
-      store.deleteProject(me.id, segments[1], str('confirm'));
+      await store.deleteProject(me.id, segments[1], str('confirm'));
       return send(res, 200, { ok: true });
     }
     if (path === '/api/channels' && method === 'POST')

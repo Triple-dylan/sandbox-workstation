@@ -827,14 +827,14 @@ export class Store {
     this.changed();
     return this.space(spaceId)!;
   }
-  addMember(actorId: Id, spaceId: Id, userId: Id) {
+  async addMember(actorId: Id, spaceId: Id, userId: Id) {
     const space = this.requireMember(actorId, spaceId);
     if (space.kind !== 'project') throw new InputError('Only projects can be shared.');
     const user = this.user(userId);
     if (!user || user.kind !== 'human') throw new InputError('Unknown person.');
     if (this.closed && !this.memberSpaces(actorId).some((id) => this.isMember(userId, id)))
       throw new InputError('Invite them with a link instead.');
-    this.run(
+    await this.sql.run(
       'insert into members (space_id, user_id, role) values (?, ?, ?) on conflict do nothing',
       spaceId,
       userId,
@@ -894,17 +894,19 @@ export class Store {
    * invite links stop working. Like a deleted page, its rows stay in the database, unreadable,
    * until a purge exists.
    */
-  deleteProject(actorId: Id, spaceId: Id, confirm: string) {
+  async deleteProject(actorId: Id, spaceId: Id, confirm: string) {
     const space = this.ownedProject(actorId, spaceId);
     if (confirm.trim() !== space.name)
       throw new InputError(`Type ${space.name} exactly to delete it.`);
-    this.run('update spaces set deleted_at = ? where id = ?', now(), spaceId);
-    this.run('delete from members where space_id = ?', spaceId);
-    this.run(
-      `update users set retired = 1 where kind = 'agent' and role = 'project' and space_id = ?`,
-      spaceId,
-    );
-    this.run('update invites set revoked = 1 where space_id = ?', spaceId);
+    await this.sql.transaction(async (tx) => {
+      await tx.run('update spaces set deleted_at = ? where id = ?', now(), spaceId);
+      await tx.run('delete from members where space_id = ?', spaceId);
+      await tx.run(
+        `update users set retired = 1 where kind = 'agent' and role = 'project' and space_id = ?`,
+        spaceId,
+      );
+      await tx.run('update invites set revoked = 1 where space_id = ?', spaceId);
+    });
     this.changed();
   }
   projectAgent(spaceId: Id) {

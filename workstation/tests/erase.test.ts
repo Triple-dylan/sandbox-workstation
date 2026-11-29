@@ -11,7 +11,7 @@ after(async () => {
   for (const app of opened) await app.close();
 });
 
-function setup() {
+async function setup() {
   const app = createApp({
     dbPath: ':memory:',
     staticDir: null,
@@ -24,7 +24,7 @@ function setup() {
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const launch = store.createProject(maya.id, 'Launch');
-  store.addMember(maya.id, launch.id, dylan.id);
+  await store.addMember(maya.id, launch.id, dylan.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
   const general = snap(maya.id).conversations.find(
@@ -49,7 +49,7 @@ function holding(db: Db, values: string[]) {
 }
 
 test('delete my data: their own things go, what they shared stays as a deleted person', async () => {
-  const { app, store, dylan, maya, launch, general, snap } = setup();
+  const { app, store, dylan, maya, launch, general, snap } = await setup();
   const personal = store.personalSpace(dylan.id)!;
   const agent = store.personalAgent(dylan.id)!;
   const diary = await store.createResource(dylan.id, {
@@ -139,7 +139,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
 });
 
 test('delete my data: a workspace others are still in must be deleted first; solo ones go with them', async () => {
-  const { store, dylan, maya, launch } = setup();
+  const { store, dylan, maya, launch } = await setup();
   const solo = store.createProject(maya.id, 'Solo');
   const page = await store.createResource(maya.id, {
     spaceId: solo.id,
@@ -147,15 +147,15 @@ test('delete my data: a workspace others are still in must be deleted first; sol
     body: 'Notes',
   });
   const old = store.createProject(maya.id, 'Old');
-  store.addMember(maya.id, old.id, dylan.id);
-  store.deleteProject(maya.id, old.id, 'Old');
+  await store.addMember(maya.id, old.id, dylan.id);
+  await store.deleteProject(maya.id, old.id, 'Old');
   assert.throws(
     () => deleteMyData(store, maya.id, 'Maya'),
     /You started Launch, and others are still in it\. Delete it in People first\./,
   );
   assert.equal(store.user(maya.id)!.name, 'Maya', 'nothing changed');
   assert.ok(store.resource(page.id));
-  store.deleteProject(maya.id, launch.id, 'Launch');
+  await store.deleteProject(maya.id, launch.id, 'Launch');
   deleteMyData(store, maya.id, 'Maya');
   // Every workspace she started goes now, deleted ones without waiting for the purge.
   assert.deepEqual(holding(store.db, [solo.id, old.id, launch.id, page.id]), []);
@@ -163,7 +163,7 @@ test('delete my data: a workspace others are still in must be deleted first; sol
 });
 
 test('delete my data: only a person can ask, only for themselves, from the app', async () => {
-  const { app, store, dylan, maya } = setup();
+  const { app, store, dylan, maya } = await setup();
   const agent = store.personalAgent(dylan.id)!;
   assert.throws(() => deleteMyData(store, agent.id, agent.name), /Unknown person/);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));

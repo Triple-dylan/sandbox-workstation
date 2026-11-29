@@ -8,12 +8,12 @@ import { scopeOf } from '../src/app/scope.ts';
 import { proposalText } from '../src/features/agents/proposal.ts';
 import { inviteFrom } from '../src/app/invite.ts';
 
-function world() {
+async function world() {
   const store = new Store(openDb(':memory:'));
   const dylan = store.createHuman('Dylan');
   const maya = store.createHuman('Maya');
   const project = store.createProject(dylan.id, 'Launch');
-  store.addMember(dylan.id, project.id, maya.id);
+  await store.addMember(dylan.id, project.id, maya.id);
   const snapshot = (userId: string) =>
     store.snapshot(userId, [], { id: 'scripted', label: 'Scripted' });
   return { store, dylan, maya, project, snapshot };
@@ -49,7 +49,7 @@ test('sheet formulas: sums, references, arithmetic, and errors that explain them
 });
 
 test('graph: folders and pages only, filters narrow it, private pages show only to their owner', async () => {
-  const { store, dylan, maya, project, snapshot } = world();
+  const { store, dylan, maya, project, snapshot } = await world();
   const folder = await store.createFolder(dylan.id, { spaceId: project.id, title: 'Vendors' });
   const doc = await store.createResource(dylan.id, {
     spaceId: project.id,
@@ -114,7 +114,7 @@ test('graph: folders and pages only, filters narrow it, private pages show only 
 });
 
 test('the agent bar names what it will look at, from what is on screen', async () => {
-  const { store, dylan, project, snapshot } = world();
+  const { store, dylan, project, snapshot } = await world();
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'doc',
