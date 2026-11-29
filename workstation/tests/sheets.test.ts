@@ -243,9 +243,9 @@ test('connectors: link a Google Sheet, edits go out, its changes come in, and on
     ['Launch budget · Budget', 'Launch budget · Notes'],
   );
   assert.equal(fake.refreshes(), 1, 'an expired sign-in is refreshed, not asked for again');
-  const page = () => app.store.resource(made[0].id)!;
-  assert.deepEqual(readSheet(page().body).rows[2], ['Total', '=SUM(B2:B2)']);
-  assert.equal(readSheet(page().body).link!.tab, 'Budget');
+  const page = async () => (await app.store.resource(made[0].id))!;
+  assert.deepEqual(readSheet((await page()).body).rows[2], ['Total', '=SUM(B2:B2)']);
+  assert.equal(readSheet((await page()).body).link!.tab, 'Budget');
 
   // An edit here goes out to the original.
   await post(`/resources/${made[0].id}/cells`, { edits: [{ row: 1, col: 1, value: '3400' }] });
@@ -257,7 +257,7 @@ test('connectors: link a Google Sheet, edits go out, its changes come in, and on
   fake.book.Budget.splice(2, 0, ['Travel', '800']);
   fake.book.Budget[3] = ['Total', '=SUM(B2:B3)'];
   await post(`/resources/${made[0].id}/sync`, {});
-  assert.deepEqual(readSheet(page().body).rows.slice(1), [
+  assert.deepEqual(readSheet((await page()).body).rows.slice(1), [
     ['Venue', '3400'],
     ['Travel', '800'],
     ['Total', '=SUM(B2:B3)'],
@@ -279,7 +279,7 @@ test('connectors: link a Google Sheet, edits go out, its changes come in, and on
       body: JSON.stringify({ rows: [['a']], link }),
     })
   ).json();
-  assert.equal(readSheet(app.store.resource(sneaky.id)!.body).link, undefined);
+  assert.equal(readSheet((await app.store.resource(sneaky.id))!.body).link, undefined);
   await fetch(`${base}/api/resources/${made[0].id}`, {
     method: 'PATCH',
     headers: { ...h, cookie },
@@ -287,7 +287,7 @@ test('connectors: link a Google Sheet, edits go out, its changes come in, and on
       body: JSON.stringify({ rows: [['x']], link: { ...link, fileId: 'other' } }),
     }),
   });
-  assert.equal(readSheet(page().body).link!.fileId, 'book1', 'the page keeps its own link');
+  assert.equal(readSheet((await page()).body).link!.fileId, 'book1', 'the page keeps its own link');
 
   // Layout: formats, widths and the frozen header are kept apart from the cells.
   await post(`/resources/${made[0].id}/layout`, {
@@ -295,7 +295,7 @@ test('connectors: link a Google Sheet, edits go out, its changes come in, and on
     widths: { 0: 200 },
     freeze: 1,
   });
-  const body = readSheet(page().body);
+  const body = readSheet((await page()).body);
   assert.deepEqual(body.formats, { 1: 'currency' });
   assert.deepEqual(body.widths, { 0: 200 });
   assert.equal(body.freeze, 1);

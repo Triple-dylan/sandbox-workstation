@@ -480,7 +480,7 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/api/cursor' && method === 'POST') {
       // Where someone is on a page, passed straight to the others who can open it. Nothing is stored.
-      const page = store.resource(str('resourceId'));
+      const page = await store.resource(str('resourceId'));
       const n = (key: string) =>
         Math.max(0, Math.min(1_000_000, Math.round(Number(input[key]) || 0)));
       const kind = str('kind') || 'point';
@@ -665,7 +665,7 @@ export function createApp(options: AppOptions) {
             ),
       );
     if (segments[0] === 'collab' && segments[1]) {
-      const page = store.resource(segments[1]);
+      const page = await store.resource(segments[1]);
       if (!page || page.kind !== 'doc' || !(await store.canReadResource(me.id, page)))
         throw new AccessError('Not available.');
       if (method === 'GET') {
@@ -687,7 +687,7 @@ export function createApp(options: AppOptions) {
       }
     }
     if (segments[0] === 'browser' && segments[1]) {
-      const page = store.resource(segments[1]);
+      const page = await store.resource(segments[1]);
       if (!page || page.kind !== 'browser' || !(await store.canReadResource(me.id, page)))
         throw new AccessError('Not available.');
       if (segments[2] === 'stream' && method === 'GET') {
@@ -725,7 +725,7 @@ export function createApp(options: AppOptions) {
         }),
       );
     if (segments[0] === 'resources' && segments[1] && segments[2] === 'sync' && method === 'POST') {
-      const page = store.resource(segments[1]);
+      const page = await store.resource(segments[1]);
       if (!page || !(await store.canReadResource(me.id, page)))
         throw new AccessError('Not available.');
       await connectors.pull(page.id);
@@ -889,7 +889,7 @@ export function createApp(options: AppOptions) {
         typeof input.body === 'string' &&
         !collab.acceptsSave(segments[1], str('epoch'), input.body)
       )
-        return send(res, 200, store.resource(segments[1]));
+        return send(res, 200, await store.resource(segments[1]));
       if (method === 'PATCH')
         return send(
           res,
@@ -897,8 +897,9 @@ export function createApp(options: AppOptions) {
           await store.updateResource(me.id, segments[1], {
             ...(typeof input.title === 'string' ? { title: input.title } : {}),
             // A browser page's contents are only ever what its browser shows.
-            ...(typeof input.body === 'string' && store.resource(segments[1])?.kind !== 'browser'
-              ? { body: ownLink(input.body, store.resource(segments[1])?.body ?? null) }
+            ...(typeof input.body === 'string' &&
+            (await store.resource(segments[1]))?.kind !== 'browser'
+              ? { body: ownLink(input.body, (await store.resource(segments[1]))?.body ?? null) }
               : {}),
             ...('placement' in input ? { placement: placement(input.placement) } : {}),
             ...('style' in input ? { style: str('style') || null } : {}),

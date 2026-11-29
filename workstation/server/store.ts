@@ -744,7 +744,7 @@ export class Store {
     if (!(await this.isMember(userId, resource.spaceId, sql))) return false;
     if ((CANVAS_KINDS as readonly string[]).includes(resource.kind)) {
       // A piece on a canvas is seen by whoever can open the canvas, unless the piece itself is private.
-      const canvas = resource.parentId ? this.resource(resource.parentId) : null;
+      const canvas = resource.parentId ? await this.resource(resource.parentId, sql) : null;
       if (!canvas || canvas.kind !== 'canvas' || !(await this.canReadResource(userId, canvas, sql)))
         return false;
       return (
@@ -766,7 +766,7 @@ export class Store {
   }
   /** The owner opens a private page to one more person or agent in the same space, or closes it again. */
   async setGrant(actorId: Id, resourceId: Id, userId: Id, on: boolean) {
-    const resource = this.resource(resourceId);
+    const resource = await this.resource(resourceId);
     if (!resource || resource.ownerId !== actorId)
       throw new AccessError('Only the owner can do this.');
     const who = await this.user(userId);
@@ -790,7 +790,7 @@ export class Store {
     const who = await this.principal(userId);
     if (conversation.kind === 'channel') return await this.isMember(userId, conversation.spaceId);
     if (conversation.kind === 'discussion') {
-      const resource = conversation.resourceId && this.resource(conversation.resourceId);
+      const resource = conversation.resourceId && (await this.resource(conversation.resourceId));
       return !!resource && (await this.canReadResource(userId, resource));
     }
     return (
@@ -1208,9 +1208,23 @@ export class Store {
 
   // ---------- resources ----------
 
-  resource(resourceId: Id) {
-    const row = this.get('select * from resources where id = ? and deleted = 0', resourceId);
+  async resource(resourceId: Id, sql: Sql = this.sql) {
+    const row = await sql.get('select * from resources where id = ? and deleted = 0', resourceId);
     return row ? toResource(row) : null;
+  }
+  /** These pages, in the order given, leaving out any that are gone. */
+  async resourcesById(resourceIds: Id[], sql: Sql = this.sql) {
+    if (!resourceIds.length) return [];
+    const each = oneOf(sql.dialect);
+    const found = new Map(
+      (
+        await sql.all(
+          `select * from resources where id in ${each} and deleted = 0`,
+          list(sql.dialect, resourceIds),
+        )
+      ).map((row) => [row.id as Id, toResource(row)]),
+    );
+    return resourceIds.flatMap((id) => found.get(id) ?? []);
   }
   async resourcesIn(spaceId: Id) {
     return (
@@ -1243,7 +1257,7 @@ export class Store {
       resourceId,
     );
     this.changed();
-    return this.resource(resourceId)!;
+    return (await this.resource(resourceId))!;
   }
   /** The rows a new page is saved as: the page and its first revision. */
   private resourceRows(actorId: Id, input: NewResource) {
@@ -1283,7 +1297,7 @@ export class Store {
   private insertResource(actorId: Id, input: NewResource) {
     const { resourceId, rows } = this.resourceRows(actorId, input);
     for (const [query, ...args] of rows) this.run(query, ...args);
-    return this.resource(resourceId)!;
+    return toResource(this.get('select * from resources where id = ?', resourceId)!);
   }
   /** A new page, saved in the transaction `tx`. */
   private async addResource(tx: Sql, actorId: Id, input: NewResource) {
@@ -1315,7 +1329,7 @@ export class Store {
       throw new InputError('Unknown kind of item.');
     if (input.parentId) {
       // Pages go in folders; canvas pieces go on a canvas.
-      const parent = this.resource(input.parentId);
+      const parent = await this.resource(input.parentId);
       const wanted = isPage(input.kind) ? 'folder' : 'canvas';
       if (
         !parent ||
@@ -1400,7 +1414,7 @@ export class Store {
       body = json({ conversationId: chat.id })!;
       title = `#${chat.title}`;
     } else if (input.kind === 'embed') {
-      const target = this.resource(parse<{ resourceId?: string }>(body)?.resourceId ?? '');
+      const target = await this.resource(parse<{ resourceId?: string }>(body)?.resourceId ?? '');
       if (
         !target ||
         target.spaceId !== space.id ||
@@ -1414,8 +1428,8 @@ export class Store {
       if (target.visibility === 'private') visibility = 'private';
     } else if (input.kind === 'arrow') {
       const ends = parse<{ from?: string; to?: string }>(body);
-      const from = this.resource(ends?.from ?? '');
-      const to = this.resource(ends?.to ?? '');
+      const from = await this.resource(ends?.from ?? '');
+      const to = await this.resource(ends?.to ?? '');
       if (!from || !to || from.parentId !== input.parentId || to.parentId !== input.parentId)
         throw new InputError('An arrow joins two things on the same canvas.');
       body = json({ from: from.id, to: to.id })!;
@@ -1443,14 +1457,14 @@ export class Store {
       if (style) await tx.run('update resources set style = ? where id = ?', style, resourceId);
       return resourceId;
     });
-    const resource = this.resource(resourceId)!;
+    const resource = (await this.resource(resourceId))!;
     this.changed({ type: 'resource', resource, actorId });
     return resource;
   }
   async createFolder(actorId: Id, input: { spaceId: Id; title: string; parentId?: Id | null }) {
     const space = await this.requireMember(actorId, input.spaceId);
     if (input.parentId) {
-      const parent = this.resource(input.parentId);
+      const parent = await this.resource(input.parentId);
       if (!parent || parent.spaceId !== space.id || parent.kind !== 'folder')
         throw new InputError('Unknown folder.');
     }
@@ -1468,7 +1482,7 @@ export class Store {
         parentId: input.parentId ?? null,
       }),
     );
-    const resource = this.resource(resourceId)!;
+    const resource = (await this.resource(resourceId))!;
     this.changed({ type: 'resource', resource, actorId });
     return resource;
   }
@@ -1528,7 +1542,7 @@ export class Store {
         visibility: patch.visibility ?? resource.visibility,
       };
       if (patch.parentId !== undefined && isPage(resource.kind)) {
-        const into = patch.parentId ? this.resource(patch.parentId) : null;
+        const into = patch.parentId ? await this.resource(patch.parentId, tx) : null;
         if (
           patch.parentId &&
           (!into || into.kind !== 'folder' || into.spaceId !== resource.spaceId)
@@ -1598,13 +1612,13 @@ export class Store {
       }
       return false;
     });
-    const updated = this.resource(resourceId)!;
+    const updated = (await this.resource(resourceId))!;
     if (folder) this.changed();
     else this.changed({ type: 'resource', resource: updated, actorId });
     return updated;
   }
   async deleteResource(actorId: Id, resourceId: Id) {
-    const resource = this.resource(resourceId);
+    const resource = await this.resource(resourceId);
     if (!resource || !(await this.canReadResource(actorId, resource)))
       throw new AccessError('Not available.');
     if (resource.role) throw new InputError('Project structure cannot be removed.');
@@ -1636,7 +1650,7 @@ export class Store {
     resourceId: Id,
     edits: { row: number; col: number; value: string }[],
   ) {
-    const sheet = this.resource(resourceId);
+    const sheet = await this.resource(resourceId);
     if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
       throw new AccessError('Not available.');
     if (!Array.isArray(edits) || !edits.length || edits.length > MAX_ROWS * MAX_COLS)
@@ -1661,7 +1675,7 @@ export class Store {
       for (const e of edits) rows[e.row][e.col] = String(e.value ?? '').slice(0, 2000);
       return { body: json({ ...body, rows })! };
     });
-    this.syncOut?.(resourceId, edits);
+    this.syncOut?.(saved, edits);
     return saved;
   }
   /** How a sheet is shown: number formats and widths per column, and the rows kept in view. */
@@ -1670,7 +1684,7 @@ export class Store {
     resourceId: Id,
     layout: { formats?: unknown; widths?: unknown; freeze?: unknown; filter?: unknown },
   ) {
-    const sheet = this.resource(resourceId);
+    const sheet = await this.resource(resourceId);
     if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
       throw new AccessError('Not available.');
     return this.writeResource(actorId, resourceId, (current) => {
@@ -1720,7 +1734,7 @@ export class Store {
    * the other side's. Not pushed back, since it came from there.
    */
   async replaceLinkedSheet(resourceId: Id, rows: string[][] | null, link: SheetLink) {
-    const sheet = this.resource(resourceId);
+    const sheet = await this.resource(resourceId);
     if (!sheet || sheet.kind !== 'sheet') return;
     const body = readSheet(sheet.body);
     if (rows && JSON.stringify(rows) !== JSON.stringify(body.rows)) {
@@ -1849,9 +1863,9 @@ export class Store {
     this.changed();
   }
   /** Set by the connector module: pushes a linked sheet's changed cells to Excel or Google Sheets. */
-  syncOut?: (resourceId: Id, edits: { row: number; col: number; value: string }[]) => void;
+  syncOut?: (sheet: Resource, edits: { row: number; col: number; value: string }[]) => void;
   async revisions(actorId: Id, resourceId: Id) {
-    const resource = this.resource(resourceId);
+    const resource = await this.resource(resourceId);
     if (!resource || !(await this.canReadResource(actorId, resource)))
       throw new AccessError('Not available.');
     const rows = await this.sql.all(
@@ -1931,7 +1945,7 @@ export class Store {
   /** Pins a page along the top of a channel, or takes it down. */
   async setPin(actorId: Id, conversationId: Id, resourceId: Id, on: boolean) {
     const conversation = await this.conversation(conversationId);
-    const resource = this.resource(resourceId);
+    const resource = await this.resource(resourceId);
     if (!conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     if (
@@ -2071,7 +2085,7 @@ export class Store {
   }
   /** A page's discussion: the one there already is, or a new one. */
   async openDiscussion(actorId: Id, resourceId: Id) {
-    const resource = this.resource(resourceId);
+    const resource = await this.resource(resourceId);
     if (!resource || !(await this.canReadResource(actorId, resource)))
       throw new AccessError('Not available.');
     const opened = await this.sql.transaction(async (tx) => {
@@ -2176,7 +2190,7 @@ export class Store {
     if (!conversation || (!extra.relay && !(await this.canReadConversation(actorId, conversation))))
       throw new AccessError('Not available.');
     if (request.embed) {
-      const piece = this.resource(request.embed.resourceId);
+      const piece = await this.resource(request.embed.resourceId);
       if (!piece || !(await this.canReadResource(actorId, piece)))
         throw new AccessError('Not available.');
       if (piece.visibility === 'private' && conversation.kind !== 'agent-private')
@@ -2199,7 +2213,7 @@ export class Store {
     if (delegated && !request.addressedTo && conversation.kind !== 'agent-private')
       throw new InputError('Choose an agent to delegate to.');
     if (request.anchor) {
-      const resource = this.resource(request.anchor.resourceId);
+      const resource = await this.resource(request.anchor.resourceId);
       if (!resource || !(await this.canReadResource(actorId, resource)))
         throw new AccessError('Not available.');
       if (
@@ -2232,7 +2246,7 @@ export class Store {
       sharedSources = await keep(
         parse<Id[]>(original.sources as string | null) ?? [],
         async (sourceId) => {
-          const source = this.resource(sourceId);
+          const source = await this.resource(sourceId);
           return (
             !!source &&
             (await this.canReadResource(actorId, source)) &&
@@ -2623,7 +2637,7 @@ export class Store {
   /** An agent looks after a page, saying something in its feed when the rule is met. */
   async setWatch(actorId: Id, agentId: Id, resourceId: Id, rule: string) {
     const agent = await this.user(agentId);
-    const page = this.resource(resourceId);
+    const page = await this.resource(resourceId);
     if (
       !agent ||
       agent.kind !== 'agent' ||
@@ -2683,7 +2697,7 @@ export class Store {
       throw new AccessError('Not available.');
     if (approval.status !== 'approved' || !approval.proposal.undo)
       throw new InputError('This change cannot be undone here.');
-    const page = this.resource(approval.proposal.resourceId ?? '');
+    const page = await this.resource(approval.proposal.resourceId ?? '');
     if (!page || !(await this.canReadResource(actorId, page)))
       throw new AccessError('Not available.');
     if (approval.proposal.kind === 'edit-cells') {
@@ -2791,7 +2805,7 @@ export class Store {
       const author = personal ? actorId : approval.agentId;
       const title = approval.proposal.title.slice(0, 120) || 'Untitled';
       const visibility = space.kind === 'personal' || personal ? 'private' : 'space';
-      const canvas = this.resource(approval.proposal.resourceId ?? '');
+      const canvas = await this.resource(approval.proposal.resourceId ?? '');
       // On a canvas, a card for the new page goes under what is there.
       const below =
         canvas?.kind === 'canvas'
@@ -2821,7 +2835,7 @@ export class Store {
       });
     }
     if (decision === 'approved' && approval.proposal.kind === 'edit-doc') {
-      const page = this.resource(approval.proposal.resourceId ?? '');
+      const page = await this.resource(approval.proposal.resourceId ?? '');
       if (!page || !(await this.canReadResource(actorId, page)))
         throw new AccessError('Not available.');
       if (!approval.proposal.title || !page.body.includes(approval.proposal.title))
@@ -2838,7 +2852,7 @@ export class Store {
       resultResourceId = page.id;
     }
     if (decision === 'approved' && approval.proposal.kind === 'edit-cells') {
-      const sheet = this.resource(approval.proposal.resourceId ?? '');
+      const sheet = await this.resource(approval.proposal.resourceId ?? '');
       if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
         throw new AccessError('Not available.');
       const edits = cellEdits(approval.proposal.body);
@@ -2860,7 +2874,7 @@ export class Store {
     }
     if (decision === 'approved' && approval.proposal.kind === 'sheet-ops') {
       // Worked out again on the sheet as it is now, so it is right even if cells changed since.
-      const sheet = this.resource(approval.proposal.resourceId ?? '');
+      const sheet = await this.resource(approval.proposal.resourceId ?? '');
       if (!sheet || sheet.kind !== 'sheet' || !(await this.canReadResource(actorId, sheet)))
         throw new AccessError('Not available.');
       const op = readOp(approval.proposal.body, null);

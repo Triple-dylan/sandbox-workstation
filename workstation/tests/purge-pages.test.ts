@@ -137,7 +137,10 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
   await store.deleteResource(dylan.id, b.id);
   ago(store.db, [b.id, arrow.id], PURGE_AFTER_DAYS + 1);
   assert.deepEqual((await purgeDeletedPages(store.sql)).sort(), [arrow.id, b.id].sort());
-  assert.ok(store.resource(a.id) && store.resource(canvas.id), 'the rest of the canvas stays');
+  assert.ok(
+    (await store.resource(a.id)) && (await store.resource(canvas.id)),
+    'the rest of the canvas stays',
+  );
 
   // A deleted folder that still has a live page in it is kept until that page is gone too.
   const folder = await store.createFolder(dylan.id, { spaceId: launch.id, title: 'Vendors' });

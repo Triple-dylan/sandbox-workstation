@@ -196,7 +196,7 @@ export class SharedBrowsers {
   private async room(resourceId: Id): Promise<Room> {
     const existing = this.rooms.get(resourceId);
     if (existing) return existing;
-    const resource = this.store.resource(resourceId);
+    const resource = await this.store.resource(resourceId);
     if (!resource || resource.kind !== 'browser') throw new InputError('Not a browser page.');
     const ws = await this.workspace(resource.spaceId);
     const again = this.rooms.get(resourceId);
@@ -307,7 +307,7 @@ export class SharedBrowsers {
       ? await active.page.evaluate(() => document.body?.innerText ?? '').catch(() => '')
       : '';
     const body: BrowserBody = {
-      engine: this.engine(room),
+      engine: await this.engine(room),
       tabs: tabs.filter((t) => t.url && t.url !== 'about:blank'),
       active: Math.max(
         0,
@@ -349,7 +349,7 @@ export class SharedBrowsers {
       room.pointers.set(userId, { x: clamp(input.x), y: clamp(input.y), at: now });
     // Which search engine to use is the page's setting, not driving.
     if (input.t === 'engine') {
-      const resource = this.store.resource(room.resourceId);
+      const resource = await this.store.resource(room.resourceId);
       if (resource && input.engine in SEARCH_ENGINES)
         await this.store.setBrowserBody(room.resourceId, {
           ...readBrowser(resource.body),
@@ -405,7 +405,7 @@ export class SharedBrowsers {
         await page?.keyboard.insertText(String(input.text).slice(0, 5000));
         break;
       case 'go':
-        await page?.goto(addressFor(input.url, this.engine(room))).catch(() => {});
+        await page?.goto(addressFor(input.url, await this.engine(room))).catch(() => {});
         break;
       case 'back':
         await page?.goBack().catch(() => {});
@@ -421,7 +421,7 @@ export class SharedBrowsers {
         const ws = await this.workspace(room.spaceId);
         const fresh = this.track(room, await ws.context.newPage());
         await this.show(room, fresh.id);
-        void fresh.page.goto(addressFor(input.url ?? '', this.engine(room))).catch(() => {});
+        void fresh.page.goto(addressFor(input.url ?? '', await this.engine(room))).catch(() => {});
         break;
       }
       case 'showTab':
@@ -441,8 +441,8 @@ export class SharedBrowsers {
   }
 
   /** The search engine this page uses: Google unless the team chose another. */
-  private engine(room: Room): SearchEngine {
-    return readBrowser(this.store.resource(room.resourceId)?.body ?? '').engine ?? 'google';
+  private async engine(room: Room): Promise<SearchEngine> {
+    return readBrowser((await this.store.resource(room.resourceId))?.body ?? '').engine ?? 'google';
   }
 
   private async close(resourceId: Id) {

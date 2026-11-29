@@ -106,7 +106,7 @@ export class Collab {
     room.viewers.set(res, client);
     // Whoever fills it gets the page's text as it is now, not their own copy, which may be behind
     // (an accepted suggestion arrives here before it reaches everyone's screen).
-    const body = seed ? (this.store.resource(resourceId)?.body ?? '') : undefined;
+    const body = seed ? ((await this.store.resource(resourceId))?.body ?? '') : undefined;
     res.write(
       `data: ${JSON.stringify({ t: 'init', state: b64(Y.encodeStateAsUpdate(room.doc)), seed, body, epoch: room.epoch })}\n\n`,
     );

@@ -203,7 +203,11 @@ test('mcp: page changes are suggestions a person accepts', async () => {
     replace: 'Thursday',
     note: 'The venue moved us a day earlier.',
   });
-  assert.equal(store.resource(plan.id)!.body, '# Plan\n\nShip on Friday.', 'nothing changes yet');
+  assert.equal(
+    (await store.resource(plan.id))!.body,
+    '# Plan\n\nShip on Friday.',
+    'nothing changes yet',
+  );
   const approval = (await store.approval(edit.data.suggestionId))!;
   assert.equal(approval.agentId, seat.agent.id);
   const card = (await store.messages(edit.data.chatId)).find((m) => m.approvalId === approval.id)!;
@@ -214,7 +218,7 @@ test('mcp: page changes are suggestions a person accepts', async () => {
     'waiting',
   );
   await store.decideApproval(maya.id, approval.id, 'approved');
-  assert.equal(store.resource(plan.id)!.body, '# Plan\n\nShip on Thursday.');
+  assert.equal((await store.resource(plan.id))!.body, '# Plan\n\nShip on Thursday.');
   const status = (await call('suggestion_status', { suggestion_id: approval.id })).data;
   assert.equal(status.status, 'approved');
   assert.equal(status.decidedBy, 'Maya');
@@ -226,8 +230,8 @@ test('mcp: page changes are suggestions a person accepts', async () => {
   });
   await store.decideApproval(maya.id, page.data.suggestionId, 'approved');
   const made = (await call('suggestion_status', { suggestion_id: page.data.suggestionId })).data;
-  assert.equal(store.resource(made.pageId)!.title, 'Notes from Codex');
-  assert.equal(store.resource(made.pageId)!.visibility, 'space');
+  assert.equal((await store.resource(made.pageId))!.title, 'Notes from Codex');
+  assert.equal((await store.resource(made.pageId))!.visibility, 'space');
 
   const sheet = await store.createResource(maya.id, {
     spaceId: launch.id,
@@ -238,7 +242,7 @@ test('mcp: page changes are suggestions a person accepts', async () => {
   assert.ok((await call('suggest_cells', { page_id: sheet.id, changes: 'nonsense' })).isError);
   const cells = await call('suggest_cells', { page_id: sheet.id, changes: 'B2 = 300' });
   await store.decideApproval(maya.id, cells.data.suggestionId, 'approved');
-  assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[1][1], '300');
+  assert.equal(JSON.parse((await store.resource(sheet.id))!.body).rows[1][1], '300');
 });
 
 test('mcp: a seat at work shows on the page it says, and stops when done', async () => {
@@ -373,7 +377,7 @@ test('mcp: a seat comments on pages it can read, pinned to text, and resolves th
     ],
   );
   // Comments change nothing on the page, and a private page stays out of reach.
-  assert.equal(store.resource(plan.id)!.body, '# Launch plan\n\nShip on **Friday**.');
+  assert.equal((await store.resource(plan.id))!.body, '# Launch plan\n\nShip on **Friday**.');
   assert.ok((await call('comment_on_page', { page_id: secret.id, text: 'x' })).isError);
   assert.ok((await call('list_comments', { page_id: secret.id })).isError);
   // Its owner sees the comments in What it did.
