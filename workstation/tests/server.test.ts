@@ -221,7 +221,7 @@ test('situation 5: delegating ongoing work creates an assignment that keeps cont
   assert.doesNotMatch(orientation.body, /Travel|\| A \|/);
   assert.doesNotMatch(orientation.body, /project/i);
   assert.equal(orientation.updatedBy, agent.id);
-  store.stopAssignment(dylan.id, assignment.id);
+  await store.stopAssignment(dylan.id, assignment.id);
   assert.equal(snap(dylan.id).assignments[0].active, false);
   await app.close();
 });
@@ -1731,29 +1731,29 @@ test('routines: who can set them up, where they answer, and each runs once when 
   const myChat = snap(dylan.id).conversations.find((c) => c.kind === 'agent-private')!;
   const base = { cadence: 'daily', time: '09:00', tzOffset: 0 };
   // Your own agent: only you, and it answers in your conversation with it.
-  assert.throws(
-    () => store.createRoutine(maya.id, { ...base, agentId: mine.id, instruction: 'x' }),
+  await assert.rejects(
+    async () => store.createRoutine(maya.id, { ...base, agentId: mine.id, instruction: 'x' }),
     /Not available/,
   );
-  const personal = store.createRoutine(dylan.id, {
+  const personal = await store.createRoutine(dylan.id, {
     ...base,
     agentId: mine.id,
     instruction: 'Summarise my week',
   });
   assert.equal(personal.conversationId, myChat.id);
   // A workspace agent: members only, posting in a channel of that workspace (#general by default).
-  assert.throws(
-    () => store.createRoutine(sam.id, { ...base, agentId: agent.id, instruction: 'x' }),
+  await assert.rejects(
+    async () => store.createRoutine(sam.id, { ...base, agentId: agent.id, instruction: 'x' }),
     /Not available/,
   );
-  const shared = store.createRoutine(maya.id, {
+  const shared = await store.createRoutine(maya.id, {
     ...base,
     agentId: agent.id,
     instruction: 'Post what changed',
   });
   assert.equal(shared.conversationId, general.id);
-  assert.throws(
-    () =>
+  await assert.rejects(
+    async () =>
       store.createRoutine(dylan.id, {
         ...base,
         agentId: agent.id,
@@ -1778,7 +1778,7 @@ test('routines: who can set them up, where they answer, and each runs once when 
   );
   // Set up just now: tomorrow at 9:00 is due for both, once.
   asked.length = 0;
-  engine.runDueRoutines(tomorrow9);
+  await engine.runDueRoutines(tomorrow9);
   await engine.idle();
   assert.deepEqual(asked.map((t) => t.request).sort(), ['Post what changed', 'Summarise my week']);
   assert.ok(
@@ -1786,12 +1786,25 @@ test('routines: who can set them up, where they answer, and each runs once when 
       (m) => m.conversationId === general.id && m.text === 'Done: Post what changed',
     ),
   );
-  // Not again until the next day.
-  engine.runDueRoutines(new Date(tomorrow9.getTime() + 60_000));
+  // Not again until the next day, even when two checks (or two servers) look at once.
+  const later = new Date(tomorrow9.getTime() + 60_000);
+  await Promise.all([engine.runDueRoutines(later), engine.runDueRoutines(later)]);
   await engine.idle();
   assert.equal(asked.length, 2);
+  // The day after, two checks at the same moment still run each routine once.
+  const routineJobs = () =>
+    Number(
+      store.db
+        .prepare(`select count(*) as n from jobs where request in (?, ?)`)
+        .get('Post what changed', 'Summarise my week')!.n,
+    );
+  assert.equal(routineJobs(), 2);
+  const dayAfter = new Date(tomorrow9.getTime() + 24 * 3_600_000);
+  await Promise.all([engine.runDueRoutines(dayAfter), engine.runDueRoutines(dayAfter)]);
+  await engine.idle();
+  assert.equal(routineJobs(), 4);
   // Deleting stops it.
-  store.deleteRoutine(maya.id, shared.id);
+  await store.deleteRoutine(maya.id, shared.id);
   assert.equal(snap(dylan.id).routines.length, 1);
   void project;
 });

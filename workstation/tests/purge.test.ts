@@ -65,7 +65,7 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
   await store.setWatch(dylan.id, agent.id, page.id, 'when it changes');
   store.createGoal(dylan.id, { spaceId, title: 'Launch' });
   await store.invite(dylan.id, spaceId);
-  store.createRoutine(dylan.id, {
+  await store.createRoutine(dylan.id, {
     agentId: agent.id,
     instruction: 'Sum up the week',
     cadence: 'weekly',

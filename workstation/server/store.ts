@@ -2084,19 +2084,19 @@ export class Store {
   async touchAssignment(assignmentId: Id) {
     await this.sql.run('update assignments set last_run_at = ? where id = ?', now(), assignmentId);
   }
-  stopAssignment(actorId: Id, assignmentId: Id) {
+  async stopAssignment(actorId: Id, assignmentId: Id) {
     const assignment = this.assignment(assignmentId);
     const conversation = assignment && this.conversation(assignment.conversationId);
     if (!assignment || !conversation || !this.canReadConversation(actorId, conversation))
       throw new AccessError('Not available.');
-    this.run('update assignments set active = 0 where id = ?', assignmentId);
+    await this.sql.run('update assignments set active = 0 where id = ?', assignmentId);
     this.changed();
   }
   /**
    * A job an agent does on a schedule. Your own agent answers in your conversation with it; a
    * workspace agent posts in the channel chosen, which the person setting it up must be able to read.
    */
-  createRoutine(
+  async createRoutine(
     actorId: Id,
     input: {
       agentId: Id;
@@ -2124,7 +2124,7 @@ export class Store {
     if (agent.role === 'personal') {
       if (this.principal(agent.id) !== actorId) throw new AccessError('Not available.');
       conversation =
-        this.all(`select * from conversations where kind = 'agent-private'`)
+        (await this.sql.all(`select id from conversations where kind = 'agent-private'`))
           .map((r) => this.conversation(r.id)!)
           .find((c) => c.participantIds.includes(agent.id)) ?? null;
     } else {
@@ -2132,9 +2132,11 @@ export class Store {
         throw new AccessError('Not available.');
       conversation = input.conversationId
         ? this.conversation(input.conversationId)
-        : (this.all(
-            `select id from conversations where kind = 'channel' and space_id = ? order by created_at`,
-            agent.spaceId,
+        : ((
+            await this.sql.all(
+              `select id from conversations where kind = 'channel' and space_id = ? order by created_at`,
+              agent.spaceId,
+            )
           ).map((r) => this.conversation(r.id)!)[0] ?? null);
       if (
         conversation &&
@@ -2145,8 +2147,8 @@ export class Store {
     if (!conversation || !this.canReadConversation(actorId, conversation))
       throw new AccessError('Not available.');
     const routineId = id();
-    this.run(
-      'insert into routines values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?)',
+    await this.sql.run(
+      'insert into routines (id, agent_id, space_id, conversation_id, instruction, cadence, weekday, time, tz_offset, created_by, last_run_at, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?)',
       routineId,
       agent.id,
       conversation.spaceId,
@@ -2160,29 +2162,43 @@ export class Store {
       now(),
     );
     this.changed();
-    return toRoutine(this.get('select * from routines where id = ?', routineId)!);
+    return toRoutine((await this.sql.get('select * from routines where id = ?', routineId))!);
   }
-  deleteRoutine(actorId: Id, routineId: Id) {
-    const row = this.get('select * from routines where id = ?', routineId);
+  async deleteRoutine(actorId: Id, routineId: Id) {
+    const row = await this.sql.get('select * from routines where id = ?', routineId);
     const conversation = row && this.conversation(row.conversation_id);
     if (!row || !conversation || !this.canReadConversation(actorId, conversation))
       throw new AccessError('Not available.');
-    this.run('delete from routines where id = ?', routineId);
+    await this.sql.run('delete from routines where id = ?', routineId);
     this.changed();
   }
   /** Routines whose time has come since they last ran (or since they were set up). */
-  dueRoutines(at: Date) {
-    return this.all('select * from routines')
-      .map(toRoutine)
-      .filter((r) => {
-        const due = lastOccurrence(r, at);
-        if (!due) return false;
-        const since = Date.parse(r.lastRunAt ?? r.createdAt);
-        return due.getTime() > since && !this.user(r.agentId)?.retired;
-      });
+  async dueRoutines(at: Date) {
+    return (await this.sql.all('select * from routines')).map(toRoutine).filter((r) => {
+      const due = lastOccurrence(r, at);
+      if (!due) return false;
+      const since = Date.parse(r.lastRunAt ?? r.createdAt);
+      return due.getTime() > since && !this.user(r.agentId)?.retired;
+    });
   }
-  touchRoutine(routineId: Id, at: Date) {
-    this.run('update routines set last_run_at = ? where id = ?', at.toISOString(), routineId);
+  /**
+   * Marks a due routine as run. False when another check (or another server) got there first, so
+   * each occurrence runs once.
+   */
+  async claimRoutine(routine: Routine, at: Date) {
+    const { changes } = routine.lastRunAt
+      ? await this.sql.run(
+          'update routines set last_run_at = ? where id = ? and last_run_at = ?',
+          at.toISOString(),
+          routine.id,
+          routine.lastRunAt,
+        )
+      : await this.sql.run(
+          'update routines set last_run_at = ? where id = ? and last_run_at is null',
+          at.toISOString(),
+          routine.id,
+        );
+    return changes === 1;
   }
   async createApproval(job: Job, proposal: Proposal) {
     const approvalId = id();
