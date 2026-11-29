@@ -62,11 +62,7 @@ export class Mcp {
     this.store = store;
     this.seats = seats;
     // A restart forgets who was at work; nobody should orbit forever.
-    store.db
-      .prepare(
-        `update jobs set status = 'done' where runtime = 'outside' and status in ('queued', 'running')`,
-      )
-      .run();
+    store.endOutsideJobs();
     this.tools = this.makeTools();
   }
 
@@ -259,12 +255,9 @@ export class Mcp {
     const spaces = new Set(
       (spaceId ? [this.space(seat, spaceId)] : this.spacesOf(seat)).map((s) => s.id),
     );
-    return (
-      this.store.db.prepare('select id from conversations order by created_at, rowid').all() as {
-        id: Id;
-      }[]
-    )
-      .map((r) => this.store.conversation(r.id)!)
+    return this.store
+      .conversationIds()
+      .map((id) => this.store.conversation(id)!)
       .filter(
         (c) =>
           !!c && !!c.spaceId && spaces.has(c.spaceId) && this.store.canReadConversation(seat.id, c),
@@ -277,12 +270,8 @@ export class Mcp {
     return c;
   }
   private general(spaceId: Id) {
-    const row = this.store.db
-      .prepare(
-        `select id from conversations where kind = 'channel' and space_id = ? order by case when title = 'general' then 0 else 1 end, created_at limit 1`,
-      )
-      .get(spaceId) as { id: Id } | undefined;
-    return row ? this.store.conversation(row.id) : null;
+    const id = this.store.generalChannel(spaceId);
+    return id ? this.store.conversation(id) : null;
   }
   private name(userId: Id) {
     return this.store.user(userId)?.name ?? 'Someone';
@@ -678,12 +667,10 @@ export class Mcp {
         readOnly: true,
         run: (seat, args) => {
           const page = this.page(seat, required(args, 'page_id'));
-          const row = this.store.db
-            .prepare(`select id from conversations where kind = 'discussion' and resource_id = ?`)
-            .get(page.id) as { id: Id } | undefined;
-          if (!row) return [];
+          const discussion = this.store.discussionOf(page.id);
+          if (!discussion) return [];
           return this.store
-            .messages(row.id)
+            .messages(discussion)
             .map((m) => ({ ...this.messageSummary(m), resolved: !!m.resolved }));
         },
       },
