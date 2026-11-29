@@ -101,10 +101,15 @@ export class OAuth {
     return `${origin}/.well-known/oauth-protected-resource`;
   }
 
-  private client(id: string): Client | null {
-    const row = this.store.db.prepare('select * from oauth_clients where id = ?').get(id) as
-      Record<string, string> | undefined;
-    return row ? { id: row.id, name: row.name, redirectUris: JSON.parse(row.redirect_uris) } : null;
+  private async client(id: string): Promise<Client | null> {
+    const row = await this.store.sql.get('select * from oauth_clients where id = ?', id);
+    return row
+      ? {
+          id: String(row.id),
+          name: String(row.name),
+          redirectUris: JSON.parse(String(row.redirect_uris)),
+        }
+      : null;
   }
   private sweep() {
     const old = Date.now() - CODE_MINUTES * 60_000;
@@ -202,9 +207,13 @@ export class OAuth {
           .trim()
           .slice(0, 60) || 'An MCP client';
       const id = randomUUID();
-      this.store.db
-        .prepare('insert into oauth_clients values (?, ?, ?, ?)')
-        .run(id, name, JSON.stringify(uris), now());
+      await this.store.sql.run(
+        'insert into oauth_clients (id, name, redirect_uris, created_at) values (?, ?, ?, ?)',
+        id,
+        name,
+        JSON.stringify(uris),
+        now(),
+      );
       res.writeHead(201, {
         'content-type': 'application/json',
         'cache-control': 'no-store',
@@ -226,7 +235,7 @@ export class OAuth {
     if (path === '/oauth/authorize' && method === 'GET') {
       this.sweep();
       const q = new URL(req.url ?? '/', origin).searchParams;
-      const client = this.client(q.get('client_id') ?? '');
+      const client = await this.client(q.get('client_id') ?? '');
       const redirectUri = q.get('redirect_uri') ?? '';
       // Until the client and its address check out, nothing is sent back to it.
       if (!client || !client.redirectUris.some((r) => sameRedirect(r, redirectUri)))
@@ -371,7 +380,7 @@ export class OAuth {
         sha256(String(input.code_verifier ?? '')) !== code.challenge
       )
         return oauthError('invalid_grant', 'The code is wrong, used or expired.');
-      const client = this.client(code.clientId);
+      const client = await this.client(code.clientId);
       let token;
       try {
         token = await this.seats.newToken(

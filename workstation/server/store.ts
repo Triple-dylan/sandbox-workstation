@@ -800,6 +800,34 @@ export class Store {
       ? ({ id: row.id, kind: row.kind, name: row.name, ownerId: row.owner_id } as Space)
       : null;
   }
+  /** Every conversation's id, oldest first. */
+  conversationIds() {
+    return this.all('select id from conversations order by created_at, rowid').map(
+      (r) => r.id as Id,
+    );
+  }
+  /** A workspace's general channel, or its first channel if general is gone. */
+  generalChannel(spaceId: Id) {
+    const row = this.get(
+      `select id from conversations where kind = 'channel' and space_id = ? order by case when title = 'general' then 0 else 1 end, created_at limit 1`,
+      spaceId,
+    );
+    return row ? (row.id as Id) : null;
+  }
+  /** A page's discussion, if anyone has started one. */
+  discussionOf(resourceId: Id) {
+    const row = this.get(
+      `select id from conversations where kind = 'discussion' and resource_id = ?`,
+      resourceId,
+    );
+    return row ? (row.id as Id) : null;
+  }
+  /** After a restart nobody outside is still at work, so none should look busy. */
+  endOutsideJobs() {
+    this.run(
+      `update jobs set status = 'done' where runtime = 'outside' and status in ('queued', 'running')`,
+    );
+  }
   /** The shared workspaces someone is in, oldest first; deleted ones are gone. */
   workspacesOf(userId: Id) {
     return this.all(
