@@ -24,7 +24,7 @@ async function setup() {
   const { seat, token } = await seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
   const get = async (path: string, as = token.token) => {
@@ -100,7 +100,7 @@ test('api: it reads pages like a member, never its owner’s or anyone’s priva
     body: 'x',
   });
   await store.updateResource(maya.id, old.id, { archived: true });
-  const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
+  const personal = (await snap(dylan.id)).spaces.find((s) => s.kind === 'personal')!;
   const diary = await store.createResource(dylan.id, {
     spaceId: personal.id,
     kind: 'doc',

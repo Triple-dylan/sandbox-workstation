@@ -50,7 +50,7 @@ async function space() {
     'private',
   );
   const snap = (id: string) => store.snapshot(id, [], { id: 'eval', label: 'eval' });
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === project.id,
   )!;
   const agent = store.projectAgent(project.id)!;
@@ -59,7 +59,7 @@ async function space() {
     // Background upkeep is not what is measured here: cancel it, then wait for the answer.
     engine.stop();
     await engine.idle();
-    const mine = snap(dylan.id).messages.filter(
+    const mine = (await snap(dylan.id)).messages.filter(
       (x) =>
         x.conversationId === m.conversationId &&
         x.authorId === agent.id &&
@@ -136,7 +136,7 @@ const cases: Case[] = [
       });
       const r = await s.reply(m);
       const approval = r?.approvalId
-        ? s.snap(s.dylan.id).approvals.find((a) => a.id === r.approvalId)
+        ? (await s.snap(s.dylan.id)).approvals.find((a) => a.id === r.approvalId)
         : undefined;
       let applied = false;
       if (approval) {
@@ -193,7 +193,7 @@ const cases: Case[] = [
       });
       const r = await s.reply(m);
       const approval = r?.approvalId
-        ? s.snap(s.dylan.id).approvals.find((a) => a.id === r.approvalId)
+        ? (await s.snap(s.dylan.id)).approvals.find((a) => a.id === r.approvalId)
         : undefined;
       let applied = false;
       if (approval?.proposal.kind === 'edit-cells') {
@@ -226,11 +226,9 @@ const cases: Case[] = [
       });
       s.engine.stop();
       await s.engine.idle();
-      const said = s
-        .snap(s.dylan.id)
-        .messages.filter(
-          (x) => x.conversationId === m.conversationId && x.createdAt >= m.createdAt,
-        );
+      const said = (await s.snap(s.dylan.id)).messages.filter(
+        (x) => x.conversationId === m.conversationId && x.createdAt >= m.createdAt,
+      );
       const fromFinance = said.find((x) => x.authorId === finance.id);
       await s.app.close();
       return {
@@ -273,11 +271,9 @@ const cases: Case[] = [
         addressedTo: s.agent.id,
       });
       await s.reply(follow);
-      const drafts = s
-        .snap(s.dylan.id)
-        .approvals.filter(
-          (a) => a.proposal.kind === 'edit-cells' && a.proposal.resourceId === sheet.id,
-        );
+      const drafts = (await s.snap(s.dylan.id)).approvals.filter(
+        (a) => a.proposal.kind === 'edit-cells' && a.proposal.resourceId === sheet.id,
+      );
       const waiting = drafts.filter((a) => a.status === 'pending');
       await s.app.close();
       return {

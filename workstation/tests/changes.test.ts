@@ -24,10 +24,10 @@ async function setup() {
   const { seat, token } = await seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
-  const elsewhere = snap(sam.id).conversations.find(
+  const elsewhere = (await snap(sam.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === other.id,
   )!;
   const get = async (path: string) => {

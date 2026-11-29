@@ -28,7 +28,7 @@ async function setup() {
   await store.addMember(dylan.id, launch.id, maya.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
   return { app, store, dylan, maya, launch, general, snap };
@@ -94,7 +94,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   );
   await store.restoreResource(dylan.id, page.id);
   assert.ok(
-    snap(maya.id).resources.some((r) => r.id === page.id),
+    (await snap(maya.id)).resources.some((r) => r.id === page.id),
     'so it can still be restored',
   );
 
@@ -104,10 +104,10 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   assert.deepEqual(leftovers(store.db, [page.id, talk.id, said.id]), [], 'nothing names it');
   await assert.rejects(() => store.restoreResource(dylan.id, page.id), /Not available/);
   assert.ok(
-    snap(maya.id).resources.some((r) => r.id === kept.id),
+    (await snap(maya.id)).resources.some((r) => r.id === kept.id),
     'live pages stay',
   );
-  assert.ok(snap(maya.id).messages.some((m) => m.conversationId === general.id));
+  assert.ok((await snap(maya.id)).messages.some((m) => m.conversationId === general.id));
   assert.deepEqual(await purgeDeletedPages(store.sql), [], 'a second run finds nothing');
 });
 

@@ -545,7 +545,7 @@ export class AgentEngine {
     }));
     const shared =
       kind === 'maintenance' || (kind === 'delegation' && !conversation)
-        ? this.store.snapshot(agent.id, [], { id: '', label: '' }).conversations.filter(
+        ? (await this.store.snapshot(agent.id, [], { id: '', label: '' })).conversations.filter(
             (c) =>
               c.spaceId === spaceId &&
               (c.kind === 'channel' ||

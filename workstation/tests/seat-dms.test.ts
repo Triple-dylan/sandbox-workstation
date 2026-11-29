@@ -64,9 +64,9 @@ test('seat dms: a teammate messages the seat one to one; it reads and answers th
   const said = await call('POST', `/chats/${dm.id}/messages`, { text: 'On it.' });
   assert.equal(said.status, 200);
   assert.equal(said.body.toMe, false);
-  const seen = store
-    .snapshot(maya.id, [], { id: scriptedRuntime.id, label: scriptedRuntime.label })
-    .messages.find((m) => m.id === said.body.id)!;
+  const seen = (
+    await store.snapshot(maya.id, [], { id: scriptedRuntime.id, label: scriptedRuntime.label })
+  ).messages.find((m) => m.id === said.body.id)!;
   assert.equal(seen.authorId, seat.agent.id);
   assert.deepEqual(
     (await call('GET', '/inbox')).body.map((m: any) => m.id),

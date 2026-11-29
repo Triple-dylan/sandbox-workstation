@@ -27,7 +27,7 @@ async function setup() {
   await store.addMember(maya.id, launch.id, dylan.id);
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
-  const general = snap(maya.id).conversations.find(
+  const general = (await snap(maya.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
   return { app, store, dylan, maya, launch, general, snap };
@@ -128,7 +128,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   await assert.rejects(() => store.openDm(maya.id, dylan.id), /another person/);
 
   // What Maya sees: the shared page still there as a deleted person's, her own words kept.
-  const view = snap(maya.id);
+  const view = await snap(maya.id);
   assert.ok(view.resources.some((r) => r.id === shared.id && r.ownerId === dylan.id));
   assert.ok(view.resources.some((r) => r.id === mayaPage.id));
   assert.ok(!view.resources.some((r) => r.id === draft.id));

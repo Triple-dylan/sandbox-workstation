@@ -88,14 +88,16 @@ test('graph: folders and pages only, filters narrow it, private pages show only 
     body: '',
     visibility: 'private',
   });
-  const s = snapshot(maya.id);
+  const s = await snapshot(maya.id);
   const space = s.spaces.find((x) => x.id === project.id)!;
   const { nodes, links } = graphOf(s, space);
   assert.equal(nodes[0].kind, 'root');
   assert.ok(nodes.some((n) => n.label === 'Shortlist' && n.parentId === folder.id));
   assert.ok(!nodes.some((n) => n.label === 'On the canvas'), 'canvas pieces are not graph nodes');
   assert.ok(!nodes.some((n) => n.label === 'Mine'));
-  assert.ok(graphOf(snapshot(dylan.id), space).nodes.some((n) => n.label === 'Mine' && n.private));
+  assert.ok(
+    graphOf(await snapshot(dylan.id), space).nodes.some((n) => n.label === 'Mine' && n.private),
+  );
   assert.equal(links.length, nodes.length - 1, 'every node except the root has one parent');
   // Relations: one page names another; a canvas shows a page as a card.
   const relations = relationsOf(s, space);
@@ -120,7 +122,7 @@ test('the agent bar names what it will look at, from what is on screen', async (
     kind: 'doc',
     body: 'x',
   });
-  const s = snapshot(dylan.id);
+  const s = await snapshot(dylan.id);
   const channel = s.conversations.find((c) => c.kind === 'channel')!;
   const ui = (panes: any[], selection: string[] = [], active = 0) =>
     ({ panes, selection, active }) as any;

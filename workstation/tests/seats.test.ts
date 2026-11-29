@@ -22,7 +22,7 @@ async function setup(runtime: AgentRuntime = scriptedRuntime) {
   const other = await store.createProject(sam.id, 'Other');
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: runtime.id, label: runtime.label });
-  const general = snap(dylan.id).conversations.find(
+  const general = (await snap(dylan.id)).conversations.find(
     (c) => c.kind === 'channel' && c.spaceId === launch.id,
   )!;
   return { app, store, seats, engine, dylan, maya, sam, launch, other, snap, general };
@@ -80,7 +80,7 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
     body: 'Mine',
     visibility: 'private',
   });
-  const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
+  const personal = (await snap(dylan.id)).spaces.find((s) => s.kind === 'personal')!;
   const diary = await store.createResource(dylan.id, {
     spaceId: personal.id,
     kind: 'doc',
@@ -101,14 +101,16 @@ test('seats: a seat reads what its workspaces share, like a member, and nothing 
   await store.setGrant(dylan.id, dylanDraft.id, codex, true);
   assert.ok(store.canReadResource(codex, dylanDraft));
   // Teammates see it as a member of the workspace.
-  assert.ok(snap(maya.id).users.some((u) => u.id === codex));
-  assert.ok(snap(maya.id).members.some((m) => m.userId === codex && m.spaceId === launch.id));
-  assert.ok(!snap(sam.id).users.some((u) => u.id === codex));
+  assert.ok((await snap(maya.id)).users.some((u) => u.id === codex));
+  assert.ok(
+    (await snap(maya.id)).members.some((m) => m.userId === codex && m.spaceId === launch.id),
+  );
+  assert.ok(!(await snap(sam.id)).users.some((u) => u.id === codex));
 });
 
 test('seats: only the owner brings a seat into spaces they are in; the owner or space owner takes it out', async () => {
   const { store, seats, dylan, maya, sam, launch, other, snap } = await setup();
-  const personal = snap(dylan.id).spaces.find((s) => s.kind === 'personal')!;
+  const personal = (await snap(dylan.id)).spaces.find((s) => s.kind === 'personal')!;
   await assert.rejects(
     () => seats.create(dylan.id, { name: 'X', spaceId: other.id }),
     /Not a member/,
@@ -151,12 +153,12 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
     addressedTo: grok.id,
   });
   await engine.idle();
-  const after = snap(maya.id).messages.filter((m) => m.conversationId === general.id);
+  const after = (await snap(maya.id)).messages.filter((m) => m.conversationId === general.id);
   assert.equal(after.at(-1)?.addressedTo, grok.id);
   assert.equal(after.at(-1)?.authorId, maya.id, 'nothing answered for the seat');
   assert.ok(!ranAs.includes('Grok'), 'the model never ran as the seat');
   assert.equal(
-    snap(maya.id).jobs.filter((j) => j.agentId === grok.id).length,
+    (await snap(maya.id)).jobs.filter((j) => j.agentId === grok.id).length,
     0,
     'no job runs as the seat',
   );
