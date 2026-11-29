@@ -55,7 +55,7 @@ test('api writes: it speaks in chats as itself, never in ones it cannot read', a
   const seen = snap(maya.id).messages.find((m) => m.id === said.body.id)!;
   assert.equal(seen.authorId, seat.agent.id, 'teammates see it from the seat');
   assert.equal((await call('POST', `/chats/${general.id}/messages`, { text: '  ' })).status, 400);
-  const draft = store.createResource(maya.id, {
+  const draft = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Draft',
@@ -83,7 +83,11 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
   assert.equal(store.canReadResource(maya.id, store.resource(scratch.body.id)!), false);
   assert.equal((await call('POST', `/spaces/${other.id}/pages`, { title: 'x' })).status, 403);
 
-  const plan = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'Old' });
+  const plan = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Old',
+  });
   const edited = await call('PATCH', `/pages/${plan.id}`, { body: 'New', title: 'Plan v2' });
   assert.equal(edited.status, 200);
   assert.equal(store.resource(plan.id)!.body, 'New');
@@ -91,7 +95,7 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
   assert.equal(store.resource(plan.id)!.updatedBy, seat.agent.id);
   assert.equal((await call('PATCH', `/pages/${plan.id}`, {})).status, 400);
 
-  const sheet = store.createResource(maya.id, {
+  const sheet = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'sheet',
     body: JSON.stringify({ rows: [['Item', 'Cost']] }),
@@ -111,7 +115,7 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
   assert.equal((await call('POST', `/pages/${plan.id}/cells`, { edits: [] })).status, 400);
 
   // Not someone's private page, and not the page the workspace's own agent keeps.
-  const secret = store.createResource(maya.id, {
+  const secret = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 's',

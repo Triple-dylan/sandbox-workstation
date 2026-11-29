@@ -3,7 +3,7 @@ import { MAX_COLS, MAX_ROWS, readRange, readSheet } from '../shared/sheet.ts';
 import { readOp, runOp } from '../shared/sheetOps.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Db } from './db.ts';
-import type { Sql } from './sql/index.ts';
+import type { Sql, Value } from './sql/index.ts';
 import { sqliteSql } from './sql/sqlite.ts';
 import { passageVectors, type PassageVectors } from './sql/vectors.ts';
 import {
@@ -111,6 +111,17 @@ const toUser = (r: Row): User => ({
  */
 const lockingRead = (tx: Sql, query: string) =>
   tx.dialect === 'postgres' ? `${query} for update` : query;
+
+type NewResource = {
+  spaceId: Id;
+  kind: Resource['kind'];
+  title: string;
+  body: string;
+  visibility: Resource['visibility'];
+  parentId?: Id | null;
+  placement?: Placement | null;
+  role?: Resource['role'];
+};
 
 type ResourcePatch = {
   title?: string;
@@ -1046,50 +1057,53 @@ export class Store {
     this.changed();
     return this.resource(resourceId)!;
   }
-  private insertResource(
-    actorId: Id,
-    input: {
-      spaceId: Id;
-      kind: Resource['kind'];
-      title: string;
-      body: string;
-      visibility: Resource['visibility'];
-      parentId?: Id | null;
-      placement?: Placement | null;
-      role?: Resource['role'];
-    },
-  ) {
+  /** The rows a new page is saved as: the page and its first revision. */
+  private resourceRows(actorId: Id, input: NewResource) {
     const resourceId = id();
     const at = now();
-    this.run(
-      `insert into resources (id, space_id, parent_id, kind, title, body, visibility, owner_id, placement, role, created_at, updated_at, updated_by)
+    const rows: [string, ...Value[]][] = [
+      [
+        `insert into resources (id, space_id, parent_id, kind, title, body, visibility, owner_id, placement, role, created_at, updated_at, updated_by)
        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      resourceId,
-      input.spaceId,
-      input.parentId ?? null,
-      input.kind,
-      input.title,
-      input.body,
-      input.visibility,
-      actorId,
-      json(input.placement ?? null),
-      input.role ?? null,
-      at,
-      at,
-      actorId,
-    );
-    this.run(
-      'insert into revisions values (?, ?, ?, ?, ?, ?)',
-      id(),
-      resourceId,
-      input.title,
-      input.body,
-      actorId,
-      at,
-    );
+        resourceId,
+        input.spaceId,
+        input.parentId ?? null,
+        input.kind,
+        input.title,
+        input.body,
+        input.visibility,
+        actorId,
+        json(input.placement ?? null),
+        input.role ?? null,
+        at,
+        at,
+        actorId,
+      ],
+      [
+        'insert into revisions (id, resource_id, title, body, author_id, created_at) values (?, ?, ?, ?, ?, ?)',
+        id(),
+        resourceId,
+        input.title,
+        input.body,
+        actorId,
+        at,
+      ],
+    ];
+    return { resourceId, rows };
+  }
+  /** A new page, saved at once. Making a space or an agent uses this until they move too. */
+  private insertResource(actorId: Id, input: NewResource) {
+    const { resourceId, rows } = this.resourceRows(actorId, input);
+    for (const [query, ...args] of rows) this.run(query, ...args);
     return this.resource(resourceId)!;
   }
-  createResource(
+  /** A new page, saved in the transaction `tx`. */
+  private async addResource(tx: Sql, actorId: Id, input: NewResource) {
+    const { resourceId, rows } = this.resourceRows(actorId, input);
+    for (const [query, ...args] of rows) await tx.run(query, ...args);
+    return resourceId;
+  }
+  async createResource(
     actorId: Id,
     input: {
       spaceId: Id;
@@ -1155,11 +1169,7 @@ export class Store {
         (r) => r.kind === 'plan' && r.parentId === (input.parentId ?? null),
       );
       if (existing)
-        return this.placePlan(
-          actorId,
-          existing,
-          input.placement !== undefined ? input.placement : existing.placement,
-        );
+        return this.updateResource(actorId, existing.id, { placement: input.placement });
       body = '';
       title = 'Plan';
       visibility = space.kind === 'personal' ? 'private' : 'space';
@@ -1223,33 +1233,33 @@ export class Store {
       body = json({ from: from.id, to: to.id })!;
       title = 'Arrow';
     } else title = title || (input.kind === 'doc' ? 'Untitled' : titleFrom(body) || input.kind);
-    const resource = this.insertResource(actorId, {
-      spaceId: space.id,
-      kind: input.kind,
-      title,
-      body,
-      visibility,
-      parentId: input.parentId ?? null,
-      placement: input.placement ?? null,
+    const resourceId = await this.sql.transaction(async (tx) => {
+      const resourceId = await this.addResource(tx, actorId, {
+        spaceId: space.id,
+        kind: input.kind,
+        title,
+        body,
+        visibility,
+        parentId: input.parentId ?? null,
+        placement: input.placement ?? null,
+      });
+      if (input.source?.name) {
+        const source = {
+          name: String(input.source.name).slice(0, 160),
+          type: String(input.source.type ?? 'file').slice(0, 40),
+          at: now(),
+        };
+        await tx.run('update resources set source = ? where id = ?', json(source), resourceId);
+      }
+      const style = styleFor(input.kind, input.style);
+      if (style) await tx.run('update resources set style = ? where id = ?', style, resourceId);
+      return resourceId;
     });
-    if (input.source?.name) {
-      const source = {
-        name: String(input.source.name).slice(0, 160),
-        type: String(input.source.type ?? 'file').slice(0, 40),
-        at: now(),
-      };
-      this.run('update resources set source = ? where id = ?', json(source), resource.id);
-      resource.source = source;
-    }
-    const style = styleFor(input.kind, input.style);
-    if (style) {
-      this.run('update resources set style = ? where id = ?', style, resource.id);
-      resource.style = style;
-    }
+    const resource = this.resource(resourceId)!;
     this.changed({ type: 'resource', resource, actorId });
     return resource;
   }
-  createFolder(actorId: Id, input: { spaceId: Id; title: string; parentId?: Id | null }) {
+  async createFolder(actorId: Id, input: { spaceId: Id; title: string; parentId?: Id | null }) {
     const space = this.requireMember(actorId, input.spaceId);
     if (input.parentId) {
       const parent = this.resource(input.parentId);
@@ -1260,14 +1270,17 @@ export class Store {
       .trim()
       .slice(0, 80);
     if (!title) throw new InputError('Name the folder.');
-    const resource = this.insertResource(actorId, {
-      spaceId: space.id,
-      kind: 'folder',
-      title,
-      body: '',
-      visibility: space.kind === 'personal' ? 'private' : 'space',
-      parentId: input.parentId ?? null,
-    });
+    const resourceId = await this.sql.transaction((tx) =>
+      this.addResource(tx, actorId, {
+        spaceId: space.id,
+        kind: 'folder',
+        title,
+        body: '',
+        visibility: space.kind === 'personal' ? 'private' : 'space',
+        parentId: input.parentId ?? null,
+      }),
+    );
+    const resource = this.resource(resourceId)!;
     this.changed({ type: 'resource', resource, actorId });
     return resource;
   }
@@ -1279,23 +1292,6 @@ export class Store {
    * Postgres, held until the change is saved), so a change worked out from it, like an edited
    * cell, never overwrites one saved in the meantime.
    */
-  /**
-   * A space's plan is one page: adding it again moves the one there. Kept apart from updateResource
-   * until making pages moves to the async layer too.
-   */
-  private placePlan(actorId: Id, plan: Resource, placement: Placement | null) {
-    if (!this.canReadResource(actorId, plan)) throw new AccessError('Not available.');
-    this.run(
-      'update resources set placement = ?, updated_at = ?, updated_by = ? where id = ?',
-      json(placement),
-      now(),
-      actorId,
-      plan.id,
-    );
-    const updated = this.resource(plan.id)!;
-    this.changed({ type: 'resource', resource: updated, actorId });
-    return updated;
-  }
   private async writeResource(
     actorId: Id,
     resourceId: Id,
@@ -2472,29 +2468,37 @@ export class Store {
     const personal = from?.kind === 'agent-private' || from?.kind === 'dm';
     let resultResourceId: Id | null = null;
     if (decision === 'approved' && approval.proposal.kind === 'create-doc') {
-      const resource = this.insertResource(personal ? actorId : approval.agentId, {
-        spaceId: space.id,
-        kind: 'doc',
-        title: approval.proposal.title.slice(0, 120) || 'Untitled',
-        body: approval.proposal.body.slice(0, 50_000),
-        visibility: space.kind === 'personal' || personal ? 'private' : 'space',
-      });
-      resultResourceId = resource.id;
+      const author = personal ? actorId : approval.agentId;
+      const title = approval.proposal.title.slice(0, 120) || 'Untitled';
+      const visibility = space.kind === 'personal' || personal ? 'private' : 'space';
       const canvas = this.resource(approval.proposal.resourceId ?? '');
-      if (canvas?.kind === 'canvas') {
-        const below = this.resourcesIn(space.id)
-          .filter((r) => r.parentId === canvas.id && r.placement)
-          .reduce((y, r) => Math.max(y, r.placement!.y + r.placement!.height), 0);
-        this.insertResource(personal ? actorId : approval.agentId, {
+      // On a canvas, a card for the new page goes under what is there.
+      const below =
+        canvas?.kind === 'canvas'
+          ? this.resourcesIn(space.id)
+              .filter((r) => r.parentId === canvas.id && r.placement)
+              .reduce((y, r) => Math.max(y, r.placement!.y + r.placement!.height), 0)
+          : null;
+      resultResourceId = await this.sql.transaction(async (tx) => {
+        const made = await this.addResource(tx, author, {
           spaceId: space.id,
-          kind: 'embed',
-          title: resource.title,
-          body: json({ resourceId: resource.id })!,
-          visibility: resource.visibility,
-          parentId: canvas.id,
-          placement: { x: 48, y: below + 24, width: 288, height: 144 },
+          kind: 'doc',
+          title,
+          body: approval.proposal.body.slice(0, 50_000),
+          visibility,
         });
-      }
+        if (canvas && below !== null)
+          await this.addResource(tx, author, {
+            spaceId: space.id,
+            kind: 'embed',
+            title,
+            body: json({ resourceId: made })!,
+            visibility,
+            parentId: canvas.id,
+            placement: { x: 48, y: below + 24, width: 288, height: 144 },
+          });
+        return made;
+      });
     }
     if (decision === 'approved' && approval.proposal.kind === 'edit-doc') {
       const page = this.resource(approval.proposal.resourceId ?? '');

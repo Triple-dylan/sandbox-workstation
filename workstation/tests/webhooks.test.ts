@@ -92,7 +92,7 @@ test('webhooks: new messages it can read arrive signed; its own and hidden ones 
     addressedTo: seat.agent.id,
   });
   await call('POST', `/chats/${general.id}/messages`, { text: 'Nothing yet.', replyTo: ask.id });
-  const draft = store.createResource(maya.id, {
+  const draft = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 'Draft',
@@ -117,10 +117,10 @@ test('webhooks: page changes arrive once they settle, only for pages it can open
   const { store, maya, launch, call, settle } = await setup();
   const { got, url } = await receiver();
   await call('POST', '/webhooks', { url });
-  const plan = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'a' });
+  const plan = await store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'a' });
   await store.updateResource(maya.id, plan.id, { body: 'ab' });
   await store.updateResource(maya.id, plan.id, { body: 'abc' });
-  const secret = store.createResource(maya.id, {
+  const secret = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 's',

@@ -97,26 +97,26 @@ test('mcp: signs in only with a live seat token, and speaks MCP', async () => {
 
 test('mcp: a seat reads what its workspaces share and nothing private', async () => {
   const { store, dylan, maya, launch, elsewhere, call } = await setup();
-  const plan = store.createResource(maya.id, {
+  const plan = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Launch plan',
     body: '# Launch plan\n\nShip on Friday.',
   });
-  const secret = store.createResource(dylan.id, {
+  const secret = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Salary notes',
     body: 'Friday raises',
     visibility: 'private',
   });
-  const other = store.createResource(maya.id, {
+  const other = await store.createResource(maya.id, {
     spaceId: elsewhere.id,
     kind: 'doc',
     title: 'Other plan',
     body: 'Friday too',
   });
-  const sheet = store.createResource(maya.id, {
+  const sheet = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'sheet',
     title: 'Budget',
@@ -189,7 +189,7 @@ test('mcp: messages to the seat reach its inbox, and it answers as itself', asyn
 
 test('mcp: page changes are suggestions a person accepts', async () => {
   const { store, maya, launch, seat, call } = await setup();
-  const plan = store.createResource(maya.id, {
+  const plan = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Plan',
@@ -229,7 +229,7 @@ test('mcp: page changes are suggestions a person accepts', async () => {
   assert.equal(store.resource(made.pageId)!.title, 'Notes from Codex');
   assert.equal(store.resource(made.pageId)!.visibility, 'space');
 
-  const sheet = store.createResource(maya.id, {
+  const sheet = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'sheet',
     title: 'Budget',
@@ -243,7 +243,11 @@ test('mcp: page changes are suggestions a person accepts', async () => {
 
 test('mcp: a seat at work shows on the page it says, and stops when done', async () => {
   const { store, maya, launch, seat, call } = await setup();
-  const plan = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'Plan' });
+  const plan = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Plan',
+  });
   const activity = () =>
     store
       .snapshot(maya.id, [], { id: 'scripted', label: 'Scripted' })
@@ -255,7 +259,11 @@ test('mcp: a seat at work shows on the page it says, and stops when done', async
     [[plan.id, 'working']],
   );
   // Saying it again moves it rather than adding a second.
-  const other = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'Other' });
+  const other = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'Other',
+  });
   await call('working_on', { page_id: other.id });
   assert.deepEqual(
     activity().map((a) => a.resourceId),
@@ -268,13 +276,13 @@ test('mcp: a seat at work shows on the page it says, and stops when done', async
 
 test('mcp: its owner sees what the seat read and wrote, and nothing they could not see', async () => {
   const { store, seats, dylan, maya, launch, seat, call } = await setup();
-  const plan = store.createResource(maya.id, {
+  const plan = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Plan',
     body: 'Ship on Friday.',
   });
-  const notes = store.createResource(maya.id, {
+  const notes = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Maya only',
@@ -315,13 +323,13 @@ test('mcp: its owner sees what the seat read and wrote, and nothing they could n
 
 test('mcp: a seat comments on pages it can read, pinned to text, and resolves them', async () => {
   const { store, seats, dylan, maya, launch, seat, call } = await setup();
-  const plan = store.createResource(maya.id, {
+  const plan = await store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Launch plan',
     body: '# Launch plan\n\nShip on **Friday**.',
   });
-  const secret = store.createResource(dylan.id, {
+  const secret = await store.createResource(dylan.id, {
     spaceId: launch.id,
     kind: 'doc',
     title: 'Salary notes',

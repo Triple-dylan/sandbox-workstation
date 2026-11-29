@@ -24,7 +24,11 @@ test('live documents: two people typing at once both keep their words, and it su
   const { store, collab } = app;
   const dylan = store.createHuman('Dylan');
   const project = store.createProject(dylan.id, 'Launch');
-  const page = store.createResource(dylan.id, { spaceId: project.id, kind: 'doc', body: '# Plan' });
+  const page = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'doc',
+    body: '# Plan',
+  });
 
   // Only the first editor to open an empty document fills it from the saved text.
   const a = editor();
@@ -109,7 +113,11 @@ test('live documents: two editors opening a document at the same moment share on
   const { store, collab } = app;
   const dylan = store.createHuman('Dylan');
   const project = store.createProject(dylan.id, 'Launch');
-  const page = store.createResource(dylan.id, { spaceId: project.id, kind: 'doc', body: '# Plan' });
+  const page = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'doc',
+    body: '# Plan',
+  });
   const a = editor();
   const b = editor();
   await Promise.all([

@@ -347,9 +347,9 @@ export class OutsideAgent {
     });
   }
   /** A new doc in a workspace: shared with the space unless asked to keep it private to itself. */
-  createDoc(spaceId: Id, input: { title?: unknown; body?: unknown; visibility?: unknown }) {
+  async createDoc(spaceId: Id, input: { title?: unknown; body?: unknown; visibility?: unknown }) {
     this.space(spaceId);
-    const page = this.store.createResource(this.agent.id, {
+    const page = await this.store.createResource(this.agent.id, {
       spaceId,
       kind: 'doc',
       title: typeof input.title === 'string' ? input.title : '',

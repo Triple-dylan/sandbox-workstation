@@ -838,7 +838,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.createFolder(me.id, {
+        await store.createFolder(me.id, {
           spaceId: str('spaceId'),
           title: str('title'),
           parentId: str('parentId') || null,
@@ -848,7 +848,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.createResource(me.id, {
+        await store.createResource(me.id, {
           spaceId: str('spaceId'),
           kind: [...PAGE_KINDS, ...CANVAS_KINDS].find((k) => k === input.kind) ?? 'doc',
           title: str('title'),
