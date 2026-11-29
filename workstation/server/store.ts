@@ -1492,17 +1492,20 @@ export class Store {
     this.changed();
   }
   /** A document's shared edit history (Yjs), so live editing picks up where it left off. */
-  docState(resourceId: Id): Uint8Array | null {
-    const row = this.get('select state from doc_states where resource_id = ?', resourceId);
+  async docState(resourceId: Id): Promise<Uint8Array | null> {
+    const row = await this.sql.get(
+      'select state from doc_states where resource_id = ?',
+      resourceId,
+    );
     return row?.state ? new Uint8Array(row.state as Uint8Array) : null;
   }
-  setDocState(resourceId: Id, state: Uint8Array | null) {
+  async setDocState(resourceId: Id, state: Uint8Array | null) {
     if (!state) {
-      this.run('delete from doc_states where resource_id = ?', resourceId);
+      await this.sql.run('delete from doc_states where resource_id = ?', resourceId);
       return;
     }
-    this.run(
-      `insert into doc_states values (?, ?, ?)
+    await this.sql.run(
+      `insert into doc_states (resource_id, state, updated_at) values (?, ?, ?)
        on conflict (resource_id) do update set state = excluded.state, updated_at = excluded.updated_at`,
       resourceId,
       state,

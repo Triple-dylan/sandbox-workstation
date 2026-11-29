@@ -29,8 +29,8 @@ test('live documents: two people typing at once both keep their words, and it su
   // Only the first editor to open an empty document fills it from the saved text.
   const a = editor();
   const b = editor();
-  collab.watch(page.id, 'client-a', a.res as any);
-  collab.watch(page.id, 'client-b', b.res as any);
+  await collab.watch(page.id, 'client-a', a.res as any);
+  await collab.watch(page.id, 'client-b', b.res as any);
   assert.equal(a.seen[0].seed, true);
   assert.equal(a.seen[0].body, '# Plan', 'the filler gets the text as the server has it');
   assert.equal(b.seen[0].seed, false);
@@ -39,7 +39,7 @@ test('live documents: two people typing at once both keep their words, and it su
   const start = new Y.Doc();
   start.getXmlFragment('default').insert(0, [new Y.XmlText('Budget: ')]);
   const epoch = a.seen[0].epoch;
-  collab.update(page.id, 'client-a', b64(Y.encodeStateAsUpdate(start)), epoch);
+  await collab.update(page.id, 'client-a', b64(Y.encodeStateAsUpdate(start)), epoch);
   const docA = new Y.Doc();
   const docB = new Y.Doc();
   Y.applyUpdate(docA, Y.encodeStateAsUpdate(start));
@@ -47,8 +47,8 @@ test('live documents: two people typing at once both keep their words, and it su
   const before = Y.encodeStateVector(docA);
   line(docA).insert(8, 'travel 2,800');
   line(docB).insert(8, 'venue 3,000; ');
-  collab.update(page.id, 'client-a', b64(Y.encodeStateAsUpdate(docA, before)), epoch);
-  collab.update(page.id, 'client-b', b64(Y.encodeStateAsUpdate(docB, before)), epoch);
+  await collab.update(page.id, 'client-a', b64(Y.encodeStateAsUpdate(docA, before)), epoch);
+  await collab.update(page.id, 'client-b', b64(Y.encodeStateAsUpdate(docB, before)), epoch);
 
   // Each hears the other's change, never their own, and both end up with both edits.
   assert.ok(b.seen.some((m) => m.t === 'update' && m.client === 'client-a'));
@@ -65,7 +65,7 @@ test('live documents: two people typing at once both keep their words, and it su
   a.res.emit('close');
   b.res.emit('close');
   const c = editor();
-  collab.watch(page.id, 'client-c', c.res as any);
+  await collab.watch(page.id, 'client-c', c.res as any);
   assert.equal(c.seen[0].seed, false);
   const docC = new Y.Doc();
   Y.applyUpdate(docC, new Uint8Array(Buffer.from(c.seen[0].state, 'base64')));
@@ -78,25 +78,45 @@ test('live documents: two people typing at once both keep their words, and it su
   // ...but an accepted suggestion or a restored version is: open editors start again from it.
   store.updateResource(dylan.id, page.id, { body: '# Plan\n\nBudget, revised by Finance' });
   assert.ok(c.seen.some((m) => m.t === 'reset'));
-  assert.equal(store.docState(page.id), null);
+  assert.equal(await store.docState(page.id), null);
   // Whoever refills it gets the accepted text, even if their own screen has not caught up.
   const d = editor();
-  collab.watch(page.id, 'client-d', d.res as any);
+  await collab.watch(page.id, 'client-d', d.res as any);
   assert.equal(d.seen[0].seed, true);
   assert.equal(d.seen[0].body, '# Plan\n\nBudget, revised by Finance');
   // The old connection closing afterwards leaves the new history alone.
   c.res.emit('close');
   const e = editor();
-  collab.watch(page.id, 'client-e', e.res as any);
+  await collab.watch(page.id, 'client-e', e.res as any);
   assert.equal(e.seen[0].epoch, d.seen[0].epoch, 'still the new history');
   assert.equal(e.seen[0].seed, false);
   // An edit still on its way from before the restart is dropped, not mixed into the new history.
   const stale = new Y.Doc();
   stale.getXmlFragment('default').insert(0, [new Y.XmlText('old text')]);
-  assert.equal(collab.update(page.id, 'client-c', b64(Y.encodeStateAsUpdate(stale)), epoch), false);
+  assert.equal(
+    await collab.update(page.id, 'client-c', b64(Y.encodeStateAsUpdate(stale)), epoch),
+    false,
+  );
   assert.notEqual(d.seen[0].epoch, epoch);
   // A save from an editor still on the replaced history is refused, so it can't undo the change.
   assert.equal(collab.acceptsSave(page.id, c.seen[0].epoch, '# Plan\n\nBudget'), false);
   assert.equal(collab.acceptsSave(page.id, d.seen[0].epoch, '# Plan\n\nBudget, revised'), true);
+  await app.close();
+});
+
+test('live documents: two editors opening a document at the same moment share one history', async () => {
+  const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const { store, collab } = app;
+  const dylan = store.createHuman('Dylan');
+  const project = store.createProject(dylan.id, 'Launch');
+  const page = store.createResource(dylan.id, { spaceId: project.id, kind: 'doc', body: '# Plan' });
+  const a = editor();
+  const b = editor();
+  await Promise.all([
+    collab.watch(page.id, 'client-a', a.res as any),
+    collab.watch(page.id, 'client-b', b.res as any),
+  ]);
+  assert.equal(a.seen[0].epoch, b.seen[0].epoch, 'one history, not two');
+  assert.equal([a.seen[0].seed, b.seen[0].seed].filter(Boolean).length, 1, 'one of them fills it');
   await app.close();
 });

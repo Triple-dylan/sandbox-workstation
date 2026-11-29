@@ -662,13 +662,13 @@ export function createApp(options: AppOptions) {
           'cache-control': 'no-store',
           connection: 'keep-alive',
         });
-        collab.watch(page.id, client, res);
+        await collab.watch(page.id, client, res);
         return;
       }
       if (method === 'POST') {
         if (page.role === 'orientation') throw new AccessError('This page is kept by its agent.');
         return send(res, 200, {
-          ok: collab.update(page.id, str('client'), str('update'), str('epoch')),
+          ok: await collab.update(page.id, str('client'), str('update'), str('epoch')),
         });
       }
     }
@@ -1044,7 +1044,7 @@ export function createApp(options: AppOptions) {
       asks.stop();
       mcp.stop();
       connectors.close();
-      collab.stop();
+      await collab.stop();
       await browsers.stop();
       for (const res of streams.keys()) res.end();
       await new Promise((resolve) => server.close(resolve));
