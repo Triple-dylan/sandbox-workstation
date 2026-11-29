@@ -31,22 +31,59 @@ export class Collab {
   private synced = new Map<Id, string>();
   /** The current history of each document, kept after everyone leaves so a late save can be checked. */
   private epochs = new Map<Id, string>();
+  /** Rooms being read from the database, so two editors opening at once share one. */
+  private loading = new Map<Id, Promise<Room>>();
+  /** Bumped by each restart, so a room read from before one is not used. */
+  private resets = new Map<Id, number>();
+  /** Saves of each history, written one after another so the last one stays. */
+  private writes = new Map<Id, Promise<void>>();
 
   constructor(store: Store) {
     this.store = store;
     store.onChange((event) => this.onChange(event));
   }
 
-  private room(resourceId: Id): Room {
-    let room = this.rooms.get(resourceId);
-    if (room) return room;
-    const doc = new Y.Doc();
-    const saved = this.store.docState(resourceId);
-    if (saved) Y.applyUpdate(doc, saved);
-    room = { doc, epoch: randomUUID(), viewers: new Map(), seeding: null, saveTimer: null };
-    this.epochs.set(resourceId, room.epoch);
-    this.rooms.set(resourceId, room);
-    return room;
+  private async room(resourceId: Id): Promise<Room> {
+    const open = this.rooms.get(resourceId);
+    if (open) return open;
+    let loading = this.loading.get(resourceId);
+    if (!loading) {
+      loading = this.load(resourceId).finally(() => this.loading.delete(resourceId));
+      this.loading.set(resourceId, loading);
+    }
+    return loading;
+  }
+  private async load(resourceId: Id): Promise<Room> {
+    for (;;) {
+      const resets = this.resets.get(resourceId) ?? 0;
+      await this.writes.get(resourceId);
+      const saved = await this.store.docState(resourceId);
+      // Restarted while it was being read: read the new history instead.
+      if ((this.resets.get(resourceId) ?? 0) !== resets) continue;
+      const doc = new Y.Doc();
+      if (saved) Y.applyUpdate(doc, saved);
+      const room = { doc, epoch: randomUUID(), viewers: new Map(), seeding: null, saveTimer: null };
+      this.epochs.set(resourceId, room.epoch);
+      this.rooms.set(resourceId, room);
+      return room;
+    }
+  }
+
+  /** Writes a history (or clears it, with null) after any save still on its way. */
+  private persist(resourceId: Id, state: Uint8Array | null) {
+    const before = this.writes.get(resourceId);
+    const write = () => this.store.setDocState(resourceId, state);
+    const next = (before ? before.then(write) : write()).catch((error) =>
+      console.error('collab save', error),
+    );
+    this.writes.set(resourceId, next);
+    void next.then(() => {
+      if (this.writes.get(resourceId) === next) this.writes.delete(resourceId);
+    });
+  }
+  /** Resolves once every save has been written (tests, shutdown). */
+  async idle() {
+    while (this.writes.size) await Promise.all(this.writes.values());
   }
 
   private empty(room: Room) {
@@ -54,8 +91,13 @@ export class Collab {
   }
 
   /** Someone opens the document: they get its history so far, and every change after. */
-  watch(resourceId: Id, client: string, res: ServerResponse) {
-    const room = this.room(resourceId);
+  async watch(resourceId: Id, client: string, res: ServerResponse) {
+    const room = await this.room(resourceId);
+    // Gone while the history was read: nothing to send, and an unused room is let go.
+    if (res.destroyed) {
+      if (!room.viewers.size && this.rooms.get(resourceId) === room) this.rooms.delete(resourceId);
+      return;
+    }
     let seed = false;
     if (this.empty(room) && (!room.seeding || room.seeding.until < Date.now())) {
       room.seeding = { client, until: Date.now() + 10_000 };
@@ -81,8 +123,8 @@ export class Collab {
   }
 
   /** A client's change: merged into the history and passed to everyone else on the page. */
-  update(resourceId: Id, client: string, update: string, epoch: string) {
-    const room = this.room(resourceId);
+  async update(resourceId: Id, client: string, update: string, epoch: string) {
+    const room = await this.room(resourceId);
     // Meant for a history that has since been replaced (an accepted suggestion): applying it
     // would bring the old text back alongside the new.
     if (epoch !== room.epoch) return false;
@@ -113,7 +155,7 @@ export class Collab {
     if (room.saveTimer) clearTimeout(room.saveTimer);
     room.saveTimer = null;
     if (this.rooms.get(resourceId) !== room) return;
-    if (!this.empty(room)) this.store.setDocState(resourceId, Y.encodeStateAsUpdate(room.doc));
+    if (!this.empty(room)) this.persist(resourceId, Y.encodeStateAsUpdate(room.doc));
   }
 
   /** A document's text changed without its editors: they start again from the new text. */
@@ -121,13 +163,22 @@ export class Collab {
     if (event.type !== 'resource' || event.resource.kind !== 'doc') return;
     const id = event.resource.id;
     if (this.synced.get(id) === event.resource.body) return;
-    if (!this.store.docState(id) && !this.rooms.has(id)) return;
-    this.reset(id);
     this.synced.set(id, event.resource.body);
+    // Open, or being opened: restart now. Otherwise only if a history was kept.
+    if (this.rooms.has(id) || this.loading.has(id) || this.writes.has(id)) return this.reset(id);
+    const resets = this.resets.get(id) ?? 0;
+    void this.store
+      .docState(id)
+      .then((saved) => {
+        // Unless it was restarted meanwhile, which already did this.
+        if (saved && (this.resets.get(id) ?? 0) === resets) this.reset(id);
+      })
+      .catch((error) => console.error('collab', error));
   }
 
   reset(resourceId: Id) {
-    this.store.setDocState(resourceId, null);
+    this.resets.set(resourceId, (this.resets.get(resourceId) ?? 0) + 1);
+    this.persist(resourceId, null);
     this.epochs.set(resourceId, `replaced-${randomUUID()}`);
     const room = this.rooms.get(resourceId);
     if (!room) return;
@@ -136,11 +187,12 @@ export class Collab {
     for (const res of room.viewers.keys()) res.write(`data: ${JSON.stringify({ t: 'reset' })}\n\n`);
   }
 
-  stop() {
+  async stop() {
     for (const [id, room] of this.rooms) {
       this.save(id, room);
       for (const res of room.viewers.keys()) res.end();
     }
     this.rooms.clear();
+    await this.idle();
   }
 }
