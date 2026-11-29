@@ -56,40 +56,44 @@ const writeCursor = (cursor: Cursor) =>
   btoa(JSON.stringify(cursor)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** Changes this seat can see after the cursor, oldest first. */
-export function changes(
+export async function changes(
   store: Store,
   outside: OutsideAgent,
   options: { cursor?: string | null; since?: string | null; limit?: number } = {},
 ) {
   const from = readCursor(options.cursor, options.since);
   const limit = Math.min(Math.max(Math.floor(Number(options.limit)) || 50, 1), LIMIT);
-  const spaces = outside.spaces().map((s) => s.id);
-  const dms = outside.dms().map((c) => c.id);
+  const spaces = (await outside.spaces()).map((s) => s.id);
+  const dms = (await outside.dms()).map((c) => c.id);
   const seen = new Set(from.ids);
   const all = (sql: string, ...args: any[]) =>
-    store.db.prepare(sql).all(...args) as Record<string, any>[];
+    store.sql.all(sql, ...args) as Promise<Record<string, any>[]>;
   const marks = (ids: Id[]) => ids.map(() => '?').join(',') || 'null';
 
   // Candidates from each source, in order; one extra each tells whether more is waiting.
   const take = limit + seen.size + 1;
-  const messages = all(
-    `select m.id, m.conversation_id, m.author_id, m.text, m.reply_to, m.addressed_to, m.created_at
+  const messages = (
+    await all(
+      `select m.id, m.conversation_id, m.author_id, m.text, m.reply_to, m.addressed_to, m.created_at
      from messages m join conversations c on c.id = m.conversation_id
      where m.created_at >= ? and (c.space_id in (${marks(spaces)}) or c.id in (${marks(dms)}))
      order by m.created_at, m.id limit ?`,
-    from.t,
-    ...spaces,
-    ...dms,
-    take,
+      from.t,
+      ...spaces,
+      ...dms,
+      take,
+    )
   ).map((row): Candidate => ({ at: row.created_at, id: row.id, kind: 'message', row }));
-  const pages = all(
-    `select id, space_id, visibility, deleted, archived, updated_at from resources
+  const pages = (
+    await all(
+      `select id, space_id, visibility, deleted, archived, updated_at from resources
      where updated_at >= ? and space_id in (${marks(spaces)}) and kind in (${marks([...PAGE_KINDS])})
      order by updated_at, id limit ?`,
-    from.t,
-    ...spaces,
-    ...PAGE_KINDS,
-    take,
+      from.t,
+      ...spaces,
+      ...PAGE_KINDS,
+      take,
+    )
   ).map((row): Candidate => ({ at: row.updated_at, id: row.id, kind: 'page', row }));
 
   const ordered = [...messages, ...pages]
@@ -102,7 +106,7 @@ export function changes(
   for (const c of batch) {
     if (c.kind === 'message') {
       const r = c.row;
-      const message = outside.seeMessage({
+      const message = await outside.seeMessage({
         id: r.id,
         conversationId: r.conversation_id,
         authorId: r.author_id,
@@ -115,7 +119,7 @@ export function changes(
       continue;
     }
     const gone = !!c.row.deleted || !!c.row.archived;
-    const page = gone ? null : outside.seePage(c.id);
+    const page = gone ? null : await outside.seePage(c.id);
     if (page) out.push({ type: 'page.changed', at: c.at, page });
     // Only a page the whole workspace could open is reported gone: a private one never was seen.
     else if (gone && c.row.visibility === 'space')

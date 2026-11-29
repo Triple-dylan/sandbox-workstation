@@ -73,44 +73,49 @@ export class OutsideAgent {
     this.agent = agent;
   }
 
-  private rows<T>(sql: string, ...args: (string | number)[]) {
-    return this.store.db.prepare(sql).all(...args) as T[];
+  private async rows<T>(sql: string, ...args: (string | number)[]) {
+    return (await this.store.sql.all(sql, ...args)) as T[];
   }
 
   /** The shared workspaces this agent has joined, with who is in each. */
-  spaces() {
-    return this.rows<{ id: Id; name: string }>(
+  async spaces() {
+    const spaces = await this.rows<{ id: Id; name: string }>(
       `select s.id, s.name from members m join spaces s on s.id = m.space_id where m.user_id = ? and s.kind = 'project' and s.deleted_at is null order by s.created_at, s.rowid`,
       this.agent.id,
-    ).map((space) => ({
-      id: space.id,
-      name: space.name,
-      members: this.rows<Who & { retired: number }>(
+    );
+    const out = [];
+    for (const space of spaces) {
+      const members = await this.rows<Who & { retired: number }>(
         `select u.id, u.name, u.kind, u.retired from members m join users u on u.id = m.user_id where m.space_id = ? order by u.created_at, u.rowid`,
         space.id,
-      )
-        .filter((u) => !u.retired)
-        .map(({ id, name, kind }) => ({ id, name, kind })),
-    }));
+      );
+      out.push({
+        id: space.id,
+        name: space.name,
+        members: members
+          .filter((u) => !u.retired)
+          .map(({ id, name, kind }) => ({ id, name, kind })),
+      });
+    }
+    return out;
   }
   /** A shared workspace it is in, not deleted. Everything it reads lives in one. */
-  private inSpace(spaceId: Id | null) {
-    return (
-      !!spaceId &&
-      this.rows(
-        `select 1 from members m join spaces s on s.id = m.space_id where m.space_id = ? and m.user_id = ? and s.kind = 'project' and s.deleted_at is null`,
-        spaceId,
-        this.agent.id,
-      ).length > 0
+  private async inSpace(spaceId: Id | null) {
+    if (!spaceId) return false;
+    const found = await this.rows(
+      `select 1 from members m join spaces s on s.id = m.space_id where m.space_id = ? and m.user_id = ? and s.kind = 'project' and s.deleted_at is null`,
+      spaceId,
+      this.agent.id,
     );
+    return found.length > 0;
   }
-  private space(spaceId: Id) {
-    if (!this.inSpace(spaceId)) throw new AccessError('Not available.');
+  private async space(spaceId: Id) {
+    if (!(await this.inSpace(spaceId))) throw new AccessError('Not available.');
   }
 
   /** Pages it may open in one workspace, without their contents. */
-  pages(spaceId: Id): PageInfo[] {
-    this.space(spaceId);
+  async pages(spaceId: Id): Promise<PageInfo[]> {
+    await this.space(spaceId);
     return this.store
       .readableResources(this.agent.id, spaceId)
       .filter((r) => isPage(r.kind) && !r.archived)
@@ -130,16 +135,16 @@ export class OutsideAgent {
     };
   }
   /** One page with its contents: Markdown for a doc, JSON for a sheet, deck or canvas. */
-  page(pageId: Id) {
-    const page = this.readablePage(pageId);
+  async page(pageId: Id) {
+    const page = await this.readablePage(pageId);
     return { ...this.pageInfo(page), body: page.body };
   }
-  protected readablePage(pageId: Id) {
+  protected async readablePage(pageId: Id) {
     const page = this.store.resource(pageId);
     if (
       !page ||
       !isPage(page.kind) ||
-      !this.inSpace(page.spaceId) ||
+      !(await this.inSpace(page.spaceId)) ||
       !this.store.canReadResource(this.agent.id, page)
     )
       throw new AccessError('Not available.');
@@ -147,12 +152,13 @@ export class OutsideAgent {
   }
 
   /** Chats it may read in one workspace: its channels, discussions of pages it can open, its DMs. */
-  chats(spaceId: Id): ChatInfo[] {
-    this.space(spaceId);
-    return this.rows<{ id: Id }>(
+  async chats(spaceId: Id): Promise<ChatInfo[]> {
+    await this.space(spaceId);
+    const ids = await this.rows<{ id: Id }>(
       `select id from conversations where space_id = ? and kind != 'agent-private' order by created_at, rowid`,
       spaceId,
-    )
+    );
+    return ids
       .map((r) => this.store.conversation(r.id)!)
       .filter((c) => this.store.canReadConversation(this.agent.id, c))
       .map((c) => ({
@@ -163,16 +169,17 @@ export class OutsideAgent {
         pageId: c.resourceId,
       }));
   }
-  protected readableChat(chatId: Id) {
+  protected async readableChat(chatId: Id) {
     const chat = this.store.conversation(chatId);
-    if (!chat || !this.canRead(chat)) throw new AccessError('Not available.');
+    if (!chat || !(await this.canRead(chat))) throw new AccessError('Not available.');
     return chat;
   }
-  private canRead(chat: Conversation) {
-    if (chat.kind === 'dm') return this.isMyDm(chat) && this.sharesSpace(this.dmOther(chat));
+  private async canRead(chat: Conversation) {
+    if (chat.kind === 'dm')
+      return this.isMyDm(chat) && (await this.sharesSpace(this.dmOther(chat)));
     return (
       chat.kind !== 'agent-private' &&
-      this.inSpace(chat.spaceId) &&
+      (await this.inSpace(chat.spaceId)) &&
       this.store.canReadConversation(this.agent.id, chat)
     );
   }
@@ -189,12 +196,12 @@ export class OutsideAgent {
    * A person it shares a live workspace with. A direct message stays open only while that holds,
    * so taking the seat out of a workspace also closes its DMs with the people there.
    */
-  private sharesSpace(userId: Id | null) {
+  private async sharesSpace(userId: Id | null) {
     const person = userId ? this.store.user(userId) : null;
     if (!person || person.kind !== 'human') return false;
-    return this.store
-      .memberSpaces(this.agent.id)
-      .some((spaceId) => this.inSpace(spaceId) && this.store.isMember(person.id, spaceId));
+    for (const spaceId of this.store.memberSpaces(this.agent.id))
+      if (this.store.isMember(person.id, spaceId) && (await this.inSpace(spaceId))) return true;
+    return false;
   }
   private dmInfo(chat: Conversation): ChatInfo {
     return {
@@ -207,19 +214,22 @@ export class OutsideAgent {
     };
   }
   /** Its direct messages with people it still shares a workspace with. */
-  dms(): ChatInfo[] {
-    return this.rows<{ id: Id }>(
+  async dms(): Promise<ChatInfo[]> {
+    const ids = await this.rows<{ id: Id }>(
       `select c.id from conversations c join participants p on p.conversation_id = c.id where c.kind = 'dm' and p.user_id = ? order by c.created_at, c.rowid`,
       this.agent.id,
-    )
-      .map((r) => this.store.conversation(r.id)!)
-      .filter((c) => this.canRead(c))
-      .map((c) => this.dmInfo(c));
+    );
+    const out: ChatInfo[] = [];
+    for (const { id } of ids) {
+      const chat = this.store.conversation(id)!;
+      if (await this.canRead(chat)) out.push(this.dmInfo(chat));
+    }
+    return out;
   }
   /** Opens (or finds) its direct message with a person it shares a workspace with. */
   async openDm(input: { userId?: unknown }) {
     const userId = typeof input.userId === 'string' ? input.userId : '';
-    if (!this.sharesSpace(userId))
+    if (!(await this.sharesSpace(userId)))
       throw new AccessError('You can message people you share a workspace with.');
     return this.dmInfo(await this.store.openDm(this.agent.id, userId));
   }
@@ -227,23 +237,28 @@ export class OutsideAgent {
    * A chat's messages, oldest first. Without `since`, the latest ones; with it, the first ones
    * after that moment, so an agent can page forward by passing the last createdAt it saw.
    */
-  messages(chatId: Id, options: { since?: string; limit?: number } = {}): MessageInfo[] {
-    const chat = this.readableChat(chatId);
+  async messages(
+    chatId: Id,
+    options: { since?: string; limit?: number } = {},
+  ): Promise<MessageInfo[]> {
+    const chat = await this.readableChat(chatId);
     const limit = clampLimit(options.limit);
     const since = readSince(options.since);
     const rows = since
-      ? this.rows<MessageRow>(
+      ? await this.rows<MessageRow>(
           `select ${COLUMNS} from messages where conversation_id = ? and created_at > ? order by created_at, rowid limit ?`,
           chat.id,
           since,
           limit,
         )
-      : this.rows<MessageRow>(
-          `select ${COLUMNS} from messages where conversation_id = ? order by created_at desc, rowid desc limit ?`,
-          chat.id,
-          limit,
+      : (
+          await this.rows<MessageRow>(
+            `select ${COLUMNS} from messages where conversation_id = ? order by created_at desc, rowid desc limit ?`,
+            chat.id,
+            limit,
+          )
         ).reverse();
-    return rows.map((r) => this.messageInfo(r));
+    return this.messageInfos(rows);
   }
   private dmIds = new Map<Id, boolean>();
   /** Everything someone says in its DM is said to it. */
@@ -254,17 +269,21 @@ export class OutsideAgent {
     }
     return this.dmIds.get(chatId)!;
   }
-  /** An answer from one of Sandbox's agents to something this seat asked it. */
-  private answersMe(messageId: Id) {
-    return (
-      this.rows(
-        'select 1 from seat_asks where answer_id = ? and seat_id = ?',
-        messageId,
-        this.agent.id,
-      ).length > 0
+  /** Which of these messages are answers from Sandbox's agents to something this seat asked. */
+  private async answersMe(messageIds: Id[]) {
+    if (!messageIds.length) return new Set<Id>();
+    const found = await this.rows<{ answer_id: Id }>(
+      `select answer_id from seat_asks where seat_id = ? and answer_id in (${messageIds.map(() => '?').join(', ')})`,
+      this.agent.id,
+      ...messageIds,
     );
+    return new Set(found.map((r) => r.answer_id));
   }
-  protected messageInfo(r: MessageRow): MessageInfo {
+  protected async messageInfos(rows: MessageRow[]) {
+    const answers = await this.answersMe(rows.map((r) => r.id));
+    return rows.map((r) => this.messageInfo(r, answers));
+  }
+  protected messageInfo(r: MessageRow, answers: Set<Id>): MessageInfo {
     return {
       id: r.id,
       chatId: r.conversation_id,
@@ -274,7 +293,7 @@ export class OutsideAgent {
       toMe:
         r.addressed_to === this.agent.id ||
         (r.author_id !== this.agent.id && this.inMyDm(r.conversation_id)) ||
-        this.answersMe(r.id),
+        answers.has(r.id),
       createdAt: r.created_at,
     };
   }
@@ -282,7 +301,7 @@ export class OutsideAgent {
    * Messages sent to this agent, in every chat it can still read, oldest first: ones addressed to
    * it, and what people say in its direct messages.
    */
-  inbox(options: { since?: string; limit?: number } = {}): MessageInfo[] {
+  async inbox(options: { since?: string; limit?: number } = {}): Promise<MessageInfo[]> {
     const limit = clampLimit(options.limit);
     const since = readSince(options.since);
     const toMe = `(addressed_to = ? or (author_id != ? and conversation_id in (
@@ -291,26 +310,25 @@ export class OutsideAgent {
       select answer_id from seat_asks where seat_id = ? and answer_id is not null))`;
     const me = [this.agent.id, this.agent.id, this.agent.id, this.agent.id];
     const rows = since
-      ? this.rows<MessageRow>(
+      ? await this.rows<MessageRow>(
           `select ${COLUMNS} from messages where ${toMe} and created_at > ? order by created_at, rowid`,
           ...me,
           since,
         )
-      : this.rows<MessageRow>(
-          `select ${COLUMNS} from messages where ${toMe} order by created_at desc, rowid desc limit ?`,
-          ...me,
-          limit * 4,
+      : (
+          await this.rows<MessageRow>(
+            `select ${COLUMNS} from messages where ${toMe} order by created_at desc, rowid desc limit ?`,
+            ...me,
+            limit * 4,
+          )
         ).reverse();
     const readable = new Map<Id, boolean>();
-    const canRead = (chatId: Id) => {
-      if (!readable.has(chatId)) {
-        const chat = this.store.conversation(chatId);
-        readable.set(chatId, !!chat && this.canRead(chat));
-      }
-      return readable.get(chatId)!;
-    };
-    const kept = rows.filter((r) => canRead(r.conversation_id));
-    return (since ? kept.slice(0, limit) : kept.slice(-limit)).map((r) => this.messageInfo(r));
+    for (const chatId of new Set(rows.map((r) => r.conversation_id))) {
+      const chat = this.store.conversation(chatId);
+      readable.set(chatId, !!chat && (await this.canRead(chat)));
+    }
+    const kept = rows.filter((r) => readable.get(r.conversation_id));
+    return this.messageInfos(since ? kept.slice(0, limit) : kept.slice(-limit));
   }
 
   // ---------- writes: as itself, where it is a member, like a person ----------
@@ -325,7 +343,7 @@ export class OutsideAgent {
     input: { text?: unknown; replyTo?: unknown; ask?: unknown },
     asks?: SeatAsks,
   ) {
-    const chat = this.readableChat(chatId);
+    const chat = await this.readableChat(chatId);
     const asked = input.ask !== undefined && input.ask !== null && input.ask !== '';
     if (asked && !asks) throw new InputError("Asking Sandbox's agents is not available here.");
     const agent = asked ? await asks!.check(this.agent, chat, input.ask) : null;
@@ -336,19 +354,22 @@ export class OutsideAgent {
       ...(agent ? { addressedTo: agent.id } : {}),
     });
     if (agent) await asks!.record(message);
-    return this.messageInfo({
-      id: message.id,
-      conversation_id: message.conversationId,
-      author_id: message.authorId,
-      text: message.text,
-      reply_to: message.replyTo,
-      addressed_to: message.addressedTo,
-      created_at: message.createdAt,
-    });
+    const [info] = await this.messageInfos([
+      {
+        id: message.id,
+        conversation_id: message.conversationId,
+        author_id: message.authorId,
+        text: message.text,
+        reply_to: message.replyTo,
+        addressed_to: message.addressedTo,
+        created_at: message.createdAt,
+      },
+    ]);
+    return info;
   }
   /** A new doc in a workspace: shared with the space unless asked to keep it private to itself. */
   async createDoc(spaceId: Id, input: { title?: unknown; body?: unknown; visibility?: unknown }) {
-    this.space(spaceId);
+    await this.space(spaceId);
     const page = await this.store.createResource(this.agent.id, {
       spaceId,
       kind: 'doc',
@@ -360,7 +381,7 @@ export class OutsideAgent {
   }
   /** Renames a page, or replaces a doc's Markdown. People editing it see the new text at once. */
   async editPage(pageId: Id, input: { title?: unknown; body?: unknown }) {
-    const page = this.writablePage(pageId);
+    const page = await this.writablePage(pageId);
     const body = typeof input.body === 'string' ? input.body : undefined;
     if (body !== undefined && page.kind !== 'doc')
       throw new InputError('Only a doc takes new text here; change a sheet with its cells.');
@@ -374,7 +395,7 @@ export class OutsideAgent {
   }
   /** Sets cells on a sheet, counted from 0. A linked sheet passes them on as a person's edits do. */
   async setCells(pageId: Id, input: { edits?: unknown }) {
-    const page = this.writablePage(pageId);
+    const page = await this.writablePage(pageId);
     if (page.kind !== 'sheet') throw new InputError('Cells are only on sheets.');
     if (!Array.isArray(input.edits)) throw new InputError('Send edits: [{ row, col, value }].');
     await this.store.setCells(
@@ -388,8 +409,8 @@ export class OutsideAgent {
     );
     return this.page(page.id);
   }
-  private writablePage(pageId: Id) {
-    const page = this.readablePage(pageId);
+  private async writablePage(pageId: Id) {
+    const page = await this.readablePage(pageId);
     // A workspace's About page is kept by its own agent; a browser page is what its browser shows.
     if (page.role || page.kind === 'browser')
       throw new AccessError('This page is kept by Sandbox.');
@@ -397,8 +418,8 @@ export class OutsideAgent {
   }
 
   /** Sandbox's own agents it may ask in a chat it can read, by id and name. */
-  askable(chatId: Id, asks?: SeatAsks) {
-    const chat = this.readableChat(chatId);
+  async askable(chatId: Id, asks?: SeatAsks) {
+    const chat = await this.readableChat(chatId);
     return (asks?.askable(chat) ?? []).map((a) => ({
       id: a.id,
       name: a.name,
@@ -407,37 +428,40 @@ export class OutsideAgent {
   }
 
   /** A message as this agent would read it, or null if it cannot read that chat. */
-  seeMessage(message: Message): MessageInfo | null {
+  async seeMessage(message: Message): Promise<MessageInfo | null> {
     try {
-      this.readableChat(message.conversationId);
+      await this.readableChat(message.conversationId);
     } catch {
       return null;
     }
-    return this.messageInfo({
-      id: message.id,
-      conversation_id: message.conversationId,
-      author_id: message.authorId,
-      text: message.text,
-      reply_to: message.replyTo,
-      addressed_to: message.addressedTo,
-      created_at: message.createdAt,
-    });
+    const [info] = await this.messageInfos([
+      {
+        id: message.id,
+        conversation_id: message.conversationId,
+        author_id: message.authorId,
+        text: message.text,
+        reply_to: message.replyTo,
+        addressed_to: message.addressedTo,
+        created_at: message.createdAt,
+      },
+    ]);
+    return info;
   }
   /** A page's details as this agent would see them, or null if it cannot open it. */
-  seePage(pageId: Id): PageInfo | null {
+  async seePage(pageId: Id): Promise<PageInfo | null> {
     try {
-      return this.pageInfo(this.readablePage(pageId));
+      return this.pageInfo(await this.readablePage(pageId));
     } catch {
       return null;
     }
   }
 
-  me() {
+  async me() {
     const owner = this.agent.ownerId ? this.store.user(this.agent.ownerId) : null;
     return {
       agent: { id: this.agent.id, name: this.agent.name, purpose: this.agent.purpose ?? '' },
       owner: owner ? { id: owner.id, name: owner.name } : null,
-      spaces: this.spaces().map(({ id, name }) => ({ id, name })),
+      spaces: (await this.spaces()).map(({ id, name }) => ({ id, name })),
     };
   }
 }

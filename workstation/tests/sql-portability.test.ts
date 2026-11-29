@@ -9,7 +9,15 @@ import { openSql } from '../server/sql/open.ts';
 // server/sql/index.ts for the usual swaps). This asks Postgres to parse and plan every query
 // written in server/store.ts, and in the modules already on the async layer, against the Postgres
 // schema. It runs where TEST_DATABASE_URL is set.
-const FILES = ['store.ts', 'seats.ts', 'seat-asks.ts', 'webhooks.ts', 'oauth.ts'];
+const FILES = [
+  'store.ts',
+  'seats.ts',
+  'seat-asks.ts',
+  'webhooks.ts',
+  'oauth.ts',
+  'api.ts',
+  'changes.ts',
+];
 const postgresUrl = process.env.TEST_DATABASE_URL;
 if (process.env.CI && !postgresUrl) throw new Error('CI must set TEST_DATABASE_URL');
 

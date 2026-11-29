@@ -266,7 +266,7 @@ export class Webhooks {
           for (const hook of await this.live()) {
             if (hook.agent_id === message.authorId) continue;
             const agent = this.store.user(hook.agent_id);
-            const seen = agent && new OutsideAgent(this.store, agent).seeMessage(message);
+            const seen = agent && (await new OutsideAgent(this.store, agent).seeMessage(message));
             if (seen) this.send(hook, 'message.created', { message: seen });
           }
         })(),
@@ -296,7 +296,7 @@ export class Webhooks {
   private async pageChanged(hookId: Id, resourceId: Id) {
     const still = (await this.live()).find((h) => h.id === hookId);
     const agent = still && this.store.user(still.agent_id);
-    const seen = agent && new OutsideAgent(this.store, agent).seePage(resourceId);
+    const seen = agent && (await new OutsideAgent(this.store, agent).seePage(resourceId));
     if (still && seen) this.send(still, 'page.changed', { page: seen });
   }
 
