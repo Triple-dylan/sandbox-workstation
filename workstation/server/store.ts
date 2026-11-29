@@ -1056,7 +1056,10 @@ export class Store {
     if (!spaceId) return null;
     const existing = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
     if (existing) return existing;
-    return this.insertResource(userId, { spaceId, ...ABOUT_YOU });
+    const resourceId = await this.sql.transaction((tx) =>
+      this.addResource(tx, userId, { spaceId, ...ABOUT_YOU }),
+    );
+    return (await this.resource(resourceId))!;
   }
   async personalSpace(userId: Id) {
     const row = await this.sql.get(
@@ -1293,7 +1296,7 @@ export class Store {
     ];
     return { resourceId, rows };
   }
-  /** A new page, saved at once. Making a space or an agent uses this until they move too. */
+  /** A new page, saved at once, for the migrations that run as the store opens. */
   private insertResource(actorId: Id, input: NewResource) {
     const { resourceId, rows } = this.resourceRows(actorId, input);
     for (const [query, ...args] of rows) this.run(query, ...args);
