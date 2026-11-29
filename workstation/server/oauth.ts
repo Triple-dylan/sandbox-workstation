@@ -318,13 +318,15 @@ export class OAuth {
       let agentId = form.get('agent') ?? '';
       try {
         if (agentId === 'new') {
-          agentId = this.seats.create(me.id, {
-            name: form.get('name') || pending.client.name,
-            spaceId: form.get('spaceId') || null,
-          }).seat.agent.id;
+          agentId = (
+            await this.seats.create(me.id, {
+              name: form.get('name') || pending.client.name,
+              spaceId: form.get('spaceId') || null,
+            })
+          ).seat.agent.id;
           // Its first token was made with it; this sign-in gets its own, named for the client.
           const first = this.seats.seat(agentId).tokens[0];
-          if (first) this.seats.revokeToken(me.id, agentId, first.id);
+          if (first) await this.seats.revokeToken(me.id, agentId, first.id);
         } else {
           const seat = this.seats.mine(me.id).find((s) => s.agent.id === agentId);
           if (!seat || seat.agent.retired) throw new Error('Not your agent.');
@@ -372,7 +374,7 @@ export class OAuth {
       const client = this.client(code.clientId);
       let token;
       try {
-        token = this.seats.newToken(
+        token = await this.seats.newToken(
           code.actorId,
           code.agentId,
           `${client?.name ?? 'Client'} sign-in`,

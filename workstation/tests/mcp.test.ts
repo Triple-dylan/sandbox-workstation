@@ -25,7 +25,7 @@ async function setup() {
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const elsewhere = await store.createProject(maya.id, 'Elsewhere');
-  const { seat, token } = seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
+  const { seat, token } = await seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   let n = 0;
   const rpc = async (method: string, params: unknown = {}, bearer = token.token) => {
     const res = await fetch(`${base}/mcp`, {

@@ -524,13 +524,8 @@ export class Store {
       ],
     };
   }
-  createAgent(name: string, scope: Parameters<Store['agentRow']>[1]) {
-    const taken = Number(this.get(AGENT_COUNT)!.n);
-    const { agentId, row } = this.agentRow(name, scope, taken);
-    this.run(...row);
-    return agentId;
-  }
-  private async addAgent(tx: Sql, name: string, scope: Parameters<Store['agentRow']>[1]) {
+  /** A new agent, made in the transaction `tx`. */
+  async addAgent(tx: Sql, name: string, scope: Parameters<Store['agentRow']>[1]) {
     const taken = Number((await tx.get(AGENT_COUNT))!.n);
     const { agentId, row } = this.agentRow(name, scope, taken);
     await tx.run(...row);

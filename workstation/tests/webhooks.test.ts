@@ -43,7 +43,7 @@ async function setup() {
   const maya = await store.createHuman('Maya');
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
-  const { seat, token } = seats.create(dylan.id, { name: 'Grok', spaceId: launch.id });
+  const { seat, token } = await seats.create(dylan.id, { name: 'Grok', spaceId: launch.id });
   const general = store
     .snapshot(dylan.id, [], { id: scriptedRuntime.id, label: scriptedRuntime.label })
     .conversations.find((c) => c.kind === 'channel' && c.spaceId === launch.id)!;
@@ -144,9 +144,9 @@ test('webhooks: a failed delivery is retried; a revoked token or retired seat st
   assert.equal(webhooks.list(seat.agent.id)[0].lastStatus, 200);
   assert.equal(webhooks.list(seat.agent.id)[0].lastError, null);
   // The token that made it is revoked: it stops, even though the seat has another token.
-  const spare = seats.newToken(dylan.id, seat.agent.id, 'spare');
+  const spare = await seats.newToken(dylan.id, seat.agent.id, 'spare');
   const first = seats.seat(seat.agent.id).tokens.find((t) => t.label === 'First token')!;
-  seats.revokeToken(dylan.id, seat.agent.id, first.id);
+  await seats.revokeToken(dylan.id, seat.agent.id, first.id);
   await store.postMessage(maya.id, { conversationId: general.id, text: 'two' });
   await settle();
   assert.equal(got.length, 2);
@@ -185,7 +185,7 @@ test('webhooks: each try is logged for the seat, without the event contents', as
   assert.equal((await call('GET', `/webhooks/${hook.id}/deliveries?limit=1`)).body.length, 1);
 
   // Another seat cannot read it.
-  const other = seats.create(dylan.id, { name: 'Other' });
+  const other = await seats.create(dylan.id, { name: 'Other' });
   assert.equal(
     (await call('GET', `/webhooks/${hook.id}/deliveries`, undefined, other.token.token)).status,
     403,

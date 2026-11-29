@@ -21,7 +21,7 @@ async function setup() {
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
   const other = await store.createProject(sam.id, 'Other');
-  const { seat, token } = seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
+  const { seat, token } = await seats.create(dylan.id, { name: 'Codex', spaceId: launch.id });
   const snap = (userId: string) =>
     store.snapshot(userId, [], { id: scriptedRuntime.id, label: scriptedRuntime.label });
   const general = snap(dylan.id).conversations.find(
@@ -63,10 +63,10 @@ test('api: only a live seat token gets in; a cookie or a revoked token does not'
   assert.equal(me.body.agent.name, 'Codex');
   assert.equal(me.body.owner.name, 'Dylan');
   assert.equal(me.body.spaces.length, 1);
-  seats.revokeToken(dylan.id, seat.agent.id, seats.seat(seat.agent.id).tokens[0].id);
+  await seats.revokeToken(dylan.id, seat.agent.id, seats.seat(seat.agent.id).tokens[0].id);
   assert.equal((await get('/me', token.token)).status, 401);
   assert.equal(
-    (await get('/nothing-here', seats.newToken(dylan.id, seat.agent.id, 'b').token)).status,
+    (await get('/nothing-here', (await seats.newToken(dylan.id, seat.agent.id, 'b')).token)).status,
     404,
   );
 });
@@ -143,7 +143,7 @@ test('api: it reads pages like a member, never its owner’s or anyone’s priva
   assert.equal((await get(`/pages/${dylanDraft.id}`)).body.body, 'mine');
 
   // Taken out of the workspace, it reads nothing there.
-  seats.leave(dylan.id, seat.agent.id, launch.id);
+  await seats.leave(dylan.id, seat.agent.id, launch.id);
   assert.equal((await get(`/pages/${plan.id}`)).status, 403);
   assert.deepEqual((await get('/spaces')).body, []);
 });
