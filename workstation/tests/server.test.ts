@@ -623,12 +623,12 @@ test('http: sessions, CSRF header, auth and static path traversal', async () => 
 
 test('roster: project agents are shared, personal agents stay with their owner, and both can be edited', async () => {
   const { store, dylan, maya, sam, project, general, snap } = await setup();
-  const scout = store.newAgent(dylan.id, {
+  const scout = await store.newAgent(dylan.id, {
     name: 'Scout',
     purpose: 'Compare vendors',
     spaceId: project.id,
   });
-  const mine = store.newAgent(dylan.id, { name: 'Notebook', purpose: 'My own notes' });
+  const mine = await store.newAgent(dylan.id, { name: 'Notebook', purpose: 'My own notes' });
   assert.equal(scout.role, 'project');
   assert.equal(mine.role, 'personal');
   // A teammate sees the shared agent and may address it; the private one is invisible to them.
@@ -1111,7 +1111,7 @@ test('a removed item can be brought back by the person who removed it', async ()
 
 test('retiring an agent stops its work and keeps its history', async () => {
   const { store, dylan, project, general, snap } = await setup();
-  const scout = store.newAgent(dylan.id, { name: 'Scout', spaceId: project.id });
+  const scout = await store.newAgent(dylan.id, { name: 'Scout', spaceId: project.id });
   const goal = await store.createGoal(dylan.id, { spaceId: project.id, title: 'Compare quotes' });
   await store.updateGoal(dylan.id, goal.id, { agentId: scout.id });
   await store.retireAgent(dylan.id, scout.id);
@@ -2539,7 +2539,7 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
     },
   };
   const { store, engine, dylan, maya, general, agent, project, snap } = await setup(runtime);
-  const finance = store.newAgent(dylan.id, {
+  const finance = await store.newAgent(dylan.id, {
     name: 'Finance',
     purpose: 'Budget',
     spaceId: project.id,

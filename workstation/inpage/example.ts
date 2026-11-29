@@ -171,14 +171,14 @@ export async function seedExample(store, meId: string) {
   );
 
   // ---- Agents and the plan
-  const scout = store.newAgent(meId, {
+  const scout = await store.newAgent(meId, {
     name: 'Scout',
     purpose: 'Competitive and pricing research',
     instructions:
       'Keep Competitive notes current. When a competitor price changes, say so and name the source page.',
     spaceId,
   });
-  const editor = store.newAgent(maya.id, {
+  const editor = await store.newAgent(maya.id, {
     name: 'Editor',
     purpose: 'Messaging and copy in our voice',
     instructions:

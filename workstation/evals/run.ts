@@ -214,7 +214,7 @@ const cases: Case[] = [
     name: 'the workspace agent brings in the specialist who fits',
     async run() {
       const s = await space();
-      const finance = s.store.newAgent(s.dylan.id, {
+      const finance = await s.store.newAgent(s.dylan.id, {
         name: 'Finance',
         purpose: 'Owns pricing, the budget and anything about money',
         spaceId: s.project.id,
