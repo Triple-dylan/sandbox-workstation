@@ -387,8 +387,10 @@ export class Store {
       );
     }
     // Accounts made before private spaces had a context page get one.
-    for (const row of this.all(`select owner_id from spaces where kind = 'personal'`))
-      this.ensureAboutYou(row.owner_id as Id);
+    for (const row of this.all(
+      `select s.id, s.owner_id from spaces s where s.kind = 'personal' and not exists (select 1 from resources r where r.space_id = s.id and r.role = 'orientation' and r.deleted = 0)`,
+    ))
+      this.insertResource(row.owner_id as Id, { spaceId: row.id as Id, ...ABOUT_YOU });
   }
 
   onChange(listener: (event: ChangeEvent) => void) {
@@ -915,7 +917,7 @@ export class Store {
     if (name === space.name) return this.space(spaceId)!;
     // Names that were made from the old one follow it; anything renamed by hand stays as it is.
     const agent = this.projectAgent(spaceId);
-    const about = this.resourcesIn(spaceId).find((r) => r.role === 'orientation');
+    const about = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
     await this.sql.transaction(async (tx) => {
       await tx.run('update spaces set name = ? where id = ?', name, spaceId);
       if (agent?.name === `${space.name} agent`)
@@ -975,10 +977,12 @@ export class Store {
     return row ? toUser(row) : null;
   }
   /** Every agent that belongs to a project; the first is the one that keeps its context current. */
-  projectAgents(spaceId: Id) {
-    return this.all(
-      `select * from users where kind = 'agent' and role = 'project' and space_id = ? and retired = 0 order by created_at, rowid`,
-      spaceId,
+  async projectAgents(spaceId: Id) {
+    return (
+      await this.sql.all(
+        `select * from users where kind = 'agent' and role = 'project' and space_id = ? and retired = 0 order by created_at, rowid`,
+        spaceId,
+      )
     ).map(toUser);
   }
   /**
@@ -1036,10 +1040,10 @@ export class Store {
    * material, and your agent consolidates it into pages there. "About you" is the page it keeps
    * current across them, as a workspace agent keeps "About <workspace>". Only you and it read it.
    */
-  ensureAboutYou(userId: Id) {
+  async ensureAboutYou(userId: Id) {
     const spaceId = this.personalSpace(userId);
     if (!spaceId) return null;
-    const existing = this.resourcesIn(spaceId).find((r) => r.role === 'orientation');
+    const existing = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
     if (existing) return existing;
     return this.insertResource(userId, { spaceId, ...ABOUT_YOU });
   }
@@ -1061,11 +1065,11 @@ export class Store {
   }
 
   /** A person's own conversation with their agent. */
-  privateChat(userId: Id) {
+  async privateChat(userId: Id) {
     const agent = this.personalAgent(userId);
     if (!agent) return null;
     return (
-      this.all(`select id from conversations where kind = 'agent-private'`)
+      (await this.sql.all(`select id from conversations where kind = 'agent-private'`))
         .map((r) => this.conversation(r.id)!)
         .find((c) => c.participantIds.includes(agent.id) && c.participantIds.includes(userId)) ??
       null
@@ -1123,7 +1127,7 @@ export class Store {
     const r = await this.agentRequest(requestId);
     if (!r || r.toUserId !== actorId) throw new AccessError('Not available.');
     if (r.status !== 'pending') throw new InputError('Already answered.');
-    const chat = this.privateChat(actorId);
+    const chat = await this.privateChat(actorId);
     if (!chat) throw new InputError('You have no agent to draft with.');
     const asker = this.user(r.fromUserId)?.name ?? 'Someone';
     const draft = await this.postMessage(actorId, {
@@ -1146,7 +1150,7 @@ export class Store {
     if (r.status === 'sent' || r.status === 'declined') throw new InputError('Already answered.');
     const answer = text.trim().slice(0, 6000);
     if (!answer) throw new InputError('Write what to send.');
-    const theirChat = this.privateChat(r.fromUserId);
+    const theirChat = await this.privateChat(r.fromUserId);
     const myAgent = this.personalAgent(actorId);
     if (!theirChat || !myAgent) throw new InputError('They can no longer be reached this way.');
     await this.postMessage(
@@ -1186,14 +1190,22 @@ export class Store {
     const row = this.get('select * from resources where id = ? and deleted = 0', resourceId);
     return row ? toResource(row) : null;
   }
-  resourcesIn(spaceId: Id) {
-    return this.all(
-      'select * from resources where space_id = ? and deleted = 0 order by created_at, rowid',
-      spaceId,
+  async resourcesIn(spaceId: Id) {
+    return (
+      await this.sql.all(
+        'select * from resources where space_id = ? and deleted = 0 order by created_at, rowid',
+        spaceId,
+      )
     ).map(toResource);
   }
-  readableResources(userId: Id, spaceId: Id) {
-    return this.resourcesIn(spaceId).filter((r) => this.canReadResource(userId, r));
+  async readableResources(userId: Id, spaceId: Id) {
+    return (await this.resourcesIn(spaceId)).filter((r) => this.canReadResource(userId, r));
+  }
+  /** What this person can read across these spaces, space by space. */
+  async readableIn(userId: Id, spaceIds: readonly Id[]) {
+    const found: Resource[] = [];
+    for (const spaceId of spaceIds) found.push(...(await this.readableResources(userId, spaceId)));
+    return found;
   }
   /** Brings back something the same person removed. */
   async restoreResource(actorId: Id, resourceId: Id) {
@@ -1319,7 +1331,7 @@ export class Store {
         throw new InputError('That is not an image this board can show.');
       title = title || 'Image';
     } else if (input.kind === 'plan') {
-      const existing = this.resourcesIn(space.id).find(
+      const existing = (await this.resourcesIn(space.id)).find(
         (r) => r.kind === 'plan' && r.parentId === (input.parentId ?? null),
       );
       if (existing)
@@ -1575,7 +1587,7 @@ export class Store {
       throw new AccessError('Not available.');
     if (resource.role) throw new InputError('Project structure cannot be removed.');
     // Arrows joined to it, and cards or pins showing it, go with it.
-    const joined = this.resourcesIn(resource.spaceId).filter((other) => {
+    const joined = (await this.resourcesIn(resource.spaceId)).filter((other) => {
       const link = other.kind === 'arrow' || other.kind === 'embed' ? parse<any>(other.body) : null;
       return link && [link.from, link.to, link.resourceId].includes(resourceId);
     });
@@ -1892,8 +1904,8 @@ export class Store {
     );
   }
   /** The stored context of a message: what its sender was looking at. */
-  messageContext(messageId: Id) {
-    const row = this.get('select context from messages where id = ?', messageId);
+  async messageContext(messageId: Id) {
+    const row = await this.sql.get('select context from messages where id = ?', messageId);
     return (
       parse<{
         resourceIds: Id[];
@@ -2017,7 +2029,7 @@ export class Store {
     return this.conversation(opened.id)!;
   }
   /** Agents that may be addressed in this conversation. */
-  addressableAgents(userId: Id, conversation: Conversation) {
+  async addressableAgents(userId: Id, conversation: Conversation) {
     const agents: User[] = [];
     if (conversation.kind === 'agent-private')
       for (const p of conversation.participantIds) {
@@ -2030,11 +2042,13 @@ export class Store {
     ) {
       if (this.isMember(userId, conversation.spaceId))
         agents.push(
-          ...this.projectAgents(conversation.spaceId),
+          ...(await this.projectAgents(conversation.spaceId)),
           // Agent seats that joined this space: a message to one waits for it to read.
-          ...this.all(
-            `select u.* from members m join users u on u.id = m.user_id where m.space_id = ? and u.kind = 'agent' and u.role = 'outside' and u.retired = 0 order by u.created_at`,
-            conversation.spaceId,
+          ...(
+            await this.sql.all(
+              `select u.* from members m join users u on u.id = m.user_id where m.space_id = ? and u.kind = 'agent' and u.role = 'outside' and u.retired = 0 order by u.created_at`,
+              conversation.spaceId,
+            )
           ).map(toUser),
         );
     }
@@ -2044,8 +2058,12 @@ export class Store {
    * The agent a person is still talking to, when they don't tag one: the agent in the thread they
    * reply in, or the agent whose question to them is the last thing said here, within 15 minutes.
    */
-  private continuingWith(actorId: Id, conversation: Conversation, replyTo: Id | null): Id | null {
-    const allowed = new Set(this.addressableAgents(actorId, conversation).map((a) => a.id));
+  private async continuingWith(
+    actorId: Id,
+    conversation: Conversation,
+    replyTo: Id | null,
+  ): Promise<Id | null> {
+    const allowed = new Set((await this.addressableAgents(actorId, conversation)).map((a) => a.id));
     const isAgent = (userId: Id | null | undefined) => !!userId && allowed.has(userId);
     if (replyTo) {
       const root = this.get('select * from messages where id = ?', replyTo);
@@ -2103,7 +2121,11 @@ export class Store {
     if (!text) throw new InputError('Message is empty.');
     const actor = this.user(actorId)!;
     if (request.addressedTo && actor.kind === 'human') {
-      if (!this.addressableAgents(actorId, conversation).some((a) => a.id === request.addressedTo))
+      if (
+        !(await this.addressableAgents(actorId, conversation)).some(
+          (a) => a.id === request.addressedTo,
+        )
+      )
         throw new InputError('That agent is not part of this conversation.');
     }
     const delegated = !!request.delegate && actor.kind === 'human';
@@ -2162,7 +2184,7 @@ export class Store {
     const addressedTo =
       request.addressedTo ??
       (actor.kind === 'human' && conversation.kind !== 'agent-private'
-        ? this.continuingWith(actorId, conversation, request.replyTo ?? null)
+        ? await this.continuingWith(actorId, conversation, request.replyTo ?? null)
         : null);
     const messageId = id();
     const message = await this.sql.transaction(async (tx) => {
@@ -2680,7 +2702,7 @@ export class Store {
       // On a canvas, a card for the new page goes under what is there.
       const below =
         canvas?.kind === 'canvas'
-          ? this.resourcesIn(space.id)
+          ? (await this.resourcesIn(space.id))
               .filter((r) => r.parentId === canvas.id && r.placement)
               .reduce((y, r) => Math.max(y, r.placement!.y + r.placement!.height), 0)
           : null;
@@ -2817,7 +2839,7 @@ export class Store {
   }
   /** Agent-side resource write: routine context upkeep (orientation) needs no approval. */
   async agentWriteOrientation(agentId: Id, spaceId: Id, body: string) {
-    const orientation = this.resourcesIn(spaceId).find((r) => r.role === 'orientation');
+    const orientation = (await this.resourcesIn(spaceId)).find((r) => r.role === 'orientation');
     if (!orientation || !this.isMember(agentId, spaceId)) throw new AccessError('Not available.');
     return this.updateResource(agentId, orientation.id, { body });
   }
@@ -3140,9 +3162,12 @@ export class Store {
     const grants = new Map<Id, Id[]>();
     for (const g of await this.sql.all('select resource_id, user_id from grants'))
       grants.set(g.resource_id, [...(grants.get(g.resource_id) ?? []), g.user_id]);
-    const resources = spaces
-      .flatMap((s) => this.readableResources(userId, s.id))
-      .map((r) => (grants.has(r.id) ? { ...r, grants: grants.get(r.id) } : r));
+    const resources = (
+      await this.readableIn(
+        userId,
+        spaces.map((s) => s.id),
+      )
+    ).map((r) => (grants.has(r.id) ? { ...r, grants: grants.get(r.id) } : r));
     const conversations = (
       await this.sql.all('select id from conversations order by created_at, rowid')
     )

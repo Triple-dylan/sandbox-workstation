@@ -647,7 +647,7 @@ test('roster: project agents are shared, personal agents stay with their owner, 
   const mayaView = await snap(maya.id);
   assert.ok(mayaView.users.some((u) => u.id === scout.id));
   assert.ok(!mayaView.users.some((u) => u.id === mine.id));
-  assert.ok(store.addressableAgents(maya.id, general).some((a) => a.id === scout.id));
+  assert.ok((await store.addressableAgents(maya.id, general)).some((a) => a.id === scout.id));
   assert.ok(
     (await snap(dylan.id)).conversations.some(
       (c) => c.kind === 'agent-private' && c.participantIds.includes(mine.id),
@@ -679,9 +679,9 @@ test('an agent asked for in conversation joins the roster only after a person ap
     (a) => a.proposal.kind === 'create-agent',
   )!;
   assert.equal(approval.proposal.title, 'Courier');
-  assert.equal(store.projectAgents(project.id).length, 1);
+  assert.equal((await store.projectAgents(project.id)).length, 1);
   await store.decideApproval(dylan.id, approval.id, 'approved');
-  const added = store.projectAgents(project.id).find((a) => a.name === 'Courier')!;
+  const added = (await store.projectAgents(project.id)).find((a) => a.name === 'Courier')!;
   assert.equal(added.purpose, 'track deliveries');
 });
 
@@ -1137,7 +1137,7 @@ test('retiring an agent stops its work and keeps its history', async () => {
   await store.updateGoal(dylan.id, goal.id, { agentId: scout.id });
   await store.retireAgent(dylan.id, scout.id);
   assert.equal((await snap(dylan.id)).users.find((u) => u.id === scout.id)?.retired, true);
-  assert.ok(!store.addressableAgents(dylan.id, general).some((a) => a.id === scout.id));
+  assert.ok(!(await store.addressableAgents(dylan.id, general)).some((a) => a.id === scout.id));
   assert.equal((await snap(dylan.id)).goals[0].agentId, null);
 });
 
@@ -2577,7 +2577,7 @@ test('agents asking agents: exchanges say who asked, and a teammate’s agent an
   assert.deepEqual(fromFinance.asked, { agentId: agent.id, request: 'Is the budget on plan?' });
 
   // Dylan's agent asks Maya's agent: it becomes a request to Maya, not a reply from her agent.
-  const mine = store.privateChat(dylan.id)!;
+  const mine = (await store.privateChat(dylan.id))!;
   const mayaAgent = store.personalAgent(maya.id)!;
   await store.postMessage(dylan.id, {
     conversationId: mine.id,
@@ -2959,6 +2959,6 @@ test('your private space: a file your agent could not read is said in your priva
     source: { name: 'notes.txt', type: 'Text' },
   });
   await engine.idle();
-  const said = store.messages(store.privateChat(dylan.id)!.id, 10).at(-1)!;
+  const said = store.messages((await store.privateChat(dylan.id))!.id, 10).at(-1)!;
   assert.match(said.text, /couldn't finish that: The model is busy/);
 });
