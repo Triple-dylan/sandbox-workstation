@@ -43,7 +43,7 @@ test('dead links: expired and replaced invites and used or expired sign-in links
   assert.equal(count('invites'), 3);
   assert.equal(count('signin_links'), 3);
 
-  assert.deepEqual(clearDeadLinks(db), { invites: 2, signIns: 2 });
+  assert.deepEqual(await clearDeadLinks(store.sql), { invites: 2, signIns: 2 });
   assert.equal(count('invites'), 1);
   assert.equal(count('signin_links'), 1);
   // What still works keeps working; what was dead says so, exactly as before.
@@ -52,7 +52,11 @@ test('dead links: expired and replaced invites and used or expired sign-in links
   await assert.rejects(() => store.inviteInfo(stale.token), /expired or been replaced/);
   await assert.rejects(() => store.useSignInLink(expired.token), /used or has expired/);
   assert.equal((await store.useSignInLink(live.token)).id, dylan.id);
-  assert.deepEqual(clearDeadLinks(db), { invites: 0, signIns: 1 }, 'the link just used goes next');
+  assert.deepEqual(
+    await clearDeadLinks(store.sql),
+    { invites: 0, signIns: 1 },
+    'the link just used goes next',
+  );
   assert.equal(
     (await store.invite(dylan.id, launch.id)).token,
     current.token,

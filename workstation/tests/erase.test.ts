@@ -100,8 +100,8 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   const session = await store.createSession(dylan.id);
   await app.engine.idle();
 
-  assert.throws(() => deleteMyData(store, dylan.id, 'dylan'), /Type Dylan exactly/);
-  deleteMyData(store, dylan.id, ' Dylan ');
+  await assert.rejects(() => deleteMyData(store, dylan.id, 'dylan'), /Type Dylan exactly/);
+  await deleteMyData(store, dylan.id, ' Dylan ');
 
   // Theirs alone: gone, with nothing anywhere still naming them.
   assert.deepEqual(holding(store.db, [personal, agent.id, diary.id, draft.id, said.id]), []);
@@ -149,14 +149,14 @@ test('delete my data: a workspace others are still in must be deleted first; sol
   const old = await store.createProject(maya.id, 'Old');
   await store.addMember(maya.id, old.id, dylan.id);
   await store.deleteProject(maya.id, old.id, 'Old');
-  assert.throws(
+  await assert.rejects(
     () => deleteMyData(store, maya.id, 'Maya'),
     /You started Launch, and others are still in it\. Delete it in People first\./,
   );
   assert.equal(store.user(maya.id)!.name, 'Maya', 'nothing changed');
   assert.ok(store.resource(page.id));
   await store.deleteProject(maya.id, launch.id, 'Launch');
-  deleteMyData(store, maya.id, 'Maya');
+  await deleteMyData(store, maya.id, 'Maya');
   // Every workspace she started goes now, deleted ones without waiting for the purge.
   assert.deepEqual(holding(store.db, [solo.id, old.id, launch.id, page.id]), []);
   assert.ok(store.personalSpace(dylan.id), 'others keep their own spaces');
@@ -165,7 +165,7 @@ test('delete my data: a workspace others are still in must be deleted first; sol
 test('delete my data: only a person can ask, only for themselves, from the app', async () => {
   const { app, store, dylan, maya } = await setup();
   const agent = store.personalAgent(dylan.id)!;
-  assert.throws(() => deleteMyData(store, agent.id, agent.name), /Unknown person/);
+  await assert.rejects(() => deleteMyData(store, agent.id, agent.name), /Unknown person/);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   const h = { 'content-type': 'application/json', 'x-workstation': '1' };

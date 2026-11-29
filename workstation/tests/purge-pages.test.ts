@@ -85,9 +85,13 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   await app.engine.idle();
 
   await store.deleteResource(dylan.id, page.id);
-  assert.deepEqual(purgeDeletedPages(store.db), [], 'not on the day it is deleted');
+  assert.deepEqual(await purgeDeletedPages(store.sql), [], 'not on the day it is deleted');
   ago(store.db, [page.id], PURGE_AFTER_DAYS - 1);
-  assert.deepEqual(purgeDeletedPages(store.db), [], 'nor a day before the grace period ends');
+  assert.deepEqual(
+    await purgeDeletedPages(store.sql),
+    [],
+    'nor a day before the grace period ends',
+  );
   await store.restoreResource(dylan.id, page.id);
   assert.ok(
     snap(maya.id).resources.some((r) => r.id === page.id),
@@ -96,7 +100,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
 
   await store.deleteResource(dylan.id, page.id);
   ago(store.db, [page.id], PURGE_AFTER_DAYS);
-  assert.deepEqual(purgeDeletedPages(store.db), [page.id]);
+  assert.deepEqual(await purgeDeletedPages(store.sql), [page.id]);
   assert.deepEqual(leftovers(store.db, [page.id, talk.id, said.id]), [], 'nothing names it');
   await assert.rejects(() => store.restoreResource(dylan.id, page.id), /Not available/);
   assert.ok(
@@ -104,7 +108,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
     'live pages stay',
   );
   assert.ok(snap(maya.id).messages.some((m) => m.conversationId === general.id));
-  assert.deepEqual(purgeDeletedPages(store.db), [], 'a second run finds nothing');
+  assert.deepEqual(await purgeDeletedPages(store.sql), [], 'a second run finds nothing');
 });
 
 test('purge pages: arrows and cards that went with a page go too; a folder waits for what is in it', async () => {
@@ -132,7 +136,7 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
   });
   await store.deleteResource(dylan.id, b.id);
   ago(store.db, [b.id, arrow.id], PURGE_AFTER_DAYS + 1);
-  assert.deepEqual(purgeDeletedPages(store.db).sort(), [arrow.id, b.id].sort());
+  assert.deepEqual((await purgeDeletedPages(store.sql)).sort(), [arrow.id, b.id].sort());
   assert.ok(store.resource(a.id) && store.resource(canvas.id), 'the rest of the canvas stays');
 
   // A deleted folder that still has a live page in it is kept until that page is gone too.
@@ -145,11 +149,19 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
   });
   await store.deleteResource(dylan.id, folder.id);
   ago(store.db, [folder.id], PURGE_AFTER_DAYS + 1);
-  assert.deepEqual(purgeDeletedPages(store.db), [], 'its page still points at it');
+  assert.deepEqual(await purgeDeletedPages(store.sql), [], 'its page still points at it');
   await store.deleteResource(dylan.id, inside.id);
-  assert.deepEqual(purgeDeletedPages(store.db), [], 'nor while its page can still be restored');
+  assert.deepEqual(
+    await purgeDeletedPages(store.sql),
+    [],
+    'nor while its page can still be restored',
+  );
   ago(store.db, [inside.id], PURGE_AFTER_DAYS + 1);
-  assert.deepEqual(purgeDeletedPages(store.db).sort(), [folder.id, inside.id].sort(), 'then both');
+  assert.deepEqual(
+    (await purgeDeletedPages(store.sql)).sort(),
+    [folder.id, inside.id].sort(),
+    'then both',
+  );
   assert.deepEqual(leftovers(store.db, [folder.id, inside.id]), []);
 });
 
@@ -163,7 +175,11 @@ test('purge pages: pages in a deleted workspace wait for the workspace purge', a
   await store.deleteResource(dylan.id, page.id);
   ago(store.db, [page.id], PURGE_AFTER_DAYS + 1);
   await store.deleteProject(dylan.id, launch.id, 'Launch');
-  assert.deepEqual(purgeDeletedPages(store.db), []);
+  assert.deepEqual(await purgeDeletedPages(store.sql), []);
   assert.ok(leftovers(store.db, [page.id]).length > 0);
-  assert.deepEqual(purgeDeletedPages(store.db, { afterDays: 0 }), [], 'whatever the grace period');
+  assert.deepEqual(
+    await purgeDeletedPages(store.sql, { afterDays: 0 }),
+    [],
+    'whatever the grace period',
+  );
 });
