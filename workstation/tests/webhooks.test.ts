@@ -86,7 +86,7 @@ test('webhooks: new messages it can read arrive signed; its own and hidden ones 
   const { store, maya, launch, seat, general, call, settle } = await setup();
   const { got, url } = await receiver();
   const { secret } = (await call('POST', '/webhooks', { url })).body;
-  const ask = store.postMessage(maya.id, {
+  const ask = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Grok any news?',
     addressedTo: seat.agent.id,
@@ -99,7 +99,7 @@ test('webhooks: new messages it can read arrive signed; its own and hidden ones 
     visibility: 'private',
   });
   const hidden = store.openDiscussion(maya.id, draft.id);
-  store.postMessage(maya.id, { conversationId: hidden.id, text: 'private note' });
+  await store.postMessage(maya.id, { conversationId: hidden.id, text: 'private note' });
   await settle();
   const messages = got.filter((g) => g.event.type === 'message.created');
   assert.equal(messages.length, 1, 'only the one it can read, and not its own');
@@ -138,7 +138,7 @@ test('webhooks: a failed delivery is retried; a revoked token or retired seat st
   const { store, seats, webhooks, dylan, maya, seat, token, general, call, settle } = await setup();
   const { got, url } = await receiver([500]);
   await call('POST', '/webhooks', { url });
-  store.postMessage(maya.id, { conversationId: general.id, text: 'one' });
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'one' });
   await settle();
   assert.equal(got.length, 2, 'tried again after the 500');
   assert.equal(webhooks.list(seat.agent.id)[0].lastStatus, 200);
@@ -147,17 +147,17 @@ test('webhooks: a failed delivery is retried; a revoked token or retired seat st
   const spare = seats.newToken(dylan.id, seat.agent.id, 'spare');
   const first = seats.seat(seat.agent.id).tokens.find((t) => t.label === 'First token')!;
   seats.revokeToken(dylan.id, seat.agent.id, first.id);
-  store.postMessage(maya.id, { conversationId: general.id, text: 'two' });
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'two' });
   await settle();
   assert.equal(got.length, 2);
   assert.equal((await call('GET', '/webhooks', undefined, token.token)).status, 401);
   // A webhook made with the spare token works until the seat is retired.
   await call('POST', '/webhooks', { url }, spare.token);
-  store.postMessage(maya.id, { conversationId: general.id, text: 'three' });
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'three' });
   await settle();
   assert.equal(got.length, 3);
   seats.retire(dylan.id, seat.agent.id);
-  store.postMessage(maya.id, { conversationId: general.id, text: 'four' });
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'four' });
   await settle();
   assert.equal(got.length, 3);
 });
@@ -166,7 +166,7 @@ test('webhooks: each try is logged for the seat, without the event contents', as
   const { store, seats, dylan, maya, general, call, settle } = await setup();
   const { url } = await receiver([503]);
   const hook = (await call('POST', '/webhooks', { url })).body;
-  store.postMessage(maya.id, { conversationId: general.id, text: 'launch codes are 1234' });
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'launch codes are 1234' });
   await settle();
   const log = await call('GET', `/webhooks/${hook.id}/deliveries`);
   assert.equal(log.status, 200);

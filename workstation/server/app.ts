@@ -558,7 +558,7 @@ export function createApp(options: AppOptions) {
       return send(
         res,
         200,
-        store.postMessage(me.id, {
+        await store.postMessage(me.id, {
           conversationId: str('conversationId'),
           text: str('text'),
           addressedTo: str('addressedTo') || null,
@@ -908,9 +908,9 @@ export function createApp(options: AppOptions) {
     }
     if (segments[0] === 'agent-requests' && segments[1] && method === 'POST') {
       if (segments[2] === 'draft')
-        return send(res, 200, store.draftAgentRequest(me.id, segments[1]));
+        return send(res, 200, await store.draftAgentRequest(me.id, segments[1]));
       if (segments[2] === 'send')
-        return send(res, 200, store.sendAgentRequest(me.id, segments[1], str('text')));
+        return send(res, 200, await store.sendAgentRequest(me.id, segments[1], str('text')));
       if (segments[2] === 'decline')
         return send(res, 200, store.declineAgentRequest(me.id, segments[1]));
     }

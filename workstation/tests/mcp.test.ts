@@ -162,7 +162,7 @@ test('mcp: messages to the seat reach its inbox, and it answers as itself', asyn
   const chats = (await call('list_chats', { workspace_id: launch.id })).data;
   const general = chats.find((c: any) => c.title === '#general');
   assert.ok(general);
-  const asked = store.postMessage(maya.id, {
+  const asked = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Codex can you check the plan?',
     addressedTo: seat.agent.id,
@@ -177,7 +177,7 @@ test('mcp: messages to the seat reach its inbox, and it answers as itself', asyn
   });
   assert.equal(answer.data.from, 'Codex');
   // A reply in its thread reaches it too, without a tag.
-  const thanks = store.postMessage(maya.id, {
+  const thanks = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: 'Thanks',
     replyTo: answer.data.id,
@@ -351,7 +351,7 @@ test('mcp: a seat comments on pages it can read, pinned to text, and resolves th
   // It lands in the page's own discussion, where people see it beside the page.
   const discussion = store.openDiscussion(maya.id, plan.id);
   assert.equal(made.data.chatId, discussion.id);
-  const answer = store.postMessage(maya.id, {
+  const answer = await store.postMessage(maya.id, {
     conversationId: discussion.id,
     text: 'Moved to Monday.',
     replyTo: made.data.id,

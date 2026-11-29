@@ -373,7 +373,7 @@ export class Mcp {
     });
     const approval = await this.store.createApproval(job, input.proposal);
     await this.store.setJob(job.id, 'awaiting_approval');
-    const message = this.store.postMessage(
+    const message = await this.store.postMessage(
       seat.id,
       {
         conversationId: input.conversation.id,
@@ -622,9 +622,9 @@ export class Mcp {
           },
           ['chat_id', 'text'],
         ),
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const c = this.conversation(seat, required(args, 'chat_id'));
-          const message = this.store.postMessage(
+          const message = await this.store.postMessage(
             seat.id,
             {
               conversationId: c.id,
@@ -650,13 +650,13 @@ export class Mcp {
           },
           ['page_id', 'text'],
         ),
-        run: (seat, args) => {
+        run: async (seat, args) => {
           const page = this.page(seat, required(args, 'page_id'));
           const quote = typeof args.quote === 'string' ? args.quote.trim() : '';
           if (quote && page.kind === 'doc' && !plain(page.body).includes(plain(quote)))
             throw new ToolError('That text is not on the page. Quote it exactly, from read_page.');
           const discussion = this.store.openDiscussion(seat.id, page.id);
-          const message = this.store.postMessage(
+          const message = await this.store.postMessage(
             seat.id,
             {
               conversationId: discussion.id,

@@ -74,16 +74,16 @@ test('delete my data: their own things go, what they shared stays as a deleted p
     kind: 'doc',
     body: 'Hers',
   });
-  const said = store.postMessage(dylan.id, { conversationId: general.id, text: 'My idea' });
-  const reply = store.postMessage(maya.id, {
+  const said = await store.postMessage(dylan.id, { conversationId: general.id, text: 'My idea' });
+  const reply = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: 'Nice',
     replyTo: said.id,
   });
   await store.toggleReaction(dylan.id, reply.id, '👍');
   const dm = store.openDm(maya.id, dylan.id);
-  store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi Dylan' });
-  store.postMessage(dylan.id, { conversationId: dm.id, text: 'Hi Maya, my number is 555' });
+  await store.postMessage(maya.id, { conversationId: dm.id, text: 'Hi Dylan' });
+  await store.postMessage(dylan.id, { conversationId: dm.id, text: 'Hi Maya, my number is 555' });
   await store.markRead(dylan.id, general.id);
   await store.createRoutine(dylan.id, {
     agentId: store.projectAgent(launch.id)!.id,

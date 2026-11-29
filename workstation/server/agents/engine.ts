@@ -247,7 +247,7 @@ export class AgentEngine {
         const label = rows[line.row]?.[0]?.trim();
         const name = label && label !== shown ? `${label} (${ref})` : ref;
         const limit = line.value.toLocaleString('en-US');
-        this.store.postMessage(
+        await this.store.postMessage(
           agent.id,
           {
             conversationId: where.id,
@@ -329,12 +329,12 @@ export class AgentEngine {
                 )
                 .trim() || request,
           });
-          this.store.postMessage(addressed.id, {
+          await this.store.postMessage(addressed.id, {
             conversationId: conversation.id,
             text: `I've asked ${theirs.name}. ${who} sees it first and decides what to send back; it will show up here.`,
           });
         } catch (error) {
-          this.store.postMessage(addressed.id, {
+          await this.store.postMessage(addressed.id, {
             conversationId: conversation.id,
             text: `I couldn't ask ${theirs.name}: ${(error as Error).message}`,
           });
@@ -796,7 +796,7 @@ export class AgentEngine {
       await this.store.setJob(job.id, 'failed', { error: reason });
       // A source you brought in counts as asked: say it could not be read rather than go quiet.
       if (conversation && kind !== 'maintenance' && (kind !== 'proactive' || focusOn.length))
-        this.reply(
+        await this.reply(
           agent,
           conversation,
           trigger,
@@ -880,7 +880,7 @@ export class AgentEngine {
       .map((title) => titles.get(title.toLowerCase()))
       .filter((id): id is Id => !!id);
     if (conversation && (result.reply || result.proposal))
-      this.reply(
+      await this.reply(
         agent,
         conversation,
         trigger,
@@ -1065,7 +1065,7 @@ export class AgentEngine {
     return keepOnlyValid(answer, ctx);
   }
 
-  private reply(
+  private async reply(
     agent: User,
     conversation: Conversation,
     trigger: Message | null,
@@ -1077,7 +1077,7 @@ export class AgentEngine {
     relay: boolean | { askedBy: Id } = false,
     more: { replies?: string[]; read?: string[] } = {},
   ) {
-    this.store.postMessage(
+    await this.store.postMessage(
       agent.id,
       {
         conversationId: conversation.id,

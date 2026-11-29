@@ -65,7 +65,10 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   store.setGrant(dylan.id, page.id, maya.id, true);
   store.setPin(dylan.id, general.id, page.id, true);
   const talk = store.openDiscussion(dylan.id, page.id);
-  const said = store.postMessage(maya.id, { conversationId: talk.id, text: 'About the plan' });
+  const said = await store.postMessage(maya.id, {
+    conversationId: talk.id,
+    text: 'About the plan',
+  });
   await store.toggleReaction(dylan.id, said.id, '👍');
   await store.markRead(dylan.id, talk.id);
   const agent = store.projectAgent(launch.id)!;

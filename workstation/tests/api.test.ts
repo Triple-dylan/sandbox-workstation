@@ -165,9 +165,12 @@ test('api: it reads chats and finds what was sent to it', async () => {
   );
   assert.equal((await get(`/chats/${hiddenTalk.id}/messages`)).status, 403);
 
-  const first = store.postMessage(maya.id, { conversationId: general.id, text: 'Morning all' });
+  const first = await store.postMessage(maya.id, {
+    conversationId: general.id,
+    text: 'Morning all',
+  });
   await new Promise((r) => setTimeout(r, 5));
-  const ask = store.postMessage(maya.id, {
+  const ask = await store.postMessage(maya.id, {
     conversationId: general.id,
     text: '@Codex can you check the build?',
     addressedTo: seat.agent.id,

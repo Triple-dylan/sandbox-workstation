@@ -57,16 +57,16 @@ test('export: their own pages, messages, private agent chats, agents, routines a
     body: 'Her secret',
     visibility: 'private',
   });
-  const said = store.postMessage(dylan.id, { conversationId: general.id, text: 'My idea' });
-  store.postMessage(maya.id, { conversationId: general.id, text: 'Her reply' });
+  const said = await store.postMessage(dylan.id, { conversationId: general.id, text: 'My idea' });
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'Her reply' });
   const own = snap(dylan.id).conversations.find(
     (c) => c.kind === 'agent-private' && c.participantIds.includes(agent.id),
   )!;
-  store.postMessage(dylan.id, { conversationId: own.id, text: 'Remind me about the plan' });
+  await store.postMessage(dylan.id, { conversationId: own.id, text: 'Remind me about the plan' });
   const mayaOwn = snap(maya.id).conversations.find(
     (c) => c.kind === 'agent-private' && c.participantIds.includes(maya.id),
   )!;
-  store.postMessage(maya.id, { conversationId: mayaOwn.id, text: 'Her private ask' });
+  await store.postMessage(maya.id, { conversationId: mayaOwn.id, text: 'Her private ask' });
   await store.createRoutine(dylan.id, {
     agentId: store.projectAgent(launch.id)!.id,
     instruction: 'Sum up Fridays',

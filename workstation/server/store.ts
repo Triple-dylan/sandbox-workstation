@@ -109,6 +109,54 @@ const toUser = (r: Row): User => ({
  * On Postgres, holds the rows a transaction read until it ends, so a change worked out from them
  * is not lost to another saved meanwhile. SQLite has only one writer, so it needs nothing.
  */
+/** The fields of a new message beyond who said what where. Each is stored as JSON or a flag. */
+type MessageFields = {
+  anchor?: unknown;
+  addressedTo?: Id | null;
+  replyTo?: Id | null;
+  jobId?: Id | null;
+  approvalId?: Id | null;
+  runtime?: string | null;
+  delegated?: boolean;
+  embed?: unknown;
+  sources?: Id[] | null;
+  context?: unknown;
+  sharedFrom?: unknown;
+  asked?: unknown;
+  replies?: string[] | null;
+  read?: string[] | null;
+};
+/** The insert for a new message, as a query and its values. */
+const messageRow = (
+  messageId: Id,
+  conversationId: Id,
+  authorId: Id,
+  text: string,
+  f: MessageFields = {},
+): [string, ...Value[]] => [
+  `insert into messages (id, conversation_id, author_id, text, anchor, addressed_to, reply_to, job_id,
+   approval_id, runtime, created_at, delegated, embed, sources, context, shared_from, asked, replies, read)
+   values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  messageId,
+  conversationId,
+  authorId,
+  text,
+  json(f.anchor ?? null),
+  f.addressedTo ?? null,
+  f.replyTo ?? null,
+  f.jobId ?? null,
+  f.approvalId ?? null,
+  f.runtime ?? null,
+  now(),
+  f.delegated ? 1 : 0,
+  json(f.embed ?? null),
+  json(f.sources ?? null),
+  json(f.context ?? null),
+  json(f.sharedFrom ?? null),
+  json(f.asked ?? null),
+  json(f.replies ?? null),
+  json(f.read ?? null),
+];
 /** Marks a conversation read for someone, as of now. */
 const READ = `insert into reads (user_id, conversation_id, last_read_at) values (?, ?, ?)
   on conflict (user_id, conversation_id) do update set last_read_at = excluded.last_read_at`;
@@ -735,9 +783,19 @@ export class Store {
       role: 'orientation',
     });
     const general = this.createConversation('channel', spaceId, 'general', null, []);
-    this.postMessage(agentId, {
-      conversationId: general,
-      text: `Hi, I'm ${name} agent. Tag @${name} agent in any chat, or select something on a page and ask, and I'll answer from what's here or bring in the right specialist.\n\nTo get going: invite people from the member count at the top left, drop in a file, or make a page with the + next to Pages.`,
+    // Said as the workspace is made, so it is written the same way. A new chat has nothing to check.
+    const hello = id();
+    this.run(
+      ...messageRow(
+        hello,
+        general,
+        agentId,
+        `Hi, I'm ${name} agent. Tag @${name} agent in any chat, or select something on a page and ask, and I'll answer from what's here or bring in the right specialist.\n\nTo get going: invite people from the member count at the top left, drop in a file, or make a page with the + next to Pages.`,
+      ),
+    );
+    this.changed({
+      type: 'message',
+      message: toMessage(this.get('select * from messages where id = ?', hello)!),
     });
     this.changed();
     return this.space(spaceId)!;
@@ -973,14 +1031,14 @@ export class Store {
     ).map(toAgentRequest);
   }
   /** The person asked has their own agent draft an answer, privately, for them to look over. */
-  draftAgentRequest(actorId: Id, requestId: Id) {
+  async draftAgentRequest(actorId: Id, requestId: Id) {
     const r = this.agentRequest(requestId);
     if (!r || r.toUserId !== actorId) throw new AccessError('Not available.');
     if (r.status !== 'pending') throw new InputError('Already answered.');
     const chat = this.privateChat(actorId);
     if (!chat) throw new InputError('You have no agent to draft with.');
     const asker = this.user(r.fromUserId)?.name ?? 'Someone';
-    const draft = this.postMessage(actorId, {
+    const draft = await this.postMessage(actorId, {
       conversationId: chat.id,
       text: `${asker} asked, through their agent: "${r.request}"\n\nDraft a short answer I could send ${asker}. Use only what is fine to share with them.`,
       context: { resourceIds: [], spaceId: r.spaceId, conversationIds: [] },
@@ -994,7 +1052,7 @@ export class Store {
     return this.agentRequest(requestId)!;
   }
   /** Sends what the person chose: it arrives in the asker's conversation, from their agent, sent by them. */
-  sendAgentRequest(actorId: Id, requestId: Id, text: string) {
+  async sendAgentRequest(actorId: Id, requestId: Id, text: string) {
     const r = this.agentRequest(requestId);
     if (!r || r.toUserId !== actorId) throw new AccessError('Not available.');
     if (r.status === 'sent' || r.status === 'declined') throw new InputError('Already answered.');
@@ -1003,7 +1061,7 @@ export class Store {
     const theirChat = this.privateChat(r.fromUserId);
     const myAgent = this.personalAgent(actorId);
     if (!theirChat || !myAgent) throw new InputError('They can no longer be reached this way.');
-    this.postMessage(
+    await this.postMessage(
       myAgent.id,
       { conversationId: theirChat.id, text: answer },
       {
@@ -1888,7 +1946,7 @@ export class Store {
       : null;
     return asked?.author_id === actorId ? last.author_id : null;
   }
-  postMessage(
+  async postMessage(
     actorId: Id,
     request: SendRequest,
     extra: {
@@ -1945,18 +2003,21 @@ export class Store {
     let sharedSources: Id[] = [];
     if (request.sharedFrom) {
       if (actor.kind !== 'human') throw new InputError('Only people share answers.');
-      const original = this.get('select * from messages where id = ?', request.sharedFrom);
-      const from = original && this.conversation(original.conversation_id);
+      const original = await this.sql.get(
+        'select * from messages where id = ?',
+        request.sharedFrom,
+      );
+      const from = original && this.conversation(String(original.conversation_id));
       if (
         !original ||
         !from ||
         from.kind !== 'agent-private' ||
         !from.participantIds.includes(actorId) ||
-        this.user(original.author_id)?.kind !== 'agent'
+        this.user(String(original.author_id))?.kind !== 'agent'
       )
         throw new AccessError('Not available.');
-      shared = { agentId: original.author_id, ownerId: actorId };
-      sharedSources = (parse<Id[]>(original.sources) ?? []).filter((sourceId) => {
+      shared = { agentId: String(original.author_id), ownerId: actorId };
+      sharedSources = (parse<Id[]>(original.sources as string | null) ?? []).filter((sourceId) => {
         const source = this.resource(sourceId);
         return (
           !!source &&
@@ -1966,7 +2027,10 @@ export class Store {
       });
     }
     if (request.replyTo) {
-      const parent = this.get('select conversation_id from messages where id = ?', request.replyTo);
+      const parent = await this.sql.get(
+        'select conversation_id from messages where id = ?',
+        request.replyTo,
+      );
       if (!parent || parent.conversation_id !== conversation.id)
         throw new InputError('Unknown thread.');
     }
@@ -1978,47 +2042,45 @@ export class Store {
         ? this.continuingWith(actorId, conversation, request.replyTo ?? null)
         : null);
     const messageId = id();
-    this.run(
-      'insert into messages (id, conversation_id, author_id, text, anchor, addressed_to, reply_to, job_id, approval_id, runtime, created_at, delegated, embed, sources, context, shared_from, asked, replies, read) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      messageId,
-      conversation.id,
-      actorId,
-      text,
-      json(
-        request.anchor
-          ? {
-              resourceId: request.anchor.resourceId,
-              quote: request.anchor.quote.slice(0, 280),
-              ...(request.anchor.range ? { range: request.anchor.range } : {}),
-            }
-          : null,
-      ),
-      addressedTo,
-      request.replyTo ?? null,
-      extra.jobId ?? null,
-      extra.approvalId ?? null,
-      extra.runtime ?? null,
-      now(),
-      delegated ? 1 : 0,
-      json(request.embed ?? null),
-      json(extra.sourceIds?.length ? extra.sourceIds : sharedSources.length ? sharedSources : null),
-      json(
-        request.context
-          ? {
-              resourceIds: (request.context.resourceIds ?? []).slice(0, 12),
-              spaceId: request.context.spaceId ?? null,
-              conversationIds: (request.context.conversationIds ?? []).slice(0, 4),
-              handTo: request.context.handTo ?? null,
-            }
-          : null,
-      ),
-      json(shared),
-      json(extra.asked ?? null),
-      json(extra.replies?.length ? extra.replies : null),
-      json(extra.read?.length ? extra.read : null),
-    );
-    const message = toMessage(this.get('select * from messages where id = ?', messageId)!);
-    if (actor.kind === 'human') this.run(READ, actorId, conversation.id, now());
+    const message = await this.sql.transaction(async (tx) => {
+      await tx.run(
+        ...messageRow(messageId, conversation.id, actorId, text, {
+          anchor: request.anchor
+            ? {
+                resourceId: request.anchor.resourceId,
+                quote: request.anchor.quote.slice(0, 280),
+                ...(request.anchor.range ? { range: request.anchor.range } : {}),
+              }
+            : null,
+          addressedTo,
+          replyTo: request.replyTo ?? null,
+          jobId: extra.jobId ?? null,
+          approvalId: extra.approvalId ?? null,
+          runtime: extra.runtime ?? null,
+          delegated,
+          embed: request.embed ?? null,
+          sources: extra.sourceIds?.length
+            ? extra.sourceIds
+            : sharedSources.length
+              ? sharedSources
+              : null,
+          context: request.context
+            ? {
+                resourceIds: (request.context.resourceIds ?? []).slice(0, 12),
+                spaceId: request.context.spaceId ?? null,
+                conversationIds: (request.context.conversationIds ?? []).slice(0, 4),
+                handTo: request.context.handTo ?? null,
+              }
+            : null,
+          sharedFrom: shared,
+          asked: extra.asked ?? null,
+          replies: extra.replies?.length ? extra.replies : null,
+          read: extra.read?.length ? extra.read : null,
+        }),
+      );
+      if (actor.kind === 'human') await tx.run(READ, actorId, conversation.id, now());
+      return toMessage((await tx.get('select * from messages where id = ?', messageId))!);
+    });
     this.changed({ type: 'message', message });
     return message;
   }
