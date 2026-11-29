@@ -1611,8 +1611,8 @@ export class Store {
     ).map((r) => String(r.id));
   }
   // ---------- connections to Google and Microsoft ----------
-  connection(userId: Id, provider: string) {
-    const row = this.get(
+  async connection(userId: Id, provider: string) {
+    const row = await this.sql.get(
       'select * from connections where user_id = ? and provider = ?',
       userId,
       provider,
@@ -1626,32 +1626,38 @@ export class Store {
         }
       : null;
   }
-  connectionsOf(userId: Id) {
-    return this.all('select provider, account from connections where user_id = ?', userId).map(
-      (r) => ({ provider: String(r.provider), account: String(r.account) }),
+  async connectionsOf(userId: Id) {
+    const rows = await this.sql.all(
+      'select provider, account from connections where user_id = ?',
+      userId,
     );
+    return rows.map((r) => ({ provider: String(r.provider), account: String(r.account) }));
   }
-  saveConnection(
+  /** A refresh that names no account, or no new refresh token, keeps the ones saved before. */
+  async saveConnection(
     userId: Id,
     provider: string,
     tokens: { account: string; access: string; refresh: string | null; expiresAt: number },
   ) {
-    const before = this.connection(userId, provider);
-    this.run(
+    await this.sql.run(
       `insert into connections (user_id, provider, account, access, refresh, expires_at) values (?, ?, ?, ?, ?, ?)
-       on conflict (user_id, provider) do update set account = excluded.account, access = excluded.access,
+       on conflict (user_id, provider) do update set account = coalesce(nullif(excluded.account, ''), connections.account), access = excluded.access,
        refresh = coalesce(excluded.refresh, connections.refresh), expires_at = excluded.expires_at`,
       userId,
       provider,
-      tokens.account || before?.account || '',
+      tokens.account,
       tokens.access,
       tokens.refresh,
       tokens.expiresAt,
     );
     this.changed();
   }
-  dropConnection(userId: Id, provider: string) {
-    this.run('delete from connections where user_id = ? and provider = ?', userId, provider);
+  async dropConnection(userId: Id, provider: string) {
+    await this.sql.run(
+      'delete from connections where user_id = ? and provider = ?',
+      userId,
+      provider,
+    );
     this.changed();
   }
   /** Set by the connector module: pushes a linked sheet's changed cells to Excel or Google Sheets. */
