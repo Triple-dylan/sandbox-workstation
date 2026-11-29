@@ -171,12 +171,12 @@ test('a browser page keeps what it has open, quietly and only when it changes', 
   const body = { tabs: [{ url: 'https://example.com/', title: 'Example' }], active: 0, text: '' };
   const before = store.version;
   await store.setBrowserBody(browser.id, body);
-  assert.deepEqual(JSON.parse(store.resource(browser.id)!.body).tabs, body.tabs);
+  assert.deepEqual(JSON.parse((await store.resource(browser.id))!.body).tabs, body.tabs);
   assert.equal(store.version, before + 1);
   await store.setBrowserBody(browser.id, body);
   assert.equal(store.version, before + 1, 'the same tabs again change nothing');
   await store.setBrowserBody(doc.id, body);
-  assert.equal(store.resource(doc.id)!.body, 'Notes', 'only a browser page takes it');
+  assert.equal((await store.resource(doc.id))!.body, 'Notes', 'only a browser page takes it');
   assert.equal(
     (await store.revisions(dylan.id, browser.id)).length,
     1,
@@ -986,7 +986,7 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
     store.setCell(dylan.id, sheet.id, 1, 1, '200'),
     store.setCell(maya.id, sheet.id, 2, 0, 'Clay'),
   ]);
-  assert.deepEqual(JSON.parse(store.resource(sheet.id)!.body).rows, [
+  assert.deepEqual(JSON.parse((await store.resource(sheet.id))!.body).rows, [
     ['Item', 'Cost'],
     ['Stall', '200'],
     ['Clay', ''],
@@ -1023,8 +1023,8 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
   assert.equal(approval.proposal.kind, 'edit-doc');
   assert.equal(approval.proposal.resourceId, page.id);
   await store.decideApproval(maya.id, approval.id, 'approved');
-  assert.match(store.resource(page.id)!.body, /\$61 for 50 boxes/);
-  assert.equal(store.resource(page.id)!.updatedBy, agent.id);
+  assert.match((await store.resource(page.id))!.body, /\$61 for 50 boxes/);
+  assert.equal((await store.resource(page.id))!.updatedBy, agent.id);
   await store.resolveMessage(maya.id, comment.id, true);
   assert.equal((await snap(dylan.id)).messages.find((m) => m.id === comment.id)!.resolved, true);
   // If the text has moved on, the suggestion says so instead of guessing.
@@ -1110,7 +1110,7 @@ test('your own agent: answers from what you are looking at, hands work on, and k
   await assert.rejects(() => store.decideApproval(maya.id, relayed.approvalId!, 'approved'));
   // Accepting it makes a page that is private to the person who asked.
   const decided = await store.decideApproval(dylan.id, relayed.approvalId!, 'approved');
-  const made = store.resource(decided.resultResourceId!)!;
+  const made = (await store.resource(decided.resultResourceId!))!;
   assert.equal(made.visibility, 'private');
   assert.equal(made.ownerId, dylan.id);
   assert.ok(!(await snap(maya.id)).resources.some((r) => r.id === made.id));
@@ -2364,13 +2364,13 @@ test('sheet ops: an agent asks for a pivot of the chosen cells; code writes it; 
     'the chosen cells are stored by name',
   );
   assert.equal(
-    readSheet(store.resource(sheet.id)!.body).rows[0][3] ?? '',
+    readSheet((await store.resource(sheet.id))!.body).rows[0][3] ?? '',
     '',
     'nothing written yet',
   );
 
   await store.decideApproval(dylan.id, approval.id, 'approved');
-  const made = readSheet(store.resource(sheet.id)!.body).rows;
+  const made = readSheet((await store.resource(sheet.id))!.body).rows;
   assert.deepEqual(
     [0, 1, 2, 3].map((r) => [made[r][3], evaluate(made, r, 4)]),
     [
@@ -2381,7 +2381,7 @@ test('sheet ops: an agent asks for a pivot of the chosen cells; code writes it; 
     ],
   );
   await store.undoApproval(dylan.id, approval.id);
-  const undone = readSheet(store.resource(sheet.id)!.body).rows;
+  const undone = readSheet((await store.resource(sheet.id))!.body).rows;
   assert.deepEqual(
     undone.map((r) => r.slice(0, 2)),
     rows,
@@ -2430,13 +2430,13 @@ test('sheet ops: a suggested filter is set for everyone when kept, and undo clea
   await engine.idle();
   const approval = (await snap(dylan.id)).approvals.find((a) => a.proposal.kind === 'sheet-ops')!;
   await store.decideApproval(dylan.id, approval.id, 'approved');
-  assert.deepEqual(readSheet(store.resource(sheet.id)!.body).filter, {
+  assert.deepEqual(readSheet((await store.resource(sheet.id))!.body).filter, {
     range: { top: 1, left: 0, bottom: 3, right: 1 },
     col: 0,
     test: 'North',
   });
   await store.undoApproval(dylan.id, approval.id);
-  assert.equal(readSheet(store.resource(sheet.id)!.body).filter, null);
+  assert.equal(readSheet((await store.resource(sheet.id))!.body).filter, null);
 });
 
 test('sheet changes: an agent proposes cells by sheet title, a person applies them, and bad ones are dropped', async () => {
@@ -2473,7 +2473,7 @@ test('sheet changes: an agent proposes cells by sheet title, a person applies th
   const approval = (await snap(dylan.id)).approvals.find((a) => a.proposal.kind === 'edit-cells')!;
   assert.equal(approval.proposal.resourceId, sheet.id);
   await store.decideApproval(dylan.id, approval.id, 'approved');
-  const rows = JSON.parse(store.resource(sheet.id)!.body).rows;
+  const rows = JSON.parse((await store.resource(sheet.id))!.body).rows;
   assert.equal(rows[2][1], '2800');
   assert.equal(rows[4][0], 'Note');
 
@@ -2676,7 +2676,7 @@ test('your private chat: answers say what they read, offer replies to tap, and a
     /one change per line/,
   );
   await store.decideApproval(dylan.id, drafts[1].id, 'approved', 'B3 = 3700');
-  assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '3700');
+  assert.equal(JSON.parse((await store.resource(sheet.id))!.body).rows[2][1], '3700');
   assert.equal((await store.approval(drafts[1].id))!.proposal.body, 'B3 = 3700');
 });
 
@@ -2751,9 +2751,9 @@ test('agents look after pages: a line about a cell is said once when crossed and
   await engine.idle();
   const applied = (await snap(dylan.id)).approvals.find((a) => a.proposal.body === 'B3 = 3000')!;
   assert.equal(applied.status, 'approved');
-  assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '3000');
+  assert.equal(JSON.parse((await store.resource(sheet.id))!.body).rows[2][1], '3000');
   await store.undoApproval(dylan.id, applied.id);
-  assert.equal(JSON.parse(store.resource(sheet.id)!.body).rows[2][1], '2500');
+  assert.equal(JSON.parse((await store.resource(sheet.id))!.body).rows[2][1], '2500');
   assert.equal((await store.approval(applied.id))!.status, 'undone');
 
   // Only people who direct the agent can change what it looks after.
@@ -2896,7 +2896,7 @@ test('your private space: your agent keeps "About you" from it, brings that to p
     'it reads your private pages in full',
   );
   assert.ok(!upkeep.context.focus.some((f) => f.title === 'About you'));
-  assert.match(store.resource(about.id)!.body, /Prefers short replies/);
+  assert.match((await store.resource(about.id))!.body, /Prefers short replies/);
 
   // Asked privately while in the workspace: it brings what it keeps about you.
   await store.postMessage(dylan.id, {

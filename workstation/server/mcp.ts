@@ -246,7 +246,7 @@ export class Mcp {
     return space;
   }
   private async page(seat: User, pageId: string) {
-    const page = this.store.resource(pageId);
+    const page = await this.store.resource(pageId);
     if (!page || !isPage(page.kind) || !(await this.store.canReadResource(seat.id, page)))
       throw new ToolError('Unknown page, or not opened to you. Use list_pages or search.');
     return page;

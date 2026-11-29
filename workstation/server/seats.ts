@@ -292,7 +292,7 @@ export class Seats {
     );
     return each(rows, async (r) => {
       let hidden = false;
-      const resource = r.page_id ? this.store.resource(r.page_id) : null;
+      const resource = r.page_id ? await this.store.resource(r.page_id) : null;
       const page =
         resource && (await this.store.canReadResource(actorId, resource))
           ? { id: resource.id, title: resource.title }

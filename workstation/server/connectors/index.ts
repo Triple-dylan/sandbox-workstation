@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { AccessError, InputError, type Store } from '../store.ts';
 import { MAX_COLS, MAX_ROWS, readSheet, settleFormulas } from '../../shared/sheet.ts';
-import type { Id, SheetLink } from '../../shared/types.ts';
+import type { Id, Resource, SheetLink } from '../../shared/types.ts';
 import { excelOnline, googleSheets, type Edit, type Provider } from './providers.ts';
 
 export type ConnectorInfo = {
@@ -26,7 +26,7 @@ export class Connectors {
   constructor(store: Store, env: NodeJS.ProcessEnv, providers?: Provider[]) {
     this.store = store;
     this.providers = providers ?? [googleSheets(env), excelOnline(env)];
-    store.syncOut = (id, edits) => this.queue(id, edits);
+    store.syncOut = (sheet, edits) => this.queue(sheet, edits);
     if (this.providers.some((p) => p.ready))
       this.timer = setInterval(() => void this.pullAll(), 120_000);
   }
@@ -123,7 +123,7 @@ export class Connectors {
   /** Brings a linked sheet up to date from the original. */
   async pull(resourceId: Id) {
     if (this.pending.has(resourceId)) return;
-    const page = this.store.resource(resourceId);
+    const page = await this.store.resource(resourceId);
     const link = page && readSheet(page.body).link;
     if (!link) return;
     const p = this.providers.find((x) => x.id === link.provider);
@@ -146,9 +146,9 @@ export class Connectors {
   }
 
   /** Edits made here go out to the original, gathered for half a second. */
-  private queue(resourceId: Id, edits: Edit[]) {
-    const page = this.store.resource(resourceId);
-    if (!page || !readSheet(page.body).link) return;
+  private queue(page: Resource, edits: Edit[]) {
+    const resourceId = page.id;
+    if (!readSheet(page.body).link) return;
     const waiting = this.pending.get(resourceId);
     if (waiting) clearTimeout(waiting.timer);
     const all = [...(waiting?.edits ?? []), ...edits];
@@ -159,7 +159,7 @@ export class Connectors {
   }
   private async push(resourceId: Id) {
     const waiting = this.pending.get(resourceId);
-    const page = this.store.resource(resourceId);
+    const page = await this.store.resource(resourceId);
     const link = page && readSheet(page.body).link;
     if (!waiting || !link) return void this.pending.delete(resourceId);
     const p = this.providers.find((x) => x.id === link.provider);

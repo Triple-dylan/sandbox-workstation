@@ -143,7 +143,7 @@ export class OutsideAgent {
     return { ...(await this.pageInfo(page)), body: page.body };
   }
   protected async readablePage(pageId: Id) {
-    const page = this.store.resource(pageId);
+    const page = await this.store.resource(pageId);
     if (
       !page ||
       !isPage(page.kind) ||

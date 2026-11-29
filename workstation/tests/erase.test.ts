@@ -157,7 +157,7 @@ test('delete my data: a workspace others are still in must be deleted first; sol
     /You started Launch, and others are still in it\. Delete it in People first\./,
   );
   assert.equal((await store.user(maya.id))!.name, 'Maya', 'nothing changed');
-  assert.ok(store.resource(page.id));
+  assert.ok(await store.resource(page.id));
   await store.deleteProject(maya.id, launch.id, 'Launch');
   await deleteMyData(store, maya.id, 'Maya');
   // Every workspace she started goes now, deleted ones without waiting for the purge.

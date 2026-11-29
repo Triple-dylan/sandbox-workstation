@@ -141,7 +141,7 @@ const cases: Case[] = [
       let applied = false;
       if (approval) {
         await s.store.decideApproval(s.dylan.id, approval.id, 'approved');
-        applied = /\$61 for 50 boxes/.test(s.store.resource(s.pricing.id)!.body);
+        applied = /\$61 for 50 boxes/.test((await s.store.resource(s.pricing.id))!.body);
       }
       await s.app.close();
       return {
@@ -198,7 +198,7 @@ const cases: Case[] = [
       let applied = false;
       if (approval?.proposal.kind === 'edit-cells') {
         await s.store.decideApproval(s.dylan.id, approval.id, 'approved');
-        const rows = JSON.parse(s.store.resource(sheet.id)!.body).rows as string[][];
+        const rows = JSON.parse((await s.store.resource(sheet.id))!.body).rows as string[][];
         applied = rows[2][1].replace(/[$,]/g, '') === '2800' && rows[3][1].startsWith('=SUM');
       }
       await s.app.close();

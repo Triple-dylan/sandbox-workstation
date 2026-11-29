@@ -74,13 +74,16 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
   assert.equal(made.status, 200);
   assert.equal(made.body.kind, 'doc');
   assert.equal(made.body.visibility, 'space');
-  assert.ok(await store.canReadResource(maya.id, store.resource(made.body.id)!));
+  assert.ok(await store.canReadResource(maya.id, (await store.resource(made.body.id))!));
   const scratch = await call('POST', `/spaces/${launch.id}/pages`, {
     title: 'Scratch',
     body: 'mine',
     visibility: 'private',
   });
-  assert.equal(await store.canReadResource(maya.id, store.resource(scratch.body.id)!), false);
+  assert.equal(
+    await store.canReadResource(maya.id, (await store.resource(scratch.body.id))!),
+    false,
+  );
   assert.equal((await call('POST', `/spaces/${other.id}/pages`, { title: 'x' })).status, 403);
 
   const plan = await store.createResource(maya.id, {
@@ -90,9 +93,9 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
   });
   const edited = await call('PATCH', `/pages/${plan.id}`, { body: 'New', title: 'Plan v2' });
   assert.equal(edited.status, 200);
-  assert.equal(store.resource(plan.id)!.body, 'New');
-  assert.equal(store.resource(plan.id)!.title, 'Plan v2');
-  assert.equal(store.resource(plan.id)!.updatedBy, seat.agent.id);
+  assert.equal((await store.resource(plan.id))!.body, 'New');
+  assert.equal((await store.resource(plan.id))!.title, 'Plan v2');
+  assert.equal((await store.resource(plan.id))!.updatedBy, seat.agent.id);
   assert.equal((await call('PATCH', `/pages/${plan.id}`, {})).status, 400);
 
   const sheet = await store.createResource(maya.id, {
@@ -108,7 +111,7 @@ test('api writes: it makes and edits docs and sheets where it is a member', asyn
     ],
   });
   assert.equal(cells.status, 200);
-  assert.deepEqual(JSON.parse(store.resource(sheet.id)!.body).rows, [
+  assert.deepEqual(JSON.parse((await store.resource(sheet.id))!.body).rows, [
     ['Item', 'Cost'],
     ['Domain', '12'],
   ]);

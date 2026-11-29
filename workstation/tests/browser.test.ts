@@ -139,12 +139,12 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   await app.browsers.watch(page.id, sam.id, b.res as any);
 
   await app.browsers.input(page.id, priya.id, { t: 'go', url });
-  const until = async (check: () => boolean, what: string) => {
-    for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50));
-    assert.ok(check(), what);
+  const until = async (check: () => boolean | Promise<boolean>, what: string) => {
+    for (let i = 0; i < 100 && !(await check()); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(await check(), what);
   };
   await until(
-    () => /\$2,100/.test(store.resource(page.id)!.body),
+    async () => /\$2,100/.test((await store.resource(page.id))!.body),
     'the open tab is kept for agents',
   );
   await until(() => b.seen.some((m) => m.t === 'frame'), 'the other person sees the screen');
@@ -168,9 +168,9 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   // Private addresses stay out of reach, whatever is typed.
   await app.browsers.input(page.id, sam.id, { t: 'go', url: 'http://169.254.169.254/' });
   await new Promise((r) => setTimeout(r, 300));
-  assert.doesNotMatch(store.resource(page.id)!.body, /169\.254/);
+  assert.doesNotMatch((await store.resource(page.id))!.body, /169\.254/);
 
-  const blocked = store.resource(page.id)!.body;
+  const blocked = (await store.resource(page.id))!.body;
   assert.match(blocked, /chrome-error/, 'the blocked address shows an error instead');
 
   // A body sent from outside never changes what a browser page says it shows.
@@ -193,6 +193,6 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
       body: JSON.stringify({ tabs: [], active: 0, text: 'fake' }),
     }),
   });
-  assert.equal(store.resource(page.id)!.title, 'Research');
-  assert.equal(store.resource(page.id)!.body, blocked);
+  assert.equal((await store.resource(page.id))!.title, 'Research');
+  assert.equal((await store.resource(page.id))!.body, blocked);
 });
