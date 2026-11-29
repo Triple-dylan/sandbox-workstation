@@ -71,12 +71,15 @@ test('privacy: private notes, project membership and DMs are only visible to the
     snap(sam.id).spaces.some((s) => s.id === project.id),
     false,
   );
-  assert.throws(() => store.updateResource(maya.id, diary.id, { body: 'x' }), /Not available/);
-  assert.throws(
+  await assert.rejects(
+    () => store.updateResource(maya.id, diary.id, { body: 'x' }),
+    /Not available/,
+  );
+  await assert.rejects(
     () => store.updateResource(maya.id, privateInProject.id, { visibility: 'space' }),
     /Not available/,
   );
-  store.updateResource(dylan.id, privateInProject.id, { visibility: 'space' });
+  await store.updateResource(dylan.id, privateInProject.id, { visibility: 'space' });
   assert.ok(
     snap(maya.id).resources.some((r) => r.id === privateInProject.id),
     'sharing keeps the original identity',
@@ -658,7 +661,7 @@ test('pages: documents, sheets, decks and canvases live in folders; a canvas has
   const canvas = store.createResource(dylan.id, { spaceId: project.id, kind: 'canvas', body: '' });
   // Pages move between folders; canvas pieces need a canvas.
   assert.equal(
-    store.updateResource(dylan.id, sheet.id, { parentId: folder.id }).parentId,
+    (await store.updateResource(dylan.id, sheet.id, { parentId: folder.id })).parentId,
     folder.id,
   );
   assert.throws(
@@ -692,7 +695,7 @@ test('pages: documents, sheets, decks and canvases live in folders; a canvas has
   assert.equal(second.placement?.x, 24);
   // Renaming a folder is allowed; nothing else about it is.
   assert.equal(
-    store.updateResource(dylan.id, folder.id, { title: 'Suppliers' }).title,
+    (await store.updateResource(dylan.id, folder.id, { title: 'Suppliers' })).title,
     'Suppliers',
   );
 });
@@ -716,7 +719,7 @@ test('a canvas is arranged together, and its pieces follow who can open it', asy
   assert.equal(piece('sticky', 'x', 'nonsense').style, 'yellow');
   const seen = (userId: string, id: string) => snap(userId).resources.find((r) => r.id === id);
   // Moving a piece moves it for everyone.
-  store.updateResource(maya.id, sticky.id, {
+  await store.updateResource(maya.id, sticky.id, {
     placement: { x: 480, y: 240, width: 168, height: 96 },
   });
   assert.equal(seen(dylan.id, sticky.id)!.placement?.x, 480);
@@ -755,10 +758,13 @@ test('a canvas is arranged together, and its pieces follow who can open it', asy
   assert.equal(card.visibility, 'private');
   assert.equal(seen(maya.id, card.id), undefined);
   // Making the canvas private hides every piece on it.
-  store.updateResource(dylan.id, canvas.id, { visibility: 'private' });
+  await store.updateResource(dylan.id, canvas.id, { visibility: 'private' });
   assert.equal(seen(maya.id, sticky.id), undefined);
   assert.ok(seen(dylan.id, sticky.id));
-  assert.throws(() => store.updateResource(maya.id, sticky.id, { body: 'x' }), /Not available/);
+  await assert.rejects(
+    () => store.updateResource(maya.id, sticky.id, { body: 'x' }),
+    /Not available/,
+  );
 });
 
 test('a private page can be opened to one person or agent without sharing it with everyone', async () => {
@@ -832,15 +838,17 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
   store.toggleReaction(maya.id, said.id, '👍');
   assert.deepEqual(reacted(), [{ emoji: '👍', userIds: [dylan.id] }]);
   assert.throws(() => store.toggleReaction(sam.id, said.id, '👍'), /Not available/);
-  // Two people changing different cells keep both changes; the sheet grows to fit.
-  store.setCell(dylan.id, sheet.id, 1, 1, '200');
-  store.setCell(maya.id, sheet.id, 2, 0, 'Clay');
+  // Two people changing different cells at the same moment keep both changes; the sheet grows.
+  await Promise.all([
+    store.setCell(dylan.id, sheet.id, 1, 1, '200'),
+    store.setCell(maya.id, sheet.id, 2, 0, 'Clay'),
+  ]);
   assert.deepEqual(JSON.parse(store.resource(sheet.id)!.body).rows, [
     ['Item', 'Cost'],
     ['Stall', '200'],
     ['Clay', ''],
   ]);
-  assert.throws(() => store.setCell(sam.id, sheet.id, 0, 0, 'x'), /Not available/);
+  await assert.rejects(() => store.setCell(sam.id, sheet.id, 0, 0, 'x'), /Not available/);
   // Removing the page takes its pin down.
   await store.deleteResource(dylan.id, sheet.id);
   assert.deepEqual(snap(dylan.id).conversations.find((c) => c.id === general.id)!.pinnedIds, []);
@@ -881,7 +889,7 @@ test('comments on a page: an agent suggests an edit to the highlighted text, a p
     anchor: { resourceId: page.id, quote: '$61 for 50 boxes' },
   });
   await engine.idle();
-  store.updateResource(dylan.id, page.id, { body: '# Shortlist\n\nAll change.' });
+  await store.updateResource(dylan.id, page.id, { body: '# Shortlist\n\nAll change.' });
   const second = snap(dylan.id).messages.find((m) => m.replyTo === again.id)!;
   await assert.rejects(
     () => store.decideApproval(dylan.id, second.approvalId!, 'approved'),
@@ -1132,7 +1140,7 @@ test('retrieval and caching: the right passage is found, and a repeated question
   // When a page the answer could depend on changes, the cache no longer applies.
   ask('what is the team price');
   await engine.idle();
-  store.setCell(dylan.id, pricing.id, 1, 1, '35');
+  await store.setCell(dylan.id, pricing.id, 1, 1, '35');
   ask('what is the team price');
   await engine.idle();
   assert.equal(calls, 3);
@@ -1555,7 +1563,9 @@ test("meaning search: finds a page by what it means, embeds each page once until
   assert.ok(!found.includes('Maya private'), "never another person's private page");
   assert.equal(embedded.length, once + 1, 'only the question was embedded');
   // Changing the page embeds it again.
-  store.updateResource(dylan.id, budget.id, { body: 'The truck rental cost is $450 per day.' });
+  await store.updateResource(dylan.id, budget.id, {
+    body: 'The truck rental cost is $450 per day.',
+  });
   await ask('vehicle price today');
   await engine.idle();
   assert.ok(embedded.some((t) => t.includes('$450')));
@@ -2062,14 +2072,14 @@ test('pinned pages: every agent in the space reads them in full, and unpinning t
     title: 'Brand rules',
     body: 'Always write "Sandbox" with a capital S.',
   });
-  assert.equal(store.updateResource(dylan.id, rules.id, { pinned: true }).pinned, true);
+  assert.equal((await store.updateResource(dylan.id, rules.id, { pinned: true })).pinned, true);
   store.postMessage(dylan.id, { conversationId: general.id, text: 'hi', addressedTo: agent.id });
   await engine.idle();
   assert.deepEqual(
     seen.at(-1).context.pinned.map((p: any) => p.body),
     ['Always write "Sandbox" with a capital S.'],
   );
-  store.updateResource(dylan.id, rules.id, { pinned: false });
+  await store.updateResource(dylan.id, rules.id, { pinned: false });
   store.postMessage(dylan.id, { conversationId: general.id, text: 'again', addressedTo: agent.id });
   await engine.idle();
   assert.deepEqual(seen.at(-1).context.pinned, []);
@@ -2524,19 +2534,19 @@ test('agents look after pages: a line about a cell is said once when crossed and
     );
     return talk ? store.messages(talk.id, 20).map((m) => m.text) : [];
   };
-  store.setCell(dylan.id, sheet.id, 2, 1, '3600');
+  await store.setCell(dylan.id, sheet.id, 2, 1, '3600');
   await engine.idle();
   assert.deepEqual(feed(), [], 'under the line: nothing said');
-  store.setCell(dylan.id, sheet.id, 2, 1, '4100');
+  await store.setCell(dylan.id, sheet.id, 2, 1, '4100');
   await engine.idle();
-  store.setCell(dylan.id, sheet.id, 1, 1, '1300');
+  await store.setCell(dylan.id, sheet.id, 1, 1, '1300');
   await engine.idle();
   assert.deepEqual(
     feed(),
     ['Heads up on Q1 Budget: Total (B4) is now 5300, above 5,000.'],
     'said once when crossed, not again while still over',
   );
-  store.setCell(dylan.id, sheet.id, 2, 1, '3000');
+  await store.setCell(dylan.id, sheet.id, 2, 1, '3000');
   await engine.idle();
   assert.deepEqual(feed().at(-1), 'Q1 Budget: Total (B4) is back to 4300, within 5,000.');
   assert.equal(feed().length, 2);
@@ -2549,7 +2559,7 @@ test('agents look after pages: a line about a cell is said once when crossed and
     text: 'set travel to 3000',
     addressedTo: agent.id,
   });
-  store.setCell(dylan.id, sheet.id, 2, 1, '2500');
+  await store.setCell(dylan.id, sheet.id, 2, 1, '2500');
   await engine.idle();
   const applied = snap(dylan.id).approvals.find((a) => a.proposal.body === 'B3 = 3000')!;
   assert.equal(applied.status, 'approved');

@@ -118,15 +118,15 @@ test('webhooks: page changes arrive once they settle, only for pages it can open
   const { got, url } = await receiver();
   await call('POST', '/webhooks', { url });
   const plan = store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'a' });
-  store.updateResource(maya.id, plan.id, { body: 'ab' });
-  store.updateResource(maya.id, plan.id, { body: 'abc' });
+  await store.updateResource(maya.id, plan.id, { body: 'ab' });
+  await store.updateResource(maya.id, plan.id, { body: 'abc' });
   const secret = store.createResource(maya.id, {
     spaceId: launch.id,
     kind: 'doc',
     body: 's',
     visibility: 'private',
   });
-  store.updateResource(maya.id, secret.id, { body: 'st' });
+  await store.updateResource(maya.id, secret.id, { body: 'st' });
   await settle();
   const pages = got.filter((g) => g.event.type === 'page.changed');
   assert.equal(pages.length, 1, 'a burst of edits is one event; the private page sends none');

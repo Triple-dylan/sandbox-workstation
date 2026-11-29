@@ -73,10 +73,10 @@ test('live documents: two people typing at once both keep their words, and it su
 
   // The editors' own save is not an outside change...
   assert.equal(app.collab.acceptsSave(page.id, c.seen[0].epoch, '# Plan\n\nBudget'), true);
-  store.updateResource(dylan.id, page.id, { body: '# Plan\n\nBudget' });
+  await store.updateResource(dylan.id, page.id, { body: '# Plan\n\nBudget' });
   assert.ok(!c.seen.some((m) => m.t === 'reset'));
   // ...but an accepted suggestion or a restored version is: open editors start again from it.
-  store.updateResource(dylan.id, page.id, { body: '# Plan\n\nBudget, revised by Finance' });
+  await store.updateResource(dylan.id, page.id, { body: '# Plan\n\nBudget, revised by Finance' });
   assert.ok(c.seen.some((m) => m.t === 'reset'));
   assert.equal(await store.docState(page.id), null);
   // Whoever refills it gets the accepted text, even if their own screen has not caught up.

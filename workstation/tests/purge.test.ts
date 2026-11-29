@@ -43,7 +43,7 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
     (c) => c.kind === 'channel' && c.spaceId === spaceId,
   )!;
   const page = store.createResource(dylan.id, { spaceId, kind: 'doc', body: 'Plan\nShip it' });
-  store.updateResource(dylan.id, page.id, { body: 'Plan\nShip it soon' });
+  await store.updateResource(dylan.id, page.id, { body: 'Plan\nShip it soon' });
   const draft = store.createResource(maya.id, {
     spaceId,
     kind: 'doc',

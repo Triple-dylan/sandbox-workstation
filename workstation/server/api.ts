@@ -359,25 +359,25 @@ export class OutsideAgent {
     return this.page(page.id);
   }
   /** Renames a page, or replaces a doc's Markdown. People editing it see the new text at once. */
-  editPage(pageId: Id, input: { title?: unknown; body?: unknown }) {
+  async editPage(pageId: Id, input: { title?: unknown; body?: unknown }) {
     const page = this.writablePage(pageId);
     const body = typeof input.body === 'string' ? input.body : undefined;
     if (body !== undefined && page.kind !== 'doc')
       throw new InputError('Only a doc takes new text here; change a sheet with its cells.');
     const title = typeof input.title === 'string' ? input.title : undefined;
     if (title === undefined && body === undefined) throw new InputError('Nothing to change.');
-    this.store.updateResource(this.agent.id, page.id, {
+    await this.store.updateResource(this.agent.id, page.id, {
       ...(title !== undefined ? { title } : {}),
       ...(body !== undefined ? { body } : {}),
     });
     return this.page(page.id);
   }
   /** Sets cells on a sheet, counted from 0. A linked sheet passes them on as a person's edits do. */
-  setCells(pageId: Id, input: { edits?: unknown }) {
+  async setCells(pageId: Id, input: { edits?: unknown }) {
     const page = this.writablePage(pageId);
     if (page.kind !== 'sheet') throw new InputError('Cells are only on sheets.');
     if (!Array.isArray(input.edits)) throw new InputError('Send edits: [{ row, col, value }].');
-    this.store.setCells(
+    await this.store.setCells(
       this.agent.id,
       page.id,
       input.edits.map((e: any) => ({

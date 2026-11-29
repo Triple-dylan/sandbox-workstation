@@ -122,7 +122,7 @@ test('mcp: a seat reads what its workspaces share and nothing private', async ()
     title: 'Budget',
     body: '',
   });
-  store.setCells(maya.id, sheet.id, [
+  await store.setCells(maya.id, sheet.id, [
     { row: 0, col: 0, value: 'Item' },
     { row: 0, col: 1, value: 'Cost' },
     { row: 1, col: 0, value: 'Ads' },

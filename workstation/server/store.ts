@@ -105,6 +105,24 @@ const toUser = (r: Row): User => ({
       }
     : {}),
 });
+/**
+ * On Postgres, holds the rows a transaction read until it ends, so a change worked out from them
+ * is not lost to another saved meanwhile. SQLite has only one writer, so it needs nothing.
+ */
+const lockingRead = (tx: Sql, query: string) =>
+  tx.dialect === 'postgres' ? `${query} for update` : query;
+
+type ResourcePatch = {
+  title?: string;
+  body?: string;
+  placement?: Placement | null;
+  visibility?: Resource['visibility'];
+  style?: string | null;
+  parentId?: Id | null;
+  archived?: boolean;
+  pinned?: boolean;
+};
+
 const toResource = (r: Row): Resource => ({
   id: r.id,
   spaceId: r.space_id,
@@ -1137,7 +1155,11 @@ export class Store {
         (r) => r.kind === 'plan' && r.parentId === (input.parentId ?? null),
       );
       if (existing)
-        return this.updateResource(actorId, existing.id, { placement: input.placement });
+        return this.placePlan(
+          actorId,
+          existing,
+          input.placement !== undefined ? input.placement : existing.placement,
+        );
       body = '';
       title = 'Plan';
       visibility = space.kind === 'personal' ? 'private' : 'space';
@@ -1249,122 +1271,152 @@ export class Store {
     this.changed({ type: 'resource', resource, actorId });
     return resource;
   }
-  updateResource(
+  async updateResource(actorId: Id, resourceId: Id, patch: ResourcePatch) {
+    return this.writeResource(actorId, resourceId, () => patch);
+  }
+  /**
+   * Changes a page in one transaction. `change` is given the page as it is at that moment (on
+   * Postgres, held until the change is saved), so a change worked out from it, like an edited
+   * cell, never overwrites one saved in the meantime.
+   */
+  /**
+   * A space's plan is one page: adding it again moves the one there. Kept apart from updateResource
+   * until making pages moves to the async layer too.
+   */
+  private placePlan(actorId: Id, plan: Resource, placement: Placement | null) {
+    if (!this.canReadResource(actorId, plan)) throw new AccessError('Not available.');
+    this.run(
+      'update resources set placement = ?, updated_at = ?, updated_by = ? where id = ?',
+      json(placement),
+      now(),
+      actorId,
+      plan.id,
+    );
+    const updated = this.resource(plan.id)!;
+    this.changed({ type: 'resource', resource: updated, actorId });
+    return updated;
+  }
+  private async writeResource(
     actorId: Id,
     resourceId: Id,
-    patch: {
-      title?: string;
-      body?: string;
-      placement?: Placement | null;
-      visibility?: Resource['visibility'];
-      style?: string | null;
-      parentId?: Id | null;
-      archived?: boolean;
-      pinned?: boolean;
-    },
+    change: (resource: Resource) => ResourcePatch,
   ) {
-    const resource = this.resource(resourceId);
-    if (!resource || !this.canReadResource(actorId, resource))
-      throw new AccessError('Not available.');
-    if (resource.kind === 'folder') {
-      const title = (patch.title ?? '').trim().slice(0, 80);
-      if (!title || resource.role) throw new InputError('Folders can only be renamed.');
-      this.run('update resources set title = ? where id = ?', title, resourceId);
-      this.changed();
-      return this.resource(resourceId)!;
-    }
-    if (patch.visibility && patch.visibility !== resource.visibility) {
-      if (resource.ownerId !== actorId) throw new AccessError('Only the owner can change sharing.');
-      if (this.space(resource.spaceId)!.kind === 'personal')
-        throw new InputError('Personal space items are always private.');
-    }
-    const body =
-      patch.body !== undefined
-        ? patch.body.slice(
-            0,
-            resource.kind === 'image' || resource.kind === 'asset' ? 900_000 : 200_000,
-          )
-        : resource.body;
-    // A note keeps following its first line until someone gives it a title of its own.
-    const followsBody = resource.kind === 'note' && resource.title === titleFrom(resource.body);
-    const next = {
-      title:
-        patch.title !== undefined
-          ? patch.title.trim().slice(0, 120) || titleFrom(body)
-          : followsBody
-            ? titleFrom(body)
-            : resource.title,
-      body,
-      // A canvas is arranged together: moving a piece moves it for everyone on the canvas.
-      placement: patch.placement !== undefined ? patch.placement : resource.placement,
-      visibility: patch.visibility ?? resource.visibility,
-    };
-    if (patch.parentId !== undefined && isPage(resource.kind)) {
-      const folder = patch.parentId ? this.resource(patch.parentId) : null;
-      if (
-        patch.parentId &&
-        (!folder || folder.kind !== 'folder' || folder.spaceId !== resource.spaceId)
-      )
-        throw new InputError('Unknown folder.');
-      this.run('update resources set parent_id = ? where id = ?', patch.parentId, resourceId);
-    }
-    if (patch.archived !== undefined && isPage(resource.kind) && !resource.role) {
-      this.run(
-        'update resources set archived = ? where id = ?',
-        patch.archived ? 1 : 0,
+    const folder = await this.sql.transaction(async (tx) => {
+      const row = await tx.get(
+        lockingRead(tx, 'select * from resources where id = ? and deleted = 0'),
         resourceId,
       );
-      if (patch.archived) this.run('delete from channel_pins where resource_id = ?', resourceId);
-    }
-    // Pinned pages sit at the top of the list and every agent in the space reads them in full.
-    if (patch.pinned !== undefined && isPage(resource.kind) && !resource.role)
-      this.run('update resources set pinned = ? where id = ?', patch.pinned ? 1 : 0, resourceId);
-    if (patch.style !== undefined)
-      this.run(
-        'update resources set style = ? where id = ?',
-        styleFor(resource.kind, patch.style),
-        resourceId,
-      );
-    const at = now();
-    this.run(
-      'update resources set title = ?, body = ?, placement = ?, visibility = ?, updated_at = ?, updated_by = ? where id = ?',
-      next.title,
-      next.body,
-      json(next.placement),
-      next.visibility,
-      at,
-      actorId,
-      resourceId,
-    );
-    if (next.title !== resource.title || next.body !== resource.body) {
-      const last = this.get(
-        'select * from revisions where resource_id = ? order by created_at desc, rowid desc limit 1',
-        resourceId,
-      );
-      if (
-        last &&
-        last.author_id === actorId &&
-        Date.parse(at) - Date.parse(last.created_at) < 60_000
-      )
-        this.run(
-          'update revisions set title = ?, body = ? where id = ?',
-          next.title,
-          next.body,
-          last.id,
-        );
-      else
-        this.run(
-          'insert into revisions values (?, ?, ?, ?, ?, ?)',
-          id(),
+      const resource = row ? toResource(row) : null;
+      if (!resource || !this.canReadResource(actorId, resource))
+        throw new AccessError('Not available.');
+      const patch = change(resource);
+      if (resource.kind === 'folder') {
+        const title = (patch.title ?? '').trim().slice(0, 80);
+        if (!title || resource.role) throw new InputError('Folders can only be renamed.');
+        await tx.run('update resources set title = ? where id = ?', title, resourceId);
+        return true;
+      }
+      if (patch.visibility && patch.visibility !== resource.visibility) {
+        if (resource.ownerId !== actorId)
+          throw new AccessError('Only the owner can change sharing.');
+        if (this.space(resource.spaceId)!.kind === 'personal')
+          throw new InputError('Personal space items are always private.');
+      }
+      const body =
+        patch.body !== undefined
+          ? patch.body.slice(
+              0,
+              resource.kind === 'image' || resource.kind === 'asset' ? 900_000 : 200_000,
+            )
+          : resource.body;
+      // A note keeps following its first line until someone gives it a title of its own.
+      const followsBody = resource.kind === 'note' && resource.title === titleFrom(resource.body);
+      const next = {
+        title:
+          patch.title !== undefined
+            ? patch.title.trim().slice(0, 120) || titleFrom(body)
+            : followsBody
+              ? titleFrom(body)
+              : resource.title,
+        body,
+        // A canvas is arranged together: moving a piece moves it for everyone on the canvas.
+        placement: patch.placement !== undefined ? patch.placement : resource.placement,
+        visibility: patch.visibility ?? resource.visibility,
+      };
+      if (patch.parentId !== undefined && isPage(resource.kind)) {
+        const into = patch.parentId ? this.resource(patch.parentId) : null;
+        if (
+          patch.parentId &&
+          (!into || into.kind !== 'folder' || into.spaceId !== resource.spaceId)
+        )
+          throw new InputError('Unknown folder.');
+        await tx.run('update resources set parent_id = ? where id = ?', patch.parentId, resourceId);
+      }
+      if (patch.archived !== undefined && isPage(resource.kind) && !resource.role) {
+        await tx.run(
+          'update resources set archived = ? where id = ?',
+          patch.archived ? 1 : 0,
           resourceId,
-          next.title,
-          next.body,
-          actorId,
-          at,
         );
-    }
+        if (patch.archived)
+          await tx.run('delete from channel_pins where resource_id = ?', resourceId);
+      }
+      // Pinned pages sit at the top of the list and every agent in the space reads them in full.
+      if (patch.pinned !== undefined && isPage(resource.kind) && !resource.role)
+        await tx.run(
+          'update resources set pinned = ? where id = ?',
+          patch.pinned ? 1 : 0,
+          resourceId,
+        );
+      if (patch.style !== undefined)
+        await tx.run(
+          'update resources set style = ? where id = ?',
+          styleFor(resource.kind, patch.style),
+          resourceId,
+        );
+      const at = now();
+      await tx.run(
+        'update resources set title = ?, body = ?, placement = ?, visibility = ?, updated_at = ?, updated_by = ? where id = ?',
+        next.title,
+        next.body,
+        json(next.placement),
+        next.visibility,
+        at,
+        actorId,
+        resourceId,
+      );
+      if (next.title !== resource.title || next.body !== resource.body) {
+        const last = await tx.get(
+          'select * from revisions where resource_id = ? order by created_at desc, rowid desc limit 1',
+          resourceId,
+        );
+        if (
+          last &&
+          last.author_id === actorId &&
+          Date.parse(at) - Date.parse(last.created_at) < 60_000
+        )
+          await tx.run(
+            'update revisions set title = ?, body = ? where id = ?',
+            next.title,
+            next.body,
+            last.id,
+          );
+        else
+          await tx.run(
+            'insert into revisions (id, resource_id, title, body, author_id, created_at) values (?, ?, ?, ?, ?, ?)',
+            id(),
+            resourceId,
+            next.title,
+            next.body,
+            actorId,
+            at,
+          );
+      }
+      return false;
+    });
     const updated = this.resource(resourceId)!;
-    this.changed({ type: 'resource', resource: updated, actorId });
+    if (folder) this.changed();
+    else this.changed({ type: 'resource', resource: updated, actorId });
     return updated;
   }
   async deleteResource(actorId: Id, resourceId: Id) {
@@ -1391,11 +1443,15 @@ export class Store {
     this.changed();
   }
   /** One cell of a sheet. Two people editing different cells never overwrite each other. */
-  setCell(actorId: Id, resourceId: Id, row: number, col: number, value: string) {
+  async setCell(actorId: Id, resourceId: Id, row: number, col: number, value: string) {
     return this.setCells(actorId, resourceId, [{ row, col, value }]);
   }
   /** Several cells at once (a paste, a fill, a cleared range), saved as one change. */
-  setCells(actorId: Id, resourceId: Id, edits: { row: number; col: number; value: string }[]) {
+  async setCells(
+    actorId: Id,
+    resourceId: Id,
+    edits: { row: number; col: number; value: string }[],
+  ) {
     const sheet = this.resource(resourceId);
     if (!sheet || sheet.kind !== 'sheet' || !this.canReadResource(actorId, sheet))
       throw new AccessError('Not available.');
@@ -1411,18 +1467,21 @@ export class Store {
         col >= MAX_COLS
       )
         throw new InputError('That cell is outside the sheet.');
-    const body = readSheet(sheet.body);
-    const rows = body.rows;
-    const width = Math.max(...edits.map((e) => e.col + 1), ...rows.map((r) => r.length), 1);
-    while (rows.length <= Math.max(...edits.map((e) => e.row))) rows.push([]);
-    for (const r of rows) while (r.length < width) r.push('');
-    for (const e of edits) rows[e.row][e.col] = String(e.value ?? '').slice(0, 2000);
-    const saved = this.updateResource(actorId, resourceId, { body: json({ ...body, rows })! });
+    // Worked out from the sheet as saved at that moment, so other people's cells are kept.
+    const saved = await this.writeResource(actorId, resourceId, (current) => {
+      const body = readSheet(current.body);
+      const rows = body.rows;
+      const width = Math.max(...edits.map((e) => e.col + 1), ...rows.map((r) => r.length), 1);
+      while (rows.length <= Math.max(...edits.map((e) => e.row))) rows.push([]);
+      for (const r of rows) while (r.length < width) r.push('');
+      for (const e of edits) rows[e.row][e.col] = String(e.value ?? '').slice(0, 2000);
+      return { body: json({ ...body, rows })! };
+    });
     this.syncOut?.(resourceId, edits);
     return saved;
   }
   /** How a sheet is shown: number formats and widths per column, and the rows kept in view. */
-  setSheetLayout(
+  async setSheetLayout(
     actorId: Id,
     resourceId: Id,
     layout: { formats?: unknown; widths?: unknown; freeze?: unknown; filter?: unknown },
@@ -1430,56 +1489,75 @@ export class Store {
     const sheet = this.resource(resourceId);
     if (!sheet || sheet.kind !== 'sheet' || !this.canReadResource(actorId, sheet))
       throw new AccessError('Not available.');
-    const body = readSheet(sheet.body);
-    const columns = <T>(input: unknown, ok: (v: unknown) => v is T) =>
-      Object.fromEntries(
-        Object.entries((input ?? {}) as Record<string, unknown>).filter(
-          ([k, v]) => /^\d{1,2}$/.test(k) && Number(k) < MAX_COLS && ok(v),
-        ),
-      ) as Record<string, T>;
-    if (layout.formats !== undefined)
-      body.formats = columns(layout.formats, (v): v is SheetFormat =>
-        ['plain', 'number', 'currency', 'percent'].includes(v as string),
-      );
-    if (layout.widths !== undefined)
-      body.widths = Object.fromEntries(
-        Object.entries(
-          columns(layout.widths, (v): v is number => typeof v === 'number' && v >= 40 && v <= 600),
-        ).map(([k, v]) => [k, Math.round(v)]),
-      );
-    if (layout.freeze !== undefined) {
-      const freeze = Number(layout.freeze);
-      if (!Number.isInteger(freeze) || freeze < 0 || freeze > 5)
-        throw new InputError('Keep between 0 and 5 rows in view.');
-      body.freeze = freeze;
-    }
-    // One filter per sheet, seen by everyone; null clears it.
-    if (layout.filter !== undefined) {
-      const f = layout.filter as { range?: unknown; col?: unknown; test?: unknown } | null;
-      if (f === null) body.filter = null;
-      else {
-        const range = readRange(f?.range);
-        const col = Number(f?.col);
-        if (!range || !Number.isInteger(col) || col < range.left || col > range.right)
-          throw new InputError('That filter does not fit the sheet.');
-        body.filter = { range, col, test: String(f?.test ?? '').slice(0, 100) };
+    return this.writeResource(actorId, resourceId, (current) => {
+      const body = readSheet(current.body);
+      const columns = <T>(input: unknown, ok: (v: unknown) => v is T) =>
+        Object.fromEntries(
+          Object.entries((input ?? {}) as Record<string, unknown>).filter(
+            ([k, v]) => /^\d{1,2}$/.test(k) && Number(k) < MAX_COLS && ok(v),
+          ),
+        ) as Record<string, T>;
+      if (layout.formats !== undefined)
+        body.formats = columns(layout.formats, (v): v is SheetFormat =>
+          ['plain', 'number', 'currency', 'percent'].includes(v as string),
+        );
+      if (layout.widths !== undefined)
+        body.widths = Object.fromEntries(
+          Object.entries(
+            columns(
+              layout.widths,
+              (v): v is number => typeof v === 'number' && v >= 40 && v <= 600,
+            ),
+          ).map(([k, v]) => [k, Math.round(v)]),
+        );
+      if (layout.freeze !== undefined) {
+        const freeze = Number(layout.freeze);
+        if (!Number.isInteger(freeze) || freeze < 0 || freeze > 5)
+          throw new InputError('Keep between 0 and 5 rows in view.');
+        body.freeze = freeze;
       }
-    }
-    return this.updateResource(actorId, resourceId, { body: json(body)! });
+      // One filter per sheet, seen by everyone; null clears it.
+      if (layout.filter !== undefined) {
+        const f = layout.filter as { range?: unknown; col?: unknown; test?: unknown } | null;
+        if (f === null) body.filter = null;
+        else {
+          const range = readRange(f?.range);
+          const col = Number(f?.col);
+          if (!range || !Number.isInteger(col) || col < range.left || col > range.right)
+            throw new InputError('That filter does not fit the sheet.');
+          body.filter = { range, col, test: String(f?.test ?? '').slice(0, 100) };
+        }
+      }
+      return { body: json(body)! };
+    });
   }
   /**
    * A linked sheet brought up to date from Excel or Google Sheets. Its formats stay; the cells are
    * the other side's. Not pushed back, since it came from there.
    */
-  replaceLinkedSheet(resourceId: Id, rows: string[][] | null, link: SheetLink) {
+  async replaceLinkedSheet(resourceId: Id, rows: string[][] | null, link: SheetLink) {
     const sheet = this.resource(resourceId);
     if (!sheet || sheet.kind !== 'sheet') return;
     const body = readSheet(sheet.body);
-    const next = { ...body, rows: rows ?? body.rows, link };
-    if (rows && JSON.stringify(rows) !== JSON.stringify(body.rows))
-      return this.updateResource(link.linkedBy, resourceId, { body: json(next)! });
+    if (rows && JSON.stringify(rows) !== JSON.stringify(body.rows)) {
+      await this.writeResource(link.linkedBy, resourceId, (current) => ({
+        body: json({ ...readSheet(current.body), rows, link })!,
+      }));
+      return;
+    }
     // Only the sync time or an error changed: no new version of the page.
-    this.run('update resources set body = ? where id = ?', json(next), resourceId);
+    await this.sql.transaction(async (tx) => {
+      const row = await tx.get(
+        lockingRead(tx, 'select body from resources where id = ?'),
+        resourceId,
+      );
+      if (row)
+        await tx.run(
+          'update resources set body = ? where id = ?',
+          json({ ...readSheet(row.body), link }),
+          resourceId,
+        );
+    });
     this.changed();
   }
   /** What a shared browser page has open. Saved quietly: browsing is not a new version of the page. */
@@ -2296,19 +2374,19 @@ export class Store {
     if (!page || !this.canReadResource(actorId, page)) throw new AccessError('Not available.');
     if (approval.proposal.kind === 'edit-cells') {
       const edits = cellEdits(approval.proposal.undo);
-      if (edits) this.setCells(actorId, page.id, edits);
+      if (edits) await this.setCells(actorId, page.id, edits);
     } else if (approval.proposal.kind === 'sheet-ops') {
       const before = JSON.parse(approval.proposal.undo) as {
         edits?: { row: number; col: number; value: string }[];
         filter?: unknown;
       };
-      if (before.edits?.length) this.setCells(actorId, page.id, before.edits);
+      if (before.edits?.length) await this.setCells(actorId, page.id, before.edits);
       if ('filter' in before)
-        this.setSheetLayout(actorId, page.id, { filter: before.filter ?? null });
+        await this.setSheetLayout(actorId, page.id, { filter: before.filter ?? null });
     } else if (approval.proposal.kind === 'edit-doc') {
       if (!page.body.includes(approval.proposal.body))
         throw new InputError('The page has changed since; undo it by hand.');
-      this.updateResource(actorId, page.id, {
+      await this.updateResource(actorId, page.id, {
         body: page.body.replace(approval.proposal.body, approval.proposal.title),
       });
     }
@@ -2423,7 +2501,7 @@ export class Store {
       if (!page || !this.canReadResource(actorId, page)) throw new AccessError('Not available.');
       if (!approval.proposal.title || !page.body.includes(approval.proposal.title))
         throw new InputError('The page has changed since this was suggested. Ask again.');
-      this.updateResource(approval.agentId, page.id, {
+      await this.updateResource(approval.agentId, page.id, {
         body: page.body.replace(approval.proposal.title, approval.proposal.body),
       });
       approval.proposal = { ...approval.proposal, undo: approval.proposal.title };
@@ -2452,7 +2530,7 @@ export class Store {
         json(approval.proposal),
         approvalId,
       );
-      this.setCells(actorId, sheet.id, edits);
+      await this.setCells(actorId, sheet.id, edits);
       resultResourceId = sheet.id;
     }
     if (decision === 'approved' && approval.proposal.kind === 'sheet-ops') {
@@ -2484,8 +2562,8 @@ export class Store {
         approvalId,
       );
       if (result.filter !== undefined)
-        this.setSheetLayout(actorId, sheet.id, { filter: result.filter });
-      else if (result.edits.length) this.setCells(actorId, sheet.id, result.edits);
+        await this.setSheetLayout(actorId, sheet.id, { filter: result.filter });
+      else if (result.edits.length) await this.setCells(actorId, sheet.id, result.edits);
       resultResourceId = sheet.id;
     }
     if (decision === 'approved' && approval.proposal.kind === 'add-step')
@@ -2529,7 +2607,7 @@ export class Store {
     return this.approval(approvalId)!;
   }
   /** Agent-side resource write: routine context upkeep (orientation) needs no approval. */
-  agentWriteOrientation(agentId: Id, spaceId: Id, body: string) {
+  async agentWriteOrientation(agentId: Id, spaceId: Id, body: string) {
     const orientation = this.resourcesIn(spaceId).find((r) => r.role === 'orientation');
     if (!orientation || !this.isMember(agentId, spaceId)) throw new AccessError('Not available.');
     return this.updateResource(agentId, orientation.id, { body });

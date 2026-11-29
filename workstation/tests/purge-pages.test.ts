@@ -57,7 +57,7 @@ const ago = (db: Db, ids: string[], days: number) => {
 test('purge pages: a deleted page stays through its grace period, then it and its history go', async () => {
   const { app, store, dylan, maya, launch, general, snap } = setup();
   const page = store.createResource(dylan.id, { spaceId: launch.id, kind: 'doc', body: 'Plan\nA' });
-  store.updateResource(dylan.id, page.id, { body: 'Plan\nB' });
+  await store.updateResource(dylan.id, page.id, { body: 'Plan\nB' });
   store.setGrant(dylan.id, page.id, maya.id, true);
   store.setPin(dylan.id, general.id, page.id, true);
   const talk = store.openDiscussion(dylan.id, page.id);

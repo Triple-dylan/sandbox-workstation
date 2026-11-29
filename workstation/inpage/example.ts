@@ -217,7 +217,7 @@ export async function seedExample(store, meId: string) {
     title: 'Relay 1.5 retro',
     body: '# Relay 1.5 retro\n\nShipped late by two weeks. The cause was scope added after design review.',
   });
-  store.updateResource(jon.id, old.id, { archived: true });
+  await store.updateResource(jon.id, old.id, { archived: true });
 
   const step = async (title: string, patch = {}) => {
     const goal = await store.createGoal(meId, { spaceId, title });
