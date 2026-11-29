@@ -699,8 +699,12 @@ export class Mcp {
           },
           ['comment_id'],
         ),
-        run: (seat, args) => {
-          this.store.resolveMessage(seat.id, required(args, 'comment_id'), args.resolved !== false);
+        run: async (seat, args) => {
+          await this.store.resolveMessage(
+            seat.id,
+            required(args, 'comment_id'),
+            args.resolved !== false,
+          );
           return { ok: true };
         },
       },

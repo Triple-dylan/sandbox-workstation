@@ -324,15 +324,15 @@ export async function seedExample(store, meId: string) {
   const say = (who, conversationId, text, extra = {}) =>
     store.postMessage(who, { conversationId, text, ...extra });
   if (general) {
-    store.setPin(meId, general.id, board.id, true);
+    await store.setPin(meId, general.id, board.id, true);
     await say(
       jon.id,
       general.id,
       'Suggested replies and handoff notes are feature complete. Queue view goes to design review Tuesday.',
     );
   }
-  store.setPin(maya.id, launch.id, positioning.id, true);
-  store.setPin(meId, launch.id, channels.id, true);
+  await store.setPin(maya.id, launch.id, positioning.id, true);
+  await store.setPin(meId, launch.id, channels.id, true);
   const first = await say(
     maya.id,
     launch.id,
