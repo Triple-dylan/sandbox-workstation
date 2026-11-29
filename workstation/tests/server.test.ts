@@ -911,13 +911,13 @@ test('channels: pinned pages, reactions, live pieces of a page, and sheet cells'
       }),
     /Share this page/,
   );
-  store.toggleReaction(maya.id, said.id, '👍');
-  store.toggleReaction(dylan.id, said.id, '👍');
+  await store.toggleReaction(maya.id, said.id, '👍');
+  await store.toggleReaction(dylan.id, said.id, '👍');
   const reacted = () => snap(dylan.id).messages.find((m) => m.id === said.id)!.reactions;
   assert.deepEqual(reacted(), [{ emoji: '👍', userIds: [maya.id, dylan.id] }]);
-  store.toggleReaction(maya.id, said.id, '👍');
+  await store.toggleReaction(maya.id, said.id, '👍');
   assert.deepEqual(reacted(), [{ emoji: '👍', userIds: [dylan.id] }]);
-  assert.throws(() => store.toggleReaction(sam.id, said.id, '👍'), /Not available/);
+  await assert.rejects(() => store.toggleReaction(sam.id, said.id, '👍'), /Not available/);
   // Two people changing different cells at the same moment keep both changes; the sheet grows.
   await Promise.all([
     store.setCell(dylan.id, sheet.id, 1, 1, '200'),
@@ -2084,9 +2084,21 @@ test('sharing from your agent: it says whose agent said it, keeps only sources o
   );
   assert.ok(dm);
   // Taken back: gone for everyone. Nobody else can take it back.
-  assert.throws(() => store.deleteMessage(maya.id, shared.id));
-  store.deleteMessage(dylan.id, shared.id);
-  assert.ok(!snap(maya.id).messages.some((m) => m.id === shared.id));
+  await assert.rejects(() => store.deleteMessage(maya.id, shared.id));
+  const reply = store.postMessage(maya.id, {
+    conversationId: general.id,
+    text: 'Noted',
+    replyTo: shared.id,
+  });
+  await store.toggleReaction(dylan.id, reply.id, '👍');
+  await store.deleteMessage(dylan.id, shared.id);
+  assert.ok(!snap(maya.id).messages.some((m) => m.id === shared.id || m.id === reply.id));
+  assert.equal(
+    (store.db.prepare('select count(*) n from reactions where message_id = ?').get(reply.id) as any)
+      .n,
+    0,
+    'reactions on its replies go with them',
+  );
 });
 
 test('stopping your agent mid-answer: nothing is said or changed, and only people who can see it may stop it', async () => {

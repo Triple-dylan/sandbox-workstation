@@ -609,11 +609,11 @@ export function createApp(options: AppOptions) {
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'messages' && segments[1] && !segments[2] && method === 'DELETE') {
-      store.deleteMessage(me.id, segments[1]);
+      await store.deleteMessage(me.id, segments[1]);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'messages' && segments[1] && segments[2] === 'react' && method === 'POST') {
-      store.toggleReaction(me.id, segments[1], str('emoji'));
+      await store.toggleReaction(me.id, segments[1], str('emoji'));
       return send(res, 200, { ok: true });
     }
     if (
@@ -734,7 +734,7 @@ export function createApp(options: AppOptions) {
         }),
       );
     if (path === '/api/reads' && method === 'POST') {
-      store.markRead(me.id, str('conversationId'));
+      await store.markRead(me.id, str('conversationId'));
       return send(res, 200, { ok: true });
     }
     if (path === '/api/agents' && method === 'POST')

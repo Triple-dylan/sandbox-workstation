@@ -56,8 +56,8 @@ async function fill(s: ReturnType<typeof setup>, spaceId: string) {
   });
   store.setGrant(maya.id, draft.id, dylan.id, true);
   const message = store.postMessage(maya.id, { conversationId: general.id, text: 'Looks good' });
-  store.toggleReaction(dylan.id, message.id, '👍');
-  store.markRead(dylan.id, general.id);
+  await store.toggleReaction(dylan.id, message.id, '👍');
+  await store.markRead(dylan.id, general.id);
   store.setPin(dylan.id, general.id, page.id, true);
   store.createChannel(dylan.id, spaceId, 'design');
   store.openDiscussion(dylan.id, page.id);
