@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.ts';
 import { Store } from '../server/store.ts';
+import { sqliteSql } from '../server/sql/sqlite.ts';
 import { graphOf, noFilter, relationsOf } from '../src/features/graph/tree.ts';
 import { colName, evaluate, toNumber } from '../shared/formula.ts';
 import { scopeOf } from '../src/app/scope.ts';
@@ -9,7 +10,7 @@ import { proposalText } from '../src/features/agents/proposal.ts';
 import { inviteFrom } from '../src/app/invite.ts';
 
 async function world() {
-  const store = new Store(openDb(':memory:'));
+  const store = await Store.open(sqliteSql(openDb(':memory:')));
   const dylan = await store.createHuman('Dylan');
   const maya = await store.createHuman('Maya');
   const project = await store.createProject(dylan.id, 'Launch');

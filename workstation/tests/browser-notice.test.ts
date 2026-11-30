@@ -41,7 +41,7 @@ test('shared browser: a tab the browser service closes is announced; one a perso
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
   closing.push(() => site.close());
   const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
-  const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
   closing.push(() => app.close());
   const { store } = app;
   const browsers = new SharedBrowsers(store, {

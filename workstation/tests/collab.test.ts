@@ -20,7 +20,7 @@ const line = (doc: Y.Doc) => doc.getXmlFragment('default').get(0) as Y.XmlText;
 const words = (doc: Y.Doc) => line(doc).toString();
 
 test('live documents: two people typing at once both keep their words, and it survives a restart', async () => {
-  const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
   const { store, collab } = app;
   const dylan = await store.createHuman('Dylan');
   const project = await store.createProject(dylan.id, 'Launch');
@@ -109,7 +109,7 @@ test('live documents: two people typing at once both keep their words, and it su
 });
 
 test('live documents: two editors opening a document at the same moment share one history', async () => {
-  const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
   const { store, collab } = app;
   const dylan = await store.createHuman('Dylan');
   const project = await store.createProject(dylan.id, 'Launch');

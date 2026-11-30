@@ -178,7 +178,7 @@ test('a failed backup is logged and the app carries on', async () => {
 test('only the people who run the server can download the newest backup', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-backup-app-'));
   const dbPath = join(dir, 'workstation.db');
-  const app = createApp({
+  const app = await createApp({
     dbPath,
     staticDir: null,
     runtime: scriptedRuntime,
@@ -232,7 +232,7 @@ test('only the people who run the server can download the newest backup', async 
 test('backup download is off without owners, or with backups off', async () => {
   for (const env of [{}, { BACKUPS: 'off', BACKUP_OWNERS: 'owner@example.com' }]) {
     const dir = mkdtempSync(join(tmpdir(), 'sw-backup-off-'));
-    const app = createApp({
+    const app = await createApp({
       dbPath: join(dir, 'workstation.db'),
       staticDir: null,
       runtime: scriptedRuntime,
@@ -275,7 +275,12 @@ test('the health line says how old the newest backup is', async () => {
       stale: true,
     });
 
-    const app = createApp({ dbPath: t.dbPath, staticDir: null, runtime: scriptedRuntime, env: {} });
+    const app = await createApp({
+      dbPath: t.dbPath,
+      staticDir: null,
+      runtime: scriptedRuntime,
+      env: {},
+    });
     try {
       await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
       const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
@@ -287,7 +292,11 @@ test('the health line says how old the newest backup is', async () => {
     } finally {
       await app.close();
     }
-    const memory = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+    const memory = await createApp({
+      dbPath: ':memory:',
+      staticDir: null,
+      runtime: scriptedRuntime,
+    });
     try {
       await new Promise<void>((resolve) => memory.server.listen(0, '127.0.0.1', resolve));
       const base = `http://127.0.0.1:${(memory.server.address() as AddressInfo).port}`;
@@ -303,7 +312,7 @@ test('the health line says how old the newest backup is', async () => {
 test('owners can take a backup now, and nobody else can', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-backup-now-'));
   const dbPath = join(dir, 'workstation.db');
-  const app = createApp({
+  const app = await createApp({
     dbPath,
     staticDir: null,
     runtime: scriptedRuntime,
@@ -350,7 +359,7 @@ test('owners can take a backup now, and nobody else can', async () => {
 test('Settings can see the newest backup, but only for owners', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-backup-status-'));
   const dbPath = join(dir, 'workstation.db');
-  const app = createApp({
+  const app = await createApp({
     dbPath,
     staticDir: null,
     runtime: scriptedRuntime,

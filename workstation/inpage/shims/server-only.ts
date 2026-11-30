@@ -20,4 +20,12 @@ export class BlockList {
 }
 export const isIP = () => 0;
 export const lookup = unavailable('Address lookup');
-export default {};
+export default {
+  // pg
+  Pool: class {
+    constructor() {
+      throw new Error('Postgres is not available in the single-page preview.');
+    }
+  },
+  types: { builtins: {}, getTypeParser: unavailable('Postgres') },
+};

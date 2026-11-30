@@ -2,10 +2,8 @@ import { cellEdits, colName } from '../shared/formula.ts';
 import { MAX_COLS, MAX_ROWS, readRange, readSheet } from '../shared/sheet.ts';
 import { readOp, runOp } from '../shared/sheetOps.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { Db } from './db.ts';
 import { keep, some } from './async.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
-import { sqliteSql } from './sql/sqlite.ts';
 import { passageVectors, type PassageVectors } from './sql/vectors.ts';
 import {
   CANVAS_KINDS,
@@ -348,50 +346,59 @@ export type ChangeEvent =
 export class Store {
   version = 0;
   private listeners = new Set<(event: ChangeEvent) => void>();
-  readonly db: Db;
-  /**
-   * The same database through the async layer (`server/sql/`). Methods move onto it in batches;
-   * once all have, Postgres can stand in for SQLite here.
-   */
+  /** The database, SQLite or Postgres, through the async layer (`server/sql/`). */
   readonly sql: Sql;
   /** Search vectors of pages' passages. Callers pass only pages the asker may read. */
   readonly vectors: PassageVectors;
   /** Invitation only: people outside your spaces are not visible and cannot be messaged. */
   closed = false;
-  constructor(db: Db, options: { closed?: boolean } = {}) {
-    this.db = db;
-    this.sql = sqliteSql(db);
-    this.vectors = passageVectors(this.sql);
+  private constructor(sql: Sql, options: { closed?: boolean }) {
+    this.sql = sql;
+    this.vectors = passageVectors(sql);
     this.closed = !!options.closed;
+  }
+
+  /** A store on `sql`, its data brought up to date first. */
+  static async open(sql: Sql, options: { closed?: boolean } = {}) {
+    const store = new Store(sql, options);
+    await store.migrate();
+    return store;
+  }
+
+  /** Data changes that older databases need, each safe to repeat. */
+  private async migrate() {
     // Earlier versions kept loose pieces on one board per space. They now live on a canvas page.
-    const loose = this.all(
-      `select distinct space_id, owner_id from resources where deleted = 0 and parent_id is null and kind in ('note','pin','image','plan')`,
+    const loose = await this.sql.all(
+      `select distinct space_id from resources where deleted = 0 and parent_id is null and kind in ('note','pin','image','plan')`,
     );
-    for (const spaceId of new Set(loose.map((r) => r.space_id as Id))) {
-      const space = this.get('select owner_id, kind from spaces where id = ?', spaceId);
-      if (!space) continue;
-      const board = this.insertResource(space.owner_id, {
-        spaceId,
-        kind: 'canvas',
-        title: 'Board',
-        body: '',
-        visibility: space.kind === 'personal' ? 'private' : 'space',
+    for (const spaceId of new Set(loose.map((r) => r.space_id as Id)))
+      await this.sql.transaction(async (tx) => {
+        const space = await tx.get('select owner_id, kind from spaces where id = ?', spaceId);
+        if (!space) return;
+        const boardId = await this.addResource(tx, space.owner_id, {
+          spaceId,
+          kind: 'canvas',
+          title: 'Board',
+          body: '',
+          visibility: space.kind === 'personal' ? 'private' : 'space',
+        });
+        await tx.run(
+          `update resources set parent_id = ? where space_id = ? and deleted = 0 and parent_id is null and kind in ('note','pin','image','plan')`,
+          boardId,
+          spaceId,
+        );
+        await tx.run(
+          `update resources set placement = null where space_id = ? and kind in ('doc','folder')`,
+          spaceId,
+        );
       });
-      this.run(
-        `update resources set parent_id = ? where space_id = ? and deleted = 0 and parent_id is null and kind in ('note','pin','image','plan')`,
-        board.id,
-        spaceId,
-      );
-      this.run(
-        `update resources set placement = null where space_id = ? and kind in ('doc','folder')`,
-        spaceId,
-      );
-    }
     // Accounts made before private spaces had a context page get one.
-    for (const row of this.all(
+    for (const row of await this.sql.all(
       `select s.id, s.owner_id from spaces s where s.kind = 'personal' and not exists (select 1 from resources r where r.space_id = s.id and r.role = 'orientation' and r.deleted = 0)`,
     ))
-      this.insertResource(row.owner_id as Id, { spaceId: row.id as Id, ...ABOUT_YOU });
+      await this.sql.transaction((tx) =>
+        this.addResource(tx, row.owner_id as Id, { spaceId: row.id as Id, ...ABOUT_YOU }),
+      );
   }
 
   onChange(listener: (event: ChangeEvent) => void) {
@@ -401,16 +408,6 @@ export class Store {
   changed(event: ChangeEvent = { type: 'other' }) {
     this.version++;
     for (const listener of this.listeners) listener(event);
-  }
-
-  private get(sql: string, ...args: any[]) {
-    return this.db.prepare(sql).get(...args) as Row | undefined;
-  }
-  private all(sql: string, ...args: any[]) {
-    return this.db.prepare(sql).all(...args) as Row[];
-  }
-  private run(sql: string, ...args: any[]) {
-    this.db.prepare(sql).run(...args);
   }
 
   // ---------- identity ----------
@@ -1295,12 +1292,6 @@ export class Store {
       ],
     ];
     return { resourceId, rows };
-  }
-  /** A new page, saved at once, for the migrations that run as the store opens. */
-  private insertResource(actorId: Id, input: NewResource) {
-    const { resourceId, rows } = this.resourceRows(actorId, input);
-    for (const [query, ...args] of rows) this.run(query, ...args);
-    return toResource(this.get('select * from resources where id = ?', resourceId)!);
   }
   /** A new page, saved in the transaction `tx`. */
   private async addResource(tx: Sql, actorId: Id, input: NewResource) {

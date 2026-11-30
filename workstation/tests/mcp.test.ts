@@ -4,13 +4,13 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 async function setup() {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,

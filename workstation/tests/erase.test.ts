@@ -4,15 +4,16 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { DELETED_NAME, deleteMyData } from '../server/erase.ts';
-import type { Db } from '../server/db.ts';
+import type { Sql } from '../server/sql/index.ts';
+import { count, everyRow } from './db-helper.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 async function setup() {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -34,15 +35,11 @@ async function setup() {
 }
 
 /** Every row anywhere that still holds one of these values, as "table.column". */
-function holding(db: Db, values: string[]) {
+async function holding(sql: Sql, values: string[]) {
   const wanted = new Set(values);
   const found: string[] = [];
-  for (const { name } of db
-    .prepare(`select name from sqlite_master where type = 'table'`)
-    .all() as {
-    name: string;
-  }[])
-    for (const row of db.prepare(`select * from ${name}`).all() as Record<string, unknown>[])
+  for (const [name, rows] of await everyRow(sql))
+    for (const row of rows)
       for (const [column, value] of Object.entries(row))
         if (typeof value === 'string' && wanted.has(value)) found.push(`${name}.${column}`);
   return [...new Set(found)].sort();
@@ -95,7 +92,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
     conversationId: general.id,
   });
   const goal = await store.createGoal(dylan.id, { spaceId: launch.id, title: 'Ship' });
-  store.db.prepare('update goals set owner_id = ? where id = ?').run(dylan.id, goal.id);
+  await store.sql.run('update goals set owner_id = ? where id = ?', dylan.id, goal.id);
   const link = await store.signInLink(dylan.id);
   const session = await store.createSession(dylan.id);
   await app.engine.idle();
@@ -104,11 +101,11 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   await deleteMyData(store, dylan.id, ' Dylan ');
 
   // Theirs alone: gone, with nothing anywhere still naming them.
-  assert.deepEqual(holding(store.db, [personal, agent.id, diary.id, draft.id, said.id]), []);
+  assert.deepEqual(await holding(store.sql, [personal, agent.id, diary.id, draft.id, said.id]), []);
   assert.equal(await store.userForToken(session), null, 'signed out everywhere');
   await assert.rejects(() => store.useSignInLink(link.token), /used or has expired/);
   assert.deepEqual(
-    holding(store.db, [dylan.id]).filter((c) => !c.startsWith('users.')),
+    (await holding(store.sql, [dylan.id])).filter((c) => !c.startsWith('users.')),
     [
       'goals.created_by',
       'participants.user_id',
@@ -138,7 +135,7 @@ test('delete my data: their own things go, what they shared stays as a deleted p
   assert.ok(view.messages.some((m) => m.conversationId === dm.id && m.text === 'Hi Dylan'));
   assert.ok(!view.messages.some((m) => m.text.includes('555')));
   assert.equal((await store.goals(launch.id))[0].ownerId ?? null, null);
-  assert.equal((store.db.prepare('select count(*) n from routines').get() as any).n, 0);
+  assert.equal(await count(store.sql, 'routines'), 0);
 });
 
 test('delete my data: a workspace others are still in must be deleted first; solo ones go with them', async () => {
@@ -161,7 +158,7 @@ test('delete my data: a workspace others are still in must be deleted first; sol
   await store.deleteProject(maya.id, launch.id, 'Launch');
   await deleteMyData(store, maya.id, 'Maya');
   // Every workspace she started goes now, deleted ones without waiting for the purge.
-  assert.deepEqual(holding(store.db, [solo.id, old.id, launch.id, page.id]), []);
+  assert.deepEqual(await holding(store.sql, [solo.id, old.id, launch.id, page.id]), []);
   assert.ok(await store.personalSpace(dylan.id), 'others keep their own spaces');
 });
 

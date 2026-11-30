@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
+import type { Sql } from './sql/index.ts';
 
 /**
  * Whether the database will survive a redeploy. A container's own disk (overlay)
@@ -82,10 +83,14 @@ export function storageWarning(dbPath: string, info: StorageInfo): string | null
   );
 }
 
-/** Whether the database answers a read that touches the file. Used by /healthz. */
-export function databaseReads(db: { prepare(sql: string): { get(): unknown } }): boolean {
+/** Whether the database answers a read that touches its storage. Used by /healthz. */
+export async function databaseAnswers(sql: Pick<Sql, 'dialect' | 'get'>): Promise<boolean> {
   try {
-    db.prepare('select count(*) from sqlite_master').get();
+    await sql.get(
+      sql.dialect === 'sqlite'
+        ? 'select count(*) from sqlite_master'
+        : 'select count(*) from pg_catalog.pg_class',
+    );
     return true;
   } catch {
     return false;

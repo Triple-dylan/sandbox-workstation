@@ -12,7 +12,7 @@ test(
   { skip: !postgresUrl },
   async () => {
     const db = openDb(':memory:');
-    const store = new Store(db);
+    const store = await Store.open(sqliteSql(db));
     const dylan = await store.createHuman('Dylan');
     const maya = await store.createHuman('Maya');
     const project = await store.createProject(dylan.id, 'Launch');
