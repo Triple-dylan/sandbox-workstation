@@ -29,7 +29,7 @@ async function receiver(statuses: number[] = []) {
 }
 
 async function setup() {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,

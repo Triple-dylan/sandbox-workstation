@@ -22,6 +22,8 @@ export default defineConfig({
       'playwright-core': serverOnly,
       'node:net': serverOnly,
       'node:dns/promises': serverOnly,
+      // Postgres: the page always runs on its own SQLite.
+      pg: serverOnly,
     },
   },
   build: {

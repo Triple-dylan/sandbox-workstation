@@ -103,7 +103,7 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
   closing.push(() => site.close());
   const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,

@@ -5,13 +5,13 @@ import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { handOverProject } from '../server/handover.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 async function setup() {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -25,12 +25,14 @@ async function setup() {
   const sam = await store.createHuman('Sam');
   const launch = await store.createProject(dylan.id, 'Launch');
   await store.addMember(dylan.id, launch.id, maya.id);
-  const role = (userId: string) =>
+  const role = async (userId: string) =>
     (
-      store.db
-        .prepare('select role from members where space_id = ? and user_id = ?')
-        .get(launch.id, userId) as { role: string } | undefined
-    )?.role;
+      await store.sql.get(
+        'select role from members where space_id = ? and user_id = ?',
+        launch.id,
+        userId,
+      )
+    )?.role as string | undefined;
   return { app, store, dylan, maya, sam, launch, role };
 }
 
@@ -38,8 +40,8 @@ test('hand over: the owner gives the workspace to someone in it, and becomes a m
   const { store, dylan, maya, launch, role } = await setup();
   const given = await handOverProject(store, dylan.id, launch.id, maya.id, ' Launch ');
   assert.equal(given.ownerId, maya.id);
-  assert.equal(role(maya.id), 'owner');
-  assert.equal(role(dylan.id), 'member');
+  assert.equal(await role(maya.id), 'owner');
+  assert.equal(await role(dylan.id), 'member');
   // What only an owner may do is now Maya's, and no longer Dylan's.
   await assert.rejects(() => store.renameProject(dylan.id, launch.id, 'Mine'), /Only the person/);
   assert.equal((await store.renameProject(maya.id, launch.id, 'Launch 2')).name, 'Launch 2');
@@ -83,8 +85,8 @@ test('hand over: only the owner, only to a person in it, and only after typing i
     /private space/,
   );
   assert.equal((await store.space(launch.id))!.ownerId, dylan.id, 'nothing changed');
-  assert.equal(role(dylan.id), 'owner');
-  assert.equal(role(maya.id), 'member');
+  assert.equal(await role(dylan.id), 'owner');
+  assert.equal(await role(maya.id), 'member');
 });
 
 test('hand over: from the app, with its own header', async () => {
@@ -124,6 +126,6 @@ test('hand over: two at once, only one goes through', async () => {
     ['fulfilled', 'rejected'],
   );
   assert.equal((await store.space(launch.id))!.ownerId, maya.id);
-  assert.equal(role(maya.id), 'owner');
-  assert.equal(role(dylan.id), 'member');
+  assert.equal(await role(maya.id), 'owner');
+  assert.equal(await role(dylan.id), 'member');
 });

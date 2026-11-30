@@ -5,7 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OAuth2Client } from 'google-auth-library';
-import { openDb } from './db.ts';
+import { openSql } from './sql/open.ts';
 import { deleteMyData } from './erase.ts';
 import { exportMyData } from './export.ts';
 import {
@@ -15,7 +15,7 @@ import {
   purgeDeletedPages,
   purgeDeletedWorkspaces,
 } from './purge.ts';
-import { databaseReads, storageFor } from './storage.ts';
+import { databaseAnswers, storageFor } from './storage.ts';
 import { AccessError, InputError, Store } from './store.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
@@ -91,11 +91,11 @@ async function verifyWithGoogle(credential: string, clientId: string): Promise<G
 
 const segments0 = (path: string) => path.split('/')[2] ?? '';
 
-export function createApp(options: AppOptions) {
+export async function createApp(options: AppOptions) {
   const env = options.env ?? process.env;
   // Hosted copies run by invitation; a local copy lets anyone pick a name.
   const mode: 'open' | 'invite' = env.SIGN_IN === 'invite' ? 'invite' : 'open';
-  const store = new Store(openDb(options.dbPath), { closed: mode === 'invite' });
+  const store = await Store.open(await openSql(options.dbPath), { closed: mode === 'invite' });
   const runtime = options.runtime ?? selectRuntime(options.env ?? process.env, store);
   const engine = new AgentEngine(store, runtime, {
     maintenanceDelayMs: options.maintenanceDelayMs,
@@ -1007,7 +1007,7 @@ export function createApp(options: AppOptions) {
     const path = new URL(req.url ?? '/', 'http://local').pathname;
     try {
       if (path === '/healthz') {
-        const ok = databaseReads(store.db);
+        const ok = await databaseAnswers(store.sql);
         const body = {
           ok,
           version: store.version,
@@ -1067,7 +1067,7 @@ export function createApp(options: AppOptions) {
       for (const res of streams.keys()) res.end();
       await new Promise((resolve) => server.close(resolve));
       await purging;
-      store.db.close();
+      await store.sql.close();
     },
   };
 }

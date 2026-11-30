@@ -9,13 +9,13 @@ import { createApp } from '../../server/app.ts';
 import { scriptedRuntime } from '../../server/agents/scripted.ts';
 
 const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
-let app: ReturnType<typeof createApp>;
+let app: Awaited<ReturnType<typeof createApp>>;
 let browser: Browser;
 let base = '';
 
 before(async () => {
   assert.ok(existsSync(dist), 'Run `npm run build` before the e2e test.');
-  app = createApp({ dbPath: ':memory:', staticDir: dist, runtime: scriptedRuntime });
+  app = await createApp({ dbPath: ':memory:', staticDir: dist, runtime: scriptedRuntime });
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   browser = await chromium.launch(

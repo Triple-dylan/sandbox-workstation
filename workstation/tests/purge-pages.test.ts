@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { PURGE_AFTER_DAYS, purgeDeletedPages } from '../server/purge.ts';
-import type { Db } from '../server/db.ts';
+import type { Sql } from '../server/sql/index.ts';
+import { everyRow } from './db-helper.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
@@ -13,7 +14,7 @@ after(async () => {
 const DAY = 86_400_000;
 
 async function setup() {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -35,23 +36,20 @@ async function setup() {
 }
 
 /** Every row anywhere that still holds one of these ids, as "table.column". */
-function leftovers(db: Db, ids: string[]) {
+async function leftovers(sql: Sql, ids: string[]) {
   const wanted = new Set(ids);
   const found: string[] = [];
-  const tables = db.prepare(`select name from sqlite_master where type = 'table'`).all() as {
-    name: string;
-  }[];
-  for (const { name } of tables)
-    for (const row of db.prepare(`select * from ${name}`).all() as Record<string, unknown>[])
+  for (const [name, rows] of await everyRow(sql))
+    for (const row of rows)
       for (const [column, value] of Object.entries(row))
         if (typeof value === 'string' && wanted.has(value)) found.push(`${name}.${column}`);
   return [...new Set(found)].sort();
 }
 
 /** Makes these deleted rows look as if they were deleted this many days ago. */
-const ago = (db: Db, ids: string[], days: number) => {
+const ago = async (sql: Sql, ids: string[], days: number) => {
   const at = new Date(Date.now() - days * DAY).toISOString();
-  for (const id of ids) db.prepare('update resources set updated_at = ? where id = ?').run(at, id);
+  for (const id of ids) await sql.run('update resources set updated_at = ? where id = ?', at, id);
 };
 
 test('purge pages: a deleted page stays through its grace period, then it and its history go', async () => {
@@ -86,7 +84,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
 
   await store.deleteResource(dylan.id, page.id);
   assert.deepEqual(await purgeDeletedPages(store.sql), [], 'not on the day it is deleted');
-  ago(store.db, [page.id], PURGE_AFTER_DAYS - 1);
+  await ago(store.sql, [page.id], PURGE_AFTER_DAYS - 1);
   assert.deepEqual(
     await purgeDeletedPages(store.sql),
     [],
@@ -99,9 +97,9 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   );
 
   await store.deleteResource(dylan.id, page.id);
-  ago(store.db, [page.id], PURGE_AFTER_DAYS);
+  await ago(store.sql, [page.id], PURGE_AFTER_DAYS);
   assert.deepEqual(await purgeDeletedPages(store.sql), [page.id]);
-  assert.deepEqual(leftovers(store.db, [page.id, talk.id, said.id]), [], 'nothing names it');
+  assert.deepEqual(await leftovers(store.sql, [page.id, talk.id, said.id]), [], 'nothing names it');
   await assert.rejects(() => store.restoreResource(dylan.id, page.id), /Not available/);
   assert.ok(
     (await snap(maya.id)).resources.some((r) => r.id === kept.id),
@@ -135,7 +133,7 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
     body: JSON.stringify({ from: a.id, to: b.id }),
   });
   await store.deleteResource(dylan.id, b.id);
-  ago(store.db, [b.id, arrow.id], PURGE_AFTER_DAYS + 1);
+  await ago(store.sql, [b.id, arrow.id], PURGE_AFTER_DAYS + 1);
   assert.deepEqual((await purgeDeletedPages(store.sql)).sort(), [arrow.id, b.id].sort());
   assert.ok(
     (await store.resource(a.id)) && (await store.resource(canvas.id)),
@@ -151,7 +149,7 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
     parentId: folder.id,
   });
   await store.deleteResource(dylan.id, folder.id);
-  ago(store.db, [folder.id], PURGE_AFTER_DAYS + 1);
+  await ago(store.sql, [folder.id], PURGE_AFTER_DAYS + 1);
   assert.deepEqual(await purgeDeletedPages(store.sql), [], 'its page still points at it');
   await store.deleteResource(dylan.id, inside.id);
   assert.deepEqual(
@@ -159,13 +157,13 @@ test('purge pages: arrows and cards that went with a page go too; a folder waits
     [],
     'nor while its page can still be restored',
   );
-  ago(store.db, [inside.id], PURGE_AFTER_DAYS + 1);
+  await ago(store.sql, [inside.id], PURGE_AFTER_DAYS + 1);
   assert.deepEqual(
     (await purgeDeletedPages(store.sql)).sort(),
     [folder.id, inside.id].sort(),
     'then both',
   );
-  assert.deepEqual(leftovers(store.db, [folder.id, inside.id]), []);
+  assert.deepEqual(await leftovers(store.sql, [folder.id, inside.id]), []);
 });
 
 test('purge pages: pages in a deleted workspace wait for the workspace purge', async () => {
@@ -176,10 +174,10 @@ test('purge pages: pages in a deleted workspace wait for the workspace purge', a
     body: 'Old',
   });
   await store.deleteResource(dylan.id, page.id);
-  ago(store.db, [page.id], PURGE_AFTER_DAYS + 1);
+  await ago(store.sql, [page.id], PURGE_AFTER_DAYS + 1);
   await store.deleteProject(dylan.id, launch.id, 'Launch');
   assert.deepEqual(await purgeDeletedPages(store.sql), []);
-  assert.ok(leftovers(store.db, [page.id]).length > 0);
+  assert.ok((await leftovers(store.sql, [page.id])).length > 0);
   assert.deepEqual(
     await purgeDeletedPages(store.sql, { afterDays: 0 }),
     [],

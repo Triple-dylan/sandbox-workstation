@@ -5,13 +5,13 @@ import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { exportMyData } from '../server/export.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 async function setup() {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -78,9 +78,15 @@ test('export: their own pages, messages, private agent chats, agents, routines a
   });
   await store.createGoal(dylan.id, { spaceId: launch.id, title: 'Ship' });
   await store.createGoal(maya.id, { spaceId: launch.id, title: 'Her step' });
-  store.db
-    .prepare('insert into connections values (?, ?, ?, ?, ?, ?)')
-    .run(dylan.id, 'google', 'dylan@example.com', 'access-token-secret', 'refresh-secret', 0);
+  await store.sql.run(
+    'insert into connections (user_id, provider, account, access, refresh, expires_at) values (?, ?, ?, ?, ?, ?)',
+    dylan.id,
+    'google',
+    'dylan@example.com',
+    'access-token-secret',
+    'refresh-secret',
+    0,
+  );
   await app.engine.idle();
 
   const data = await exportMyData(store, dylan.id);
