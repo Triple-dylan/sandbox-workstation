@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-11-30
+
+- **A daily check drives the real app.** Dylan picked it from the pstack skills that suit a routine (create-verification-skill, then a daily run of what it made). The `verify` project skill builds `main`, goes through sign-in, a document, a sheet and asking your agent in a real browser with the real model, and checks the live site read-only. The live site is not signed in to, because it signs in with Google only and agents must not enter passwords. A local routine runs it every morning and reports failures; it fixes nothing on its own.
+
 ## 2026-11-27
 
 - **The Railway database lives on a volume at `/data`.** Dylan said yes to attaching one after the health check showed `persistent: false`, meaning every deploy wiped workspaces, people and backups. The volume is `sandbox-data` on the `sandbox-workstation` service; the Dockerfile already points `WORKSTATION_DB` there.
