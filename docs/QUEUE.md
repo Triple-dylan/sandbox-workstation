@@ -10,7 +10,7 @@ Audit steps 1–6 shipped in #21 (ask on the sheet, agents change sheets), #22 (
 
 1. **Run the agent evals against the live model.** `STATE.md` says they have never run live (the OpenAI key's daily limit). Fix whatever fails before building more on agents. *Check, may not need a PR.*
 2. **Email sign-in** with an email service such as Resend, for someone who has lost their device (WEBAPP 1).
-3. **Postgres instead of the database file on the Railway volume** (WEBAPP 2). All queries are in `server/store.ts`. pgvector can come with it (WEBAPP 7).
+3. **Switch the live copy to Postgres** (WEBAPP 2, 7). The code is done: `DATABASE_URL` picks Postgres and CI runs every test on both. What is left is creating the Railway Postgres (waits for Dylan's yes, it costs money) and the switch-over steps in `docs/WEBAPP.md`, "Moving the data to Postgres".
 4. **Pictures in object storage**, with a pointer kept in the database (WEBAPP 3).
 5. **Two people on one slide**: merge edits as documents already do with Yjs (WEBAPP 4).
 6. **Live updates that send changes**, not a full refetch, over WebSockets (WEBAPP 5).

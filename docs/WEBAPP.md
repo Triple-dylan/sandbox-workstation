@@ -19,7 +19,7 @@ Where the build stands against what a hosted, multi-team version needs. Updated 
 ## Must be done before real teams use it
 
 1. **Email sign-in.** Invite and device links work without email. Signing in by email (for a lost device) needs an email service such as Resend; not built.
-2. **A hosted database.** The database lives on a Railway volume mounted at `/data`. That is fine for one team on one server; more than that needs Postgres (all queries are in `server/store.ts`).
+2. **A hosted database.** The code is ready: with `DATABASE_URL` set to a Postgres URL the server keeps everything there (search vectors in pgvector), and CI runs every test on Postgres as well as SQLite. The live copy still runs on the SQLite file on the Railway volume at `/data` until the switch below is done; creating the Postgres database waits for Dylan's yes, since it costs money.
 3. **Files out of the database.** Pictures are stored inline as text. Move them to object storage and keep a pointer.
 4. **Two people on one slide.** Sheets save per cell and documents merge edits as people type (Yjs, 2026-11-26). Slides are still last-save-wins.
 5. **Live updates at scale.** Each change tells every browser to refetch everything it can see. Send changes, not snapshots, and move to WebSockets.
@@ -67,7 +67,8 @@ In the service, **Variables**, add:
 | `OPENAI_API_KEY` | your OpenAI key. Without it, agents say they are not connected and answer nothing |
 | `OPENAI_DAILY_TOKEN_LIMIT` | optional; default 10000000 per day for the whole server |
 | `AGENT_SPACE_DAILY_TOKENS`, `AGENT_PERSON_DAILY_TOKENS`, `AGENT_REQUESTS_PER_MINUTE` | optional; defaults 3000000, 1000000 and 20 |
-| `BACKUP_KEEP`, `BACKUP_HOUR`, `BACKUP_DIR`, `BACKUPS` | optional; nightly database copies. Defaults: keep 7, at 3:00 UTC, in `backups/` beside the database. `BACKUPS=off` turns them off |
+| `DATABASE_URL` | optional; a `postgres://` URL puts the data in Postgres (see "Moving the data to Postgres"). Unset, it is the SQLite file at `WORKSTATION_DB` |
+| `BACKUP_KEEP`, `BACKUP_HOUR`, `BACKUP_DIR`, `BACKUPS` | optional; nightly copies of the SQLite file (not used on Postgres, which its host backs up). Defaults: keep 7, at 3:00 UTC, in `backups/` beside the database. `BACKUPS=off` turns them off |
 | `BACKUP_OWNERS` | optional; emails of the people who run this copy. Signed in with one of them, `https://<your address>/api/backup` downloads the newest backup. Unset, nobody can |
 
 Railway redeploys when variables change.
@@ -88,3 +89,13 @@ Chrome runs in a second Railway service, not in the app. In the same Railway pro
 
 The app keeps each workspace's sign-ins in its database; the browser service keeps nothing.
 
+### Moving the data to Postgres
+
+Not done yet: it waits for Dylan's yes, because a Railway Postgres costs money. The code side is finished; these are the steps, in order. Nothing here deletes the SQLite file or the volume.
+
+1. **Create the database.** In the Railway project, add a Postgres with pgvector (Railway's **pgvector** template; its plain PostgreSQL may lack the extension). The server runs `create extension if not exists vector` itself on first start and stops with an error if it can't. Turn on its **Backups** (Railway's scheduled database backups), since the app's own nightly copies only cover the SQLite file.
+2. **Take a fresh copy of the live data.** Signed in as a `BACKUP_OWNERS` person, Settings → Backups → **Back up now**. Do this at a quiet moment: anything written after this copy and before step 4 is not carried over.
+3. **Copy it into Postgres.** In a shell on the app service (`railway ssh`), run `npm run db:copy -- /data/backups/<newest backup>.db "$POSTGRES_URL"`, with the database's private URL (`${{Postgres.DATABASE_URL}}`). It brings the schema up to date, refuses a database that already has rows, and copies everything in one transaction, printing rows per table.
+4. **Switch.** In the app service's **Variables**, add `DATABASE_URL=${{Postgres.DATABASE_URL}}`. Railway redeploys; the start-up log says `Data: Postgres at <host>/<database>`.
+5. **Check.** `https://<your address>/healthz` says `"ok":true`, `"storage":"postgres"` and `"backups":{"takenBy":"postgres host",…}`. Sign in and open a workspace, a page and a chat; run `verify.sh live`. Settings no longer shows Backups (there are no app-made copies on Postgres); restores come from Railway's database backups or `pg_restore`, not `npm run restore`.
+6. **Keep the volume until Dylan confirms.** Leave `sandbox-data` and `WORKSTATION_DB` as they are. Going back is removing `DATABASE_URL` (the SQLite file is untouched, though it misses anything written on Postgres meanwhile). Only after Dylan confirms the Postgres copy is right is the volume detached.
