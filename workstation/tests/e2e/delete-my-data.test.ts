@@ -15,7 +15,7 @@ let base = '';
 
 before(async () => {
   assert.ok(existsSync(dist), 'Run `npm run build` before the e2e test.');
-  app = await createApp({ dbPath: ':memory:', staticDir: dist, runtime: scriptedRuntime });
+  app = await createApp({ database: ':memory:', staticDir: dist, runtime: scriptedRuntime });
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   browser = await chromium.launch(

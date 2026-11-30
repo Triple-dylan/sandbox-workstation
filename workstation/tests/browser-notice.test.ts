@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { SharedBrowsers } from '../server/browser/index.ts';
 
@@ -41,7 +42,11 @@ test('shared browser: a tab the browser service closes is announced; one a perso
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
   closing.push(() => site.close());
   const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
-  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+  });
   closing.push(() => app.close());
   const { store } = app;
   const browsers = new SharedBrowsers(store, {

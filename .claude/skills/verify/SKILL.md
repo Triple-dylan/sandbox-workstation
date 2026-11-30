@@ -22,12 +22,12 @@ What it covers and what it doesn't: the journeys run against a **fresh local bui
 
 1. Fetches, then adds a detached worktree of the ref at `$TMPDIR/sandbox-verify-<RUN_ID>`. The main checkout is never touched.
 2. `npm ci`, `npm run build`, and `npx playwright install chromium` (once; it is cached after) in its `workstation/`. Logs: `npm-ci.log`, `build.log`, `browser-install.log`.
-3. Starts `node server/index.ts` on a free port with `HOST=127.0.0.1`, `WORKSTATION_DB=<worktree>/verify.db` (empty, so the app makes its schema from scratch) and `SIGN_IN` unset (sign in by name). Only `OPENAI_API_KEY` and `NOUS_API_KEY` are read from the repository's `.env`; their values are never printed.
+3. Starts `node server/index.ts` on a free port with `HOST=127.0.0.1`, `WORKSTATION_DB=<worktree>/verify.db` (empty, so the app makes its schema from scratch) and `SIGN_IN` unset (sign in by name). Only `OPENAI_API_KEY` and `NOUS_API_KEY` are read from the repository's `.env`; their values are never printed. With `DATABASE_URL=postgres://…` set when calling `verify.sh`, the server runs on that Postgres instead of the SQLite file; give it an empty database (a fresh one per run), since the journeys make people and workspaces by name.
 4. Ready when `/healthz` answers 200 (up to 60 s). Writes `run.env` (port, pid, ref, commit) and points `.verify-runs/latest` at the run.
 
 ## Doctor
 
-`verify.sh doctor` — read-only. Passes only if the pid this run started is alive, owns the port, `/healthz` says `ok: true`, and reports the ref, commit and whether agents have an OpenAI key. Run it first whenever anything looks off. Never drive an instance this run did not start.
+`verify.sh doctor` — read-only. Passes only if the pid this run started is alive, owns the port, `/healthz` says `ok: true`, and reports the ref, commit, which database (sqlite or postgres) and whether agents have an OpenAI key. Run it first whenever anything looks off. Never drive an instance this run did not start.
 
 ## Drive
 

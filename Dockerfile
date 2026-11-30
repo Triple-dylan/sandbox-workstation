@@ -16,6 +16,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY workstation/server ./server
 COPY workstation/shared ./shared
+# `npm run db:copy` moves the SQLite file into Postgres from a shell on the service (docs/WEBAPP.md).
+COPY workstation/scripts/db-copy.ts ./scripts/db-copy.ts
 RUN mkdir -p /data
 EXPOSE 8080
 HEALTHCHECK CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"

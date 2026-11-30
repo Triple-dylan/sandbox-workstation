@@ -1,8 +1,8 @@
 import { openDb } from '../db.ts';
-import type { Sql } from './index.ts';
+import { isPostgresUrl, type Sql } from './index.ts';
 import { sqliteSql } from './sqlite.ts';
 
-export const isPostgresUrl = (target: string) => /^postgres(ql)?:\/\//i.test(target);
+export { isPostgresUrl };
 
 /**
  * Opens the database: a `postgres://` URL opens Postgres (schema brought up to date), anything else

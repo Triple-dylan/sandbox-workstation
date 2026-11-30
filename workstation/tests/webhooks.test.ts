@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { sign } from '../server/webhooks.ts';
 
@@ -30,7 +31,7 @@ async function receiver(statuses: number[] = []) {
 
 async function setup() {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     webhooks: { allowHosts: ['127.0.0.1'], retryMs: [10, 10], pageSettleMs: 30 },

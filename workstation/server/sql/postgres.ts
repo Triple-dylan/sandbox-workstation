@@ -3,11 +3,19 @@ import type { Row, Sql, Value } from './index.ts';
 import { numberPlaceholders } from './index.ts';
 import { postgresMigrations, postgresSchema } from './postgres-schema.ts';
 
-/** Counts, sums and bigint columns come back as numbers, as they do from SQLite. */
+/**
+ * Counts, sums and bigint columns come back as numbers, and bytes as a plain Uint8Array (not a
+ * Node Buffer), as they do from SQLite.
+ */
 const types = {
   getTypeParser(oid: number, format?: 'text' | 'binary') {
     if (oid === pg.types.builtins.INT8 || oid === pg.types.builtins.NUMERIC) return Number;
-    return pg.types.getTypeParser(oid, format);
+    const parse = pg.types.getTypeParser(oid, format);
+    if (oid !== pg.types.builtins.BYTEA) return parse;
+    return (value: string) => {
+      const bytes = parse(value) as Buffer;
+      return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    };
   },
 };
 

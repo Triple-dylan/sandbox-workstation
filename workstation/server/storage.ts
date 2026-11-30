@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import type { Sql } from './sql/index.ts';
+import { isPostgresUrl, type Sql } from './sql/index.ts';
 
 /**
  * Whether the database will survive a redeploy. A container's own disk (overlay)
@@ -45,6 +45,8 @@ export function mountFor(dir: string, mounts: Mount[]): Mount | undefined {
 }
 
 export function storageInfo(dbPath: string, mountinfo?: string): StorageInfo {
+  // A Postgres server keeps its own data; where is up to its host.
+  if (isPostgresUrl(dbPath)) return { persistent: true, storage: 'postgres' };
   if (dbPath === ':memory:' || dbPath === '') return { persistent: false, storage: 'memory' };
   let text = mountinfo;
   if (text === undefined) {

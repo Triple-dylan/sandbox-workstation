@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { allowedRedirect } from '../server/oauth.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 
@@ -14,7 +15,11 @@ after(async () => {
 const REDIRECT = 'http://127.0.0.1:43123/callback';
 
 async function setup() {
-  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+  });
   opened.push(app);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;

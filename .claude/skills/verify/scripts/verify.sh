@@ -8,6 +8,9 @@
 #   verify.sh live             read-only checks of the live Railway site
 #   verify.sh cleanup          stop what this run started and remove its worktree; evidence stays
 #
+# DATABASE_URL=postgres://… makes launch run the server on that Postgres (use an empty database)
+# instead of a fresh SQLite file.
+#
 # RUN_ID picks the run (default: a UTC timestamp, reused from .verify-runs/latest when unset
 # for doctor/drive/cleanup). Evidence goes to <repo>/.verify-runs/<RUN_ID>/ and is never deleted.
 set -euo pipefail
@@ -51,7 +54,9 @@ launch() {
   (
     cd "$WORK/workstation"
     eval "$(env_keys)"
-    export HOST=127.0.0.1 PORT="$port" WORKSTATION_DB="$WORK/verify.db" NODE_ENV=production
+    export HOST=127.0.0.1 PORT="$port" NODE_ENV=production
+    # Postgres when DATABASE_URL is given, otherwise a fresh SQLite file in the run's worktree.
+    if [[ -n "${DATABASE_URL:-}" ]]; then export DATABASE_URL; else export WORKSTATION_DB="$WORK/verify.db"; fi
     unset SIGN_IN
     nohup node --disable-warning=ExperimentalWarning server/index.ts >"$EVID/server.log" 2>&1 &
     echo $! > "$EVID/server.pid"
@@ -63,6 +68,7 @@ PORT=$port
 PID=$(cat "$EVID/server.pid")
 REF=$ref
 REV=$rev
+DATABASE=$([[ -n "${DATABASE_URL:-}" ]] && echo postgres || echo sqlite)
 BASE=http://127.0.0.1:$port
 EOF
   for _ in $(seq 1 60); do
@@ -82,7 +88,7 @@ doctor() {
   echo "$health" | grep -q '"ok":true' || { log "doctor: /healthz says $health"; return 1; }
   local agent="not connected (no OPENAI_API_KEY in .env)"
   grep -q '^OPENAI_API_KEY=.' "$REPO/.env" 2>/dev/null && agent="OpenAI key present"
-  log "doctor: ok — pid $PID owns $PORT, $REF at $REV, agents: $agent"
+  log "doctor: ok — pid $PID owns $PORT, $REF at $REV, database: ${DATABASE:-sqlite}, agents: $agent"
 }
 
 drive() {

@@ -2,6 +2,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
@@ -11,7 +12,7 @@ after(async () => {
 
 async function setup() {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     maintenanceDelayMs: 5,

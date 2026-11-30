@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import type { AgentRuntime } from '../server/agents/runtime.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
@@ -19,7 +20,7 @@ const metered: AgentRuntime = {
 
 async function setup() {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: metered,
     env: {},

@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { clearDeadLinks } from '../server/purge.ts';
 import { count } from './db-helper.ts';
@@ -12,7 +13,7 @@ after(async () => {
 
 test('dead links: expired and replaced invites and used or expired sign-in links are cleared', async () => {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     maintenanceDelayMs: 5,

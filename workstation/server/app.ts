@@ -5,7 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OAuth2Client } from 'google-auth-library';
-import { openSql } from './sql/open.ts';
+import { isPostgresUrl, openSql } from './sql/open.ts';
 import { deleteMyData } from './erase.ts';
 import { exportMyData } from './export.ts';
 import {
@@ -31,7 +31,7 @@ import type { Provider } from './connectors/providers.ts';
 import type { AgentRuntime } from './agents/runtime.ts';
 import type { Embedder } from './agents/embed.ts';
 import { agentLimits, selectEmbedder, selectRuntime } from './env.ts';
-import { backupHealth, backupNow, backupOptions, listBackups } from './backup.ts';
+import { backupHealth, backupNow, backupOptions, listBackups, POSTGRES_BACKUPS } from './backup.ts';
 import { handOverProject } from './handover.ts';
 import { CANVAS_KINDS, PAGE_KINDS } from '../shared/types.ts';
 import { readRange, readSheet } from '../shared/sheet.ts';
@@ -50,7 +50,8 @@ const types: Record<string, string> = {
 };
 
 export type AppOptions = {
-  dbPath: string;
+  /** Where the data lives: a SQLite file, `:memory:`, or a `postgres://` URL. */
+  database: string;
   runtime?: AgentRuntime;
   /** Turns text into search vectors. Tests pass a stand-in; by default chosen from the environment. */
   embedder?: Embedder | null;
@@ -95,7 +96,7 @@ export async function createApp(options: AppOptions) {
   const env = options.env ?? process.env;
   // Hosted copies run by invitation; a local copy lets anyone pick a name.
   const mode: 'open' | 'invite' = env.SIGN_IN === 'invite' ? 'invite' : 'open';
-  const store = await Store.open(await openSql(options.dbPath), { closed: mode === 'invite' });
+  const store = await Store.open(await openSql(options.database), { closed: mode === 'invite' });
   const runtime = options.runtime ?? selectRuntime(options.env ?? process.env, store);
   const engine = new AgentEngine(store, runtime, {
     maintenanceDelayMs: options.maintenanceDelayMs,
@@ -146,7 +147,10 @@ export async function createApp(options: AppOptions) {
     return !!email && creators.some((c) => (c.startsWith('@') ? email.endsWith(c) : email === c));
   };
   // Who may download the whole database: the people who run this copy, by email. Unset, nobody.
-  const backups = backupOptions(options.dbPath, env);
+  // Nightly copies of a SQLite file. Postgres is backed up by its host, not by the app.
+  const onPostgres = isPostgresUrl(options.database);
+  const backups = onPostgres ? null : backupOptions(options.database, env);
+  const backupsOff = onPostgres ? POSTGRES_BACKUPS.note : 'Backups are off on this server.';
   const backupOwners = (env.BACKUP_OWNERS ?? '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
@@ -371,11 +375,11 @@ export async function createApp(options: AppOptions) {
       return send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; Max-Age=0; Path=/` });
     }
     if (path === '/api/backup' && method === 'GET') {
-      if (!backups) return send(res, 404, { error: 'Backups are off on this server.' });
+      if (!backups) return send(res, 404, { error: backupsOff });
       if (!(await mayDownloadBackup(me.id)))
         throw new AccessError('Only the people who run this server can download its backups.');
       // The newest nightly copy; if there is none yet, one is taken now.
-      const newest = listBackups(backups.dir)[0] ?? backupNow(options.dbPath, backups);
+      const newest = listBackups(backups.dir)[0] ?? backupNow(options.database, backups);
       res.writeHead(200, {
         'content-type': 'application/vnd.sqlite3',
         'content-length': newest.bytes,
@@ -389,7 +393,7 @@ export async function createApp(options: AppOptions) {
     }
     // What Settings shows an owner: the newest copy and how many are kept. Refused for anyone else.
     if (path === '/api/backups' && method === 'GET') {
-      if (!backups) return send(res, 404, { error: 'Backups are off on this server.' });
+      if (!backups) return send(res, 404, { error: backupsOff });
       if (!(await mayDownloadBackup(me.id)))
         throw new AccessError('Only the people who run this server can see its backups.');
       const kept = listBackups(backups.dir);
@@ -402,7 +406,7 @@ export async function createApp(options: AppOptions) {
     }
     // Back up now: an owner takes a copy on demand, for example before a risky change.
     if (path === '/api/backup' && method === 'POST') {
-      if (!backups) return send(res, 404, { error: 'Backups are off on this server.' });
+      if (!backups) return send(res, 404, { error: backupsOff });
       if (!(await mayDownloadBackup(me.id)))
         throw new AccessError('Only the people who run this server can take backups.');
       // A copy from the last minute is returned as it is rather than taking another.
@@ -410,7 +414,7 @@ export async function createApp(options: AppOptions) {
       const fresh =
         recent && Date.now() - Date.parse(recent.takenAt) < 60_000
           ? recent
-          : backupNow(options.dbPath, backups);
+          : backupNow(options.database, backups);
       return send(res, 200, { name: fresh.name, takenAt: fresh.takenAt, bytes: fresh.bytes });
     }
     if (path === '/api/snapshot' && method === 'GET')
@@ -1011,8 +1015,8 @@ export async function createApp(options: AppOptions) {
         const body = {
           ok,
           version: store.version,
-          ...storageFor(options.dbPath),
-          ...backupHealth(backups),
+          ...storageFor(options.database),
+          ...(onPostgres ? { backups: POSTGRES_BACKUPS } : backupHealth(backups)),
         };
         return send(
           res,

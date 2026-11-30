@@ -22,7 +22,7 @@ type Case = { name: string; run: () => Promise<{ pass: boolean; detail: string }
 /** A fresh space with a few realistic pages for each case, so cases never affect each other. */
 async function space() {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: ':memory:',
     staticDir: null,
     env,
     maintenanceDelayMs: 600_000,

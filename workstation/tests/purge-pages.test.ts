@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { PURGE_AFTER_DAYS, purgeDeletedPages } from '../server/purge.ts';
 import type { Sql } from '../server/sql/index.ts';
@@ -11,11 +12,17 @@ after(async () => {
   for (const app of opened) await app.close();
 });
 
+/** A search vector of the length the database keeps (512 numbers). */
+const unit = () => {
+  const v = new Float32Array(512);
+  v[0] = 1;
+  return v;
+};
 const DAY = 86_400_000;
 
 async function setup() {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     maintenanceDelayMs: 5,
@@ -71,9 +78,7 @@ test('purge pages: a deleted page stays through its grace period, then it and it
   await store.markRead(dylan.id, talk.id);
   const agent = (await store.projectAgent(launch.id))!;
   await store.setWatch(dylan.id, agent.id, page.id, 'when it changes');
-  await store.vectors.replace(page.id, 'stamp', [
-    { text: 'Plan', vector: new Float32Array([1, 0]) },
-  ]);
+  await store.vectors.replace(page.id, 'stamp', [{ text: 'Plan', vector: unit() }]);
   await store.setDocState(page.id, new Uint8Array([1, 2, 3]));
   const kept = await store.createResource(dylan.id, {
     spaceId: launch.id,

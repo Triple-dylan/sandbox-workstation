@@ -6,7 +6,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Postgres with pgvector, so tests/sql.test.ts checks the Postgres backend as well as SQLite.
+    # Postgres with pgvector: the SQL layer's own tests, then the whole suite on Postgres.
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -47,6 +47,11 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm ci --prefix ../browser-service
       - run: npm test
+      # The same tests with every app's data in Postgres (a fresh schema each).
+      - name: npm test on Postgres
+        run: npm test
+        env:
+          TEST_STORE: postgres
       - run: npm run build
       - run: npm run build:inpage
       - run: npm run test:e2e

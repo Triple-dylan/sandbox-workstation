@@ -124,6 +124,6 @@ globalThis.EventSource = class {
 let app: Awaited<ReturnType<typeof createApp>>;
 (async () => {
   await ready();
-  app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: claudeRuntime, env: {} });
+  app = await createApp({ database: ':memory:', staticDir: null, runtime: claudeRuntime, env: {} });
   await import('../src/main.tsx');
 })();

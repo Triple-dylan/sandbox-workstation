@@ -94,6 +94,10 @@ export function applyPendingRestore(
 
 /** `npm run restore` lists the backups; `npm run restore -- <name|latest|path>` stages one. */
 function main(args: string[], env: NodeJS.ProcessEnv) {
+  if (env.DATABASE_URL?.trim())
+    throw new Error(
+      "This server's data is in Postgres (DATABASE_URL). Restore it with its host's backups (Railway) or pg_restore; npm run restore is for the SQLite file.",
+    );
   const dbPath =
     env.WORKSTATION_DB ?? fileURLToPath(new URL('../data/workstation.db', import.meta.url));
   const options = backupOptions(dbPath, { ...env, BACKUPS: undefined });
