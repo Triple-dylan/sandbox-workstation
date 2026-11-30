@@ -92,9 +92,6 @@ export class OAuth {
   constructor(store: Store, seats: Seats) {
     this.store = store;
     this.seats = seats;
-    this.store.db.exec(`create table if not exists oauth_clients (
-      id text primary key, name text not null, redirect_uris text not null, created_at text not null
-    )`);
   }
 
   /** The metadata a client finds from the 401's header, for /mcp on this origin. */
