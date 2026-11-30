@@ -1,24 +1,31 @@
-import { after, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { PURGE_AFTER_DAYS, purgeAfterDays, purgeDeletedWorkspaces } from '../server/purge.ts';
 import type { Sql } from '../server/sql/index.ts';
 import { count, everyRow } from './db-helper.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
-after(async () => {
-  for (const app of opened) await app.close();
+afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
 });
 
+/** A search vector of the length the database keeps (512 numbers). */
+const unit = () => {
+  const v = new Float32Array(512);
+  v[0] = 1;
+  return v;
+};
 const DAY = 86_400_000;
 
 async function setup() {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     maintenanceDelayMs: 5,
@@ -90,9 +97,7 @@ async function fill(s: Awaited<ReturnType<typeof setup>>, spaceId: string) {
     request: 'Hi',
     runtime: 'scripted',
   });
-  await store.vectors.replace(page.id, 'stamp', [
-    { text: 'Ship it', vector: new Float32Array([1, 0]) },
-  ]);
+  await store.vectors.replace(page.id, 'stamp', [{ text: 'Ship it', vector: unit() }]);
   await store.setDocState(page.id, new Uint8Array([1, 2, 3]));
   await store.setBrowserState(spaceId, '{}');
   await store.addAgentUsage(spaceId, dylan.id, 10);
@@ -203,22 +208,27 @@ test('purge: the grace period comes from PURGE_AFTER_DAYS, and 0 purges straight
 
 test('purge: the server purges on start, using its environment', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'purge-'));
-  const dbPath = join(dir, 'workstation.db');
+  const dbPath = await testDatabase(join(dir, 'workstation.db'));
   try {
-    const first = await createApp({ dbPath, staticDir: null, runtime: scriptedRuntime });
+    const first = await createApp({ database: dbPath, staticDir: null, runtime: scriptedRuntime });
     const dylan = await first.store.createHuman('Dylan');
     const launch = await first.store.createProject(dylan.id, 'Launch');
     await first.store.deleteProject(dylan.id, launch.id, 'Launch');
     await ago(first.store.sql, launch.id, 10);
     await first.close();
     // Ten days is inside the default grace period, so a restart keeps it.
-    const second = await createApp({ dbPath, staticDir: null, runtime: scriptedRuntime, env: {} });
+    const second = await createApp({
+      database: dbPath,
+      staticDir: null,
+      runtime: scriptedRuntime,
+      env: {},
+    });
     await second.purged();
     assert.ok(await second.store.space(launch.id));
     await second.close();
     // With a week's grace, the next start purges it.
     const third = await createApp({
-      dbPath,
+      database: dbPath,
       staticDir: null,
       runtime: scriptedRuntime,
       env: { PURGE_AFTER_DAYS: '7' },
@@ -239,11 +249,18 @@ test('purge: a purge that fails part way leaves the workspace as it was', async 
   const before = await rows();
   // A trigger that refuses to drop the space row makes the last step fail.
   await store.sql.exec(
-    `create trigger keep_space before delete on spaces begin select raise(abort, 'kept'); end`,
+    store.sql.dialect === 'sqlite'
+      ? `create trigger keep_space before delete on spaces begin select raise(abort, 'kept'); end`
+      : `create function keep_space() returns trigger language plpgsql as $$ begin raise exception 'kept'; end $$;
+         create trigger keep_space before delete on spaces for each row execute function keep_space()`,
   );
   await assert.rejects(() => purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), /kept/);
   assert.equal(await rows(), before, 'its pages are all still there');
   assert.ok(await store.space(launch.id));
-  await store.sql.exec('drop trigger keep_space');
+  await store.sql.exec(
+    store.sql.dialect === 'sqlite'
+      ? 'drop trigger keep_space'
+      : 'drop trigger keep_space on spaces',
+  );
   assert.deepEqual(await purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), [launch.id]);
 });

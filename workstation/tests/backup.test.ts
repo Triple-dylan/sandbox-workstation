@@ -179,7 +179,7 @@ test('only the people who run the server can download the newest backup', async 
   const dir = mkdtempSync(join(tmpdir(), 'sw-backup-app-'));
   const dbPath = join(dir, 'workstation.db');
   const app = await createApp({
-    dbPath,
+    database: dbPath,
     staticDir: null,
     runtime: scriptedRuntime,
     env: { BACKUP_OWNERS: ' Owner@Example.com ' },
@@ -233,7 +233,7 @@ test('backup download is off without owners, or with backups off', async () => {
   for (const env of [{}, { BACKUPS: 'off', BACKUP_OWNERS: 'owner@example.com' }]) {
     const dir = mkdtempSync(join(tmpdir(), 'sw-backup-off-'));
     const app = await createApp({
-      dbPath: join(dir, 'workstation.db'),
+      database: join(dir, 'workstation.db'),
       staticDir: null,
       runtime: scriptedRuntime,
       env,
@@ -276,7 +276,7 @@ test('the health line says how old the newest backup is', async () => {
     });
 
     const app = await createApp({
-      dbPath: t.dbPath,
+      database: t.dbPath,
       staticDir: null,
       runtime: scriptedRuntime,
       env: {},
@@ -293,7 +293,7 @@ test('the health line says how old the newest backup is', async () => {
       await app.close();
     }
     const memory = await createApp({
-      dbPath: ':memory:',
+      database: ':memory:',
       staticDir: null,
       runtime: scriptedRuntime,
     });
@@ -313,7 +313,7 @@ test('owners can take a backup now, and nobody else can', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-backup-now-'));
   const dbPath = join(dir, 'workstation.db');
   const app = await createApp({
-    dbPath,
+    database: dbPath,
     staticDir: null,
     runtime: scriptedRuntime,
     env: { BACKUP_OWNERS: 'owner@example.com' },
@@ -360,7 +360,7 @@ test('Settings can see the newest backup, but only for owners', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-backup-status-'));
   const dbPath = join(dir, 'workstation.db');
   const app = await createApp({
-    dbPath,
+    database: dbPath,
     staticDir: null,
     runtime: scriptedRuntime,
     env: { BACKUP_OWNERS: 'owner@example.com', BACKUP_KEEP: '3' },

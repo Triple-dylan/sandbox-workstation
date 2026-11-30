@@ -11,6 +11,8 @@ import { sqliteSql } from '../server/sql/sqlite.ts';
  * pgvector is installed once in `public`, where every test schema finds it.
  */
 export const postgresUrl = process.env.TEST_DATABASE_URL;
+// Many apps run at once across test files; a few connections each keeps them under the server's limit.
+process.env.DATABASE_POOL_SIZE ??= '2';
 if (process.env.CI && !postgresUrl) throw new Error('CI must set TEST_DATABASE_URL');
 
 const schemas: string[] = [];
@@ -55,3 +57,14 @@ export const backends: [name: 'sqlite' | 'postgres', open: () => Promise<Sql>][]
   ['sqlite', async () => sqliteSql(openDb(':memory:'))],
   ...(postgresUrl ? [['postgres', freshPostgres] as ['postgres', () => Promise<Sql>]] : []),
 ];
+
+/**
+ * With TEST_STORE=postgres (and TEST_DATABASE_URL), app tests run on Postgres: each app gets a new
+ * schema. Otherwise on SQLite, in memory or in the file given.
+ */
+export const storeOnPostgres = process.env.TEST_STORE === 'postgres';
+if (storeOnPostgres && !postgresUrl) throw new Error('TEST_STORE=postgres needs TEST_DATABASE_URL');
+
+/** The database for an app under test. */
+export const testDatabase = async (file = ':memory:') =>
+  storeOnPostgres ? freshPostgresUrl() : file;

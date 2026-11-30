@@ -1,18 +1,19 @@
-import { after, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import type { AgentResult, AgentRuntime } from '../server/agents/runtime.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
-after(async () => {
-  for (const app of opened) await app.close();
+afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
 });
 
 async function setup(runtime: AgentRuntime = scriptedRuntime) {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime,
     maintenanceDelayMs: 5,
@@ -176,7 +177,11 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
 });
 
 test('http: seat routes need the owner signed in and the app header', async () => {
-  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+  });
   opened.push(app);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;

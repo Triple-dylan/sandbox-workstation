@@ -1,11 +1,13 @@
 import { keepOnlyValid, problemsWith } from '../server/agents/checks.ts';
 import { cellEdits, evaluate } from '../shared/formula.ts';
 import { readSheet } from '../shared/sheet.ts';
-import { after, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createApp, type GoogleAccount } from '../server/app.ts';
+import { storeOnPostgres, testDatabase } from './postgres-helper.ts';
+import { POSTGRES_BACKUPS } from '../server/backup.ts';
 import { lastOccurrence } from '../server/store.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { createOpenAIRuntime } from '../server/agents/openai.ts';
@@ -15,13 +17,14 @@ import type { AgentResult, AgentRuntime, AgentTask } from '../server/agents/runt
 const PLACEHOLDER_KEY = 'placeholder-key-for-tests';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
-after(async () => {
-  for (const app of opened) await app.close();
+// Each test's apps close when it ends, so a file's apps don't hold database connections at once.
+afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
 });
 
 async function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.ProcessEnv = {}) {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime,
     maintenanceDelayMs: 5,
@@ -157,7 +160,7 @@ test('two presses on the same suggestion at once apply it once', async () => {
 });
 
 test('a browser page keeps what it has open, quietly and only when it changes', async () => {
-  const { store, dylan, project } = await setup();
+  const { store, engine, dylan, project } = await setup();
   const browser = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'browser',
@@ -169,6 +172,8 @@ test('a browser page keeps what it has open, quietly and only when it changes', 
     body: 'Notes',
   });
   const body = { tabs: [{ url: 'https://example.com/', title: 'Example' }], active: 0, text: '' };
+  // Counting changes from here: nothing the agents do about the new pages is still under way.
+  await engine.idle();
   const before = store.version;
   await store.setBrowserBody(browser.id, body);
   assert.deepEqual(JSON.parse((await store.resource(browser.id))!.body).tabs, body.tabs);
@@ -601,7 +606,7 @@ test('no key: agents are not connected, say so, and nothing answers in their pla
 
 test('http: sessions, CSRF header, auth and static path traversal', async () => {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: fileURLToPath(new URL('../shared/', import.meta.url)),
     runtime: scriptedRuntime,
   });
@@ -1291,7 +1296,7 @@ test('retrieval and caching: the right passage is found, and a repeated question
 
 test('hosting: a health check, an access code, and pages served with safe headers', async () => {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: fileURLToPath(new URL('./', import.meta.url)),
     runtime: scriptedRuntime,
     env: { ACCESS_CODE: 'open-sesame' },
@@ -1305,12 +1310,12 @@ test('hosting: a health check, an access code, and pages served with safe header
       headers: { 'content-type': 'application/json', 'x-workstation': '1', ...headers },
       body: JSON.stringify(body),
     });
-  assert.deepEqual(await (await fetch(`${base}/healthz`)).json(), {
-    ok: true,
-    version: 0,
-    persistent: false,
-    storage: 'memory',
-  });
+  assert.deepEqual(
+    await (await fetch(`${base}/healthz`)).json(),
+    storeOnPostgres
+      ? { ok: true, version: 0, persistent: true, storage: 'postgres', backups: POSTGRES_BACKUPS }
+      : { ok: true, version: 0, persistent: false, storage: 'memory' },
+  );
   assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), {
     accessCode: true,
     mode: 'open',
@@ -1493,7 +1498,7 @@ test('a space agent asked from the bar says so when it fails, instead of going s
 
 test('hosted by invitation: invite links, sign-in links, and nobody visible outside your spaces', async () => {
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     env: { SIGN_IN: 'invite', ACCESS_CODE: 'first-in' },
@@ -1658,7 +1663,8 @@ test("meaning search: finds a page by what it means, embeds each page once until
     async embed(texts: string[]) {
       embedded.push(...texts);
       return texts.map((t) => {
-        const v = new Float32Array(4);
+        // As long as real search vectors (512 numbers), which Postgres insists on.
+        const v = new Float32Array(512);
         for (const w of t.toLowerCase().split(/[^a-z]+/)) v[concepts[w] ?? 3] += 1;
         const n = Math.hypot(...v) || 1;
         return v.map((x) => x / n);
@@ -1675,7 +1681,7 @@ test("meaning search: finds a page by what it means, embeds each page once until
     },
   };
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: model,
     embedder,
@@ -2034,7 +2040,7 @@ test('google sign-in: anyone with a verified Google account can sign up, the sam
   };
   const audiences: string[] = [];
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     env: {

@@ -87,6 +87,15 @@ export function isDue(dir: string, now = new Date()): boolean {
 const STALE_HOURS = 26;
 
 /**
+ * On Postgres the app takes no copies: the database's host does (Railway's backups for its
+ * Postgres, or `pg_dump`). `/healthz` says so rather than reporting backups that don't exist.
+ */
+export const POSTGRES_BACKUPS = {
+  takenBy: 'postgres host',
+  note: "This server's data is in Postgres, which its host backs up (Railway's database backups, or pg_dump). The app keeps no copies of its own.",
+} as const;
+
+/**
  * What `/healthz` says about backups: how many are kept, when the newest was taken and how old it
  * is. No paths, since the health line is public. Nothing when backups are off.
  */

@@ -7,6 +7,9 @@
  * This module stays free of `pg` so the in-page bundle can import it; `open.ts` picks a backend.
  */
 
+/** Whether a database target is a Postgres URL rather than a SQLite file. */
+export const isPostgresUrl = (target: string) => /^postgres(ql)?:\/\//i.test(target);
+
 export type Row = Record<string, any>;
 /** A value to bind. Lists of text are Postgres arrays (`cast(? as text[])`); SQLite has none. */
 export type Value = string | number | bigint | boolean | null | Uint8Array | readonly string[];

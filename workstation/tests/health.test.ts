@@ -1,7 +1,9 @@
-import { after, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { freshPostgresUrl, postgresUrl, testDatabase } from './postgres-helper.ts';
+import { databaseTarget, describeDatabase } from '../server/database.ts';
 import {
   databaseAnswers,
   mountFor,
@@ -70,12 +72,12 @@ test('storage: the startup warning names the folder only when data would be lost
 });
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
-after(async () => {
-  for (const app of opened) await app.close();
+afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
 });
 
 test('healthz: reports whether the database is kept, and stays 200 either way', async () => {
-  const app = await createApp({ dbPath: ':memory:', staticDir: null });
+  const app = await createApp({ database: ':memory:', staticDir: null });
   opened.push(app);
   await new Promise<void>((done) => app.server.listen(0, '127.0.0.1', done));
   const { port } = app.server.address() as AddressInfo;
@@ -89,7 +91,7 @@ test('healthz: reports whether the database is kept, and stays 200 either way', 
 });
 
 test('healthz: answers 503 when the database stops answering', async () => {
-  const app = await createApp({ dbPath: ':memory:', staticDir: null });
+  const app = await createApp({ database: await testDatabase(), staticDir: null });
   opened.push(app);
   await new Promise<void>((done) => app.server.listen(0, '127.0.0.1', done));
   const { port } = app.server.address() as AddressInfo;
@@ -124,3 +126,42 @@ test('storage: databaseAnswers is false when a read throws', async () => {
     );
   }
 });
+
+test('database: DATABASE_URL picks Postgres, otherwise the SQLite file', () => {
+  const url = 'postgres://sandbox:secret@db.internal:5432/sandbox';
+  assert.equal(databaseTarget({ DATABASE_URL: ` ${url} ` }), url);
+  assert.equal(databaseTarget({ WORKSTATION_DB: '/data/workstation.db' }), '/data/workstation.db');
+  assert.equal(
+    databaseTarget({ DATABASE_URL: '', WORKSTATION_DB: '/data/a.db' }),
+    '/data/a.db',
+    'an empty DATABASE_URL is unset',
+  );
+  assert.match(databaseTarget({}), /data\/workstation\.db$/);
+  assert.throws(() => databaseTarget({ DATABASE_URL: 'mysql://x/y' }), /postgres:\/\//);
+  // The log names the host and database, never the password.
+  assert.equal(describeDatabase(url), 'Postgres at db.internal:5432/sandbox');
+  assert.equal(describeDatabase(':memory:'), 'in memory');
+  assert.deepEqual(storageInfo(url, NO_VOLUME), { persistent: true, storage: 'postgres' });
+});
+
+test(
+  'healthz on Postgres: kept by the database, backed up by its host',
+  { skip: !postgresUrl },
+  async () => {
+    const app = await createApp({ database: await freshPostgresUrl(), staticDir: null });
+    opened.push(app);
+    await new Promise<void>((done) => app.server.listen(0, '127.0.0.1', done));
+    const { port } = app.server.address() as AddressInfo;
+    const res = await fetch(`http://127.0.0.1:${port}/healthz`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.ok, true);
+    assert.equal(body.storage, 'postgres');
+    assert.equal(body.persistent, true);
+    assert.equal(body.backups.takenBy, 'postgres host');
+    assert.ok(
+      !JSON.stringify(body).includes('postgres://'),
+      'no address on the public health line',
+    );
+  },
+);

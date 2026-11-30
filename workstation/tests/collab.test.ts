@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import * as Y from 'yjs';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 
 /** An open editor as the server sees it: a stream it writes to. */
@@ -20,7 +21,11 @@ const line = (doc: Y.Doc) => doc.getXmlFragment('default').get(0) as Y.XmlText;
 const words = (doc: Y.Doc) => line(doc).toString();
 
 test('live documents: two people typing at once both keep their words, and it survives a restart', async () => {
-  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+  });
   const { store, collab } = app;
   const dylan = await store.createHuman('Dylan');
   const project = await store.createProject(dylan.id, 'Launch');
@@ -82,6 +87,8 @@ test('live documents: two people typing at once both keep their words, and it su
   // ...but an accepted suggestion or a restored version is: open editors start again from it.
   await store.updateResource(dylan.id, page.id, { body: '# Plan\n\nBudget, revised by Finance' });
   assert.ok(c.seen.some((m) => m.t === 'reset'));
+  // The old history is cleared once saves already on their way are written.
+  await collab.idle();
   assert.equal(await store.docState(page.id), null);
   // Whoever refills it gets the accepted text, even if their own screen has not caught up.
   const d = editor();
@@ -109,7 +116,11 @@ test('live documents: two people typing at once both keep their words, and it su
 });
 
 test('live documents: two editors opening a document at the same moment share one history', async () => {
-  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+  });
   const { store, collab } = app;
   const dylan = await store.createHuman('Dylan');
   const project = await store.createProject(dylan.id, 'Launch');

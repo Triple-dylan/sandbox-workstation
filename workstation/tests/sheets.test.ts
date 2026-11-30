@@ -1,7 +1,8 @@
-import { after, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import type { Provider } from '../server/connectors/providers.ts';
 import { evaluate } from '../shared/formula.ts';
@@ -19,8 +20,8 @@ import {
 } from '../shared/sheet.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
-after(async () => {
-  for (const app of opened) await app.close();
+afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
 });
 
 test('sheets: formulas move when pasted or filled, unless fixed with $', () => {
@@ -189,7 +190,7 @@ function fakeSheets() {
 test('connectors: link a Google Sheet, edits go out, its changes come in, and only the connector sets a link', async () => {
   const fake = fakeSheets();
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     providers: [fake.provider],

@@ -4,6 +4,7 @@ import { createServer, request } from 'node:http';
 import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
+import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { isPrivateAddress, mayVisit } from '../server/browser/guard.ts';
 import { addressFor } from '../server/browser/address.ts';
@@ -104,7 +105,7 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   closing.push(() => site.close());
   const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
   const app = await createApp({
-    dbPath: ':memory:',
+    database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
     browserHosts: ['127.0.0.1'],

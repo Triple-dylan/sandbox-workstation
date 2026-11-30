@@ -16,7 +16,7 @@ let base = '';
 before(async () => {
   assert.ok(existsSync(dist), 'Run `npm run build` before the e2e test.');
   app = await createApp({
-    dbPath: ':memory:',
+    database: ':memory:',
     staticDir: dist,
     runtime: scriptedRuntime,
     maintenanceDelayMs: 50,
