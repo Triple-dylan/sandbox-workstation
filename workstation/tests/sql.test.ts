@@ -1,9 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scriptedRuntime } from '../server/agents/scripted.ts';
-import { createApp } from '../server/app.ts';
+import { openDb } from '../server/db.ts';
 import { list, numberPlaceholders, oneOf } from '../server/sql/index.ts';
 import { openSql } from '../server/sql/open.ts';
+import { sqliteSql } from '../server/sql/sqlite.ts';
+import { tableNames } from './db-helper.ts';
 import { backends, freshPostgres, freshPostgresUrl, postgresUrl } from './postgres-helper.ts';
 
 test('placeholders become $1, $2 outside strings, quoted names and comments', () => {
@@ -168,19 +169,9 @@ for (const [name, open] of backends)
 
 if (postgresUrl) {
   test('postgres has every table and column SQLite has', async () => {
-    // The whole app, so tables that modules (seats, webhooks, sign-in) make for themselves count too.
-    const app = createApp({
-      dbPath: ':memory:',
-      staticDir: null,
-      runtime: scriptedRuntime,
-      env: {},
-    });
-    const lite = app.store.db;
+    const lite = openDb(':memory:');
     const pg = await freshPostgres();
-    const tables = lite
-      .prepare(`select name from sqlite_master where type = 'table' and name not like 'sqlite_%'`)
-      .all()
-      .map((r) => String(r.name));
+    const tables = await tableNames(sqliteSql(lite));
     const missing: string[] = [];
     for (const table of tables) {
       const pgColumns = new Set(
@@ -196,7 +187,7 @@ if (postgresUrl) {
         for (const column of lite.prepare(`select name from pragma_table_info(?)`).all(table))
           if (!pgColumns.has(column.name)) missing.push(`${table}.${String(column.name)}`);
     }
-    await app.close();
+    lite.close();
     await pg.close();
     assert.deepEqual(
       missing,

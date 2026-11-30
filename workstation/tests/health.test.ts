@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
 import {
-  databaseReads,
+  databaseAnswers,
   mountFor,
   parseMountinfo,
   storageInfo,
@@ -69,13 +69,13 @@ test('storage: the startup warning names the folder only when data would be lost
   assert.equal(storageWarning(':memory:', { persistent: false, storage: 'memory' }), null);
 });
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 test('healthz: reports whether the database is kept, and stays 200 either way', async () => {
-  const app = createApp({ dbPath: ':memory:', staticDir: null });
+  const app = await createApp({ dbPath: ':memory:', staticDir: null });
   opened.push(app);
   await new Promise<void>((done) => app.server.listen(0, '127.0.0.1', done));
   const { port } = app.server.address() as AddressInfo;
@@ -89,19 +89,19 @@ test('healthz: reports whether the database is kept, and stays 200 either way', 
 });
 
 test('healthz: answers 503 when the database stops answering', async () => {
-  const app = createApp({ dbPath: ':memory:', staticDir: null });
+  const app = await createApp({ dbPath: ':memory:', staticDir: null });
   opened.push(app);
   await new Promise<void>((done) => app.server.listen(0, '127.0.0.1', done));
   const { port } = app.server.address() as AddressInfo;
   assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`)).status, 200);
   // Stand in for a database that has gone away (a lost volume, a locked or corrupt file).
-  const db = app.store.db as { prepare: unknown };
-  const prepare = db.prepare;
-  db.prepare = () => {
+  const sql = app.store.sql as { get: unknown };
+  const get = sql.get;
+  sql.get = async () => {
     throw new Error('disk I/O error');
   };
   after(() => {
-    db.prepare = prepare;
+    sql.get = get;
   });
   const res = await fetch(`http://127.0.0.1:${port}/healthz`);
   assert.equal(res.status, 503);
@@ -110,14 +110,17 @@ test('healthz: answers 503 when the database stops answering', async () => {
   assert.match(String(body.error), /database/);
 });
 
-test('storage: databaseReads is false when a read throws', () => {
-  assert.equal(databaseReads({ prepare: () => ({ get: () => 1 }) }), true);
-  assert.equal(
-    databaseReads({
-      prepare: () => {
-        throw new Error('database is locked');
-      },
-    }),
-    false,
-  );
+test('storage: databaseAnswers is false when a read throws', async () => {
+  for (const dialect of ['sqlite', 'postgres'] as const) {
+    assert.equal(await databaseAnswers({ dialect, get: async () => ({ n: 1 }) }), true);
+    assert.equal(
+      await databaseAnswers({
+        dialect,
+        get: async () => {
+          throw new Error('database is locked');
+        },
+      }),
+      false,
+    );
+  }
 });

@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { clearDeadLinks } from '../server/purge.ts';
+import { count } from './db-helper.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 test('dead links: expired and replaced invites and used or expired sign-in links are cleared', async () => {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -19,9 +20,7 @@ test('dead links: expired and replaced invites and used or expired sign-in links
   });
   opened.push(app);
   const { store } = app;
-  const db = store.db;
-  const count = (table: string) =>
-    (db.prepare(`select count(*) n from ${table}`).get() as { n: number }).n;
+  const rows = (table: string) => count(store.sql, table);
   const dylan = await store.createHuman('Dylan');
   const launch = await store.createProject(dylan.id, 'Launch');
   const other = await store.createProject(dylan.id, 'Other');
@@ -29,23 +28,25 @@ test('dead links: expired and replaced invites and used or expired sign-in links
   const replaced = await store.invite(dylan.id, launch.id);
   const current = await store.invite(dylan.id, launch.id, true);
   const stale = await store.invite(dylan.id, other.id);
-  db.prepare('update invites set expires_at = ? where token = ?').run(
+  await store.sql.run(
+    'update invites set expires_at = ? where token = ?',
     new Date(Date.now() - 1000).toISOString(),
     stale.token,
   );
   const used = await store.signInLink(dylan.id);
   await store.useSignInLink(used.token);
   const expired = await store.signInLink(dylan.id);
-  db.prepare('update signin_links set expires_at = ? where used = 0').run(
+  await store.sql.run(
+    'update signin_links set expires_at = ? where used = 0',
     new Date(Date.now() - 1000).toISOString(),
   );
   const live = await store.signInLink(dylan.id);
-  assert.equal(count('invites'), 3);
-  assert.equal(count('signin_links'), 3);
+  assert.equal(await rows('invites'), 3);
+  assert.equal(await rows('signin_links'), 3);
 
   assert.deepEqual(await clearDeadLinks(store.sql), { invites: 2, signIns: 2 });
-  assert.equal(count('invites'), 1);
-  assert.equal(count('signin_links'), 1);
+  assert.equal(await rows('invites'), 1);
+  assert.equal(await rows('signin_links'), 1);
   // What still works keeps working; what was dead says so, exactly as before.
   assert.equal((await store.inviteInfo(current.token)).spaceName, 'Launch');
   await assert.rejects(() => store.inviteInfo(replaced.token), /expired or been replaced/);

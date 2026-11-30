@@ -18,7 +18,7 @@ import {
   writeXlsx,
 } from '../shared/sheet.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
@@ -188,7 +188,7 @@ function fakeSheets() {
 
 test('connectors: link a Google Sheet, edits go out, its changes come in, and only the connector sets a link', async () => {
   const fake = fakeSheets();
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,

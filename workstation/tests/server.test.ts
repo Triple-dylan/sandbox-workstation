@@ -14,13 +14,13 @@ import type { AgentResult, AgentRuntime, AgentTask } from '../server/agents/runt
 
 const PLACEHOLDER_KEY = 'placeholder-key-for-tests';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 async function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.ProcessEnv = {}) {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime,
@@ -244,11 +244,9 @@ test('two people opening the same chat or discussion at once get the same one', 
   ]);
   assert.equal(c.id, d.id);
   assert.equal(
-    (
-      store.db
-        .prepare(`select count(*) n from conversations where kind in ('dm', 'discussion')`)
-        .get() as any
-    ).n,
+    (await store.sql.get(
+      `select count(*) n from conversations where kind in ('dm', 'discussion')`,
+    ))!.n,
     2,
   );
 });
@@ -602,7 +600,7 @@ test('no key: agents are not connected, say so, and nothing answers in their pla
 });
 
 test('http: sessions, CSRF header, auth and static path traversal', async () => {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: fileURLToPath(new URL('../shared/', import.meta.url)),
     runtime: scriptedRuntime,
@@ -1292,7 +1290,7 @@ test('retrieval and caching: the right passage is found, and a repeated question
 });
 
 test('hosting: a health check, an access code, and pages served with safe headers', async () => {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: fileURLToPath(new URL('./', import.meta.url)),
     runtime: scriptedRuntime,
@@ -1494,7 +1492,7 @@ test('a space agent asked from the bar says so when it fails, instead of going s
 });
 
 test('hosted by invitation: invite links, sign-in links, and nobody visible outside your spaces', async () => {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -1676,7 +1674,13 @@ test("meaning search: finds a page by what it means, embeds each page once until
       return { reply: 'ok', tokens: 1 };
     },
   };
-  const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: model, embedder, env: {} });
+  const app = await createApp({
+    dbPath: ':memory:',
+    staticDir: null,
+    runtime: model,
+    embedder,
+    env: {},
+  });
   opened.push(app);
   const { store, engine } = app;
   const dylan = await store.createHuman('Dylan');
@@ -1999,17 +2003,19 @@ test('routines: who can set them up, where they answer, and each runs once when 
   await engine.idle();
   assert.equal(asked.length, 2);
   // The day after, two checks at the same moment still run each routine once.
-  const routineJobs = () =>
+  const routineJobs = async () =>
     Number(
-      store.db
-        .prepare(`select count(*) as n from jobs where request in (?, ?)`)
-        .get('Post what changed', 'Summarise my week')!.n,
+      (await store.sql.get(
+        `select count(*) as n from jobs where request in (?, ?)`,
+        'Post what changed',
+        'Summarise my week',
+      ))!.n,
     );
-  assert.equal(routineJobs(), 2);
+  assert.equal(await routineJobs(), 2);
   const dayAfter = new Date(tomorrow9.getTime() + 24 * 3_600_000);
   await Promise.all([engine.runDueRoutines(dayAfter), engine.runDueRoutines(dayAfter)]);
   await engine.idle();
-  assert.equal(routineJobs(), 4);
+  assert.equal(await routineJobs(), 4);
   // Deleting stops it.
   await store.deleteRoutine(maya.id, shared.id);
   assert.equal((await snap(dylan.id)).routines.length, 1);
@@ -2027,7 +2033,7 @@ test('google sign-in: anyone with a verified Google account can sign up, the sam
     unverified: { subject: 'g-4', name: 'Nope', email: 'n@example.com', verified: false },
   };
   const audiences: string[] = [];
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -2172,8 +2178,7 @@ test('sharing from your agent: it says whose agent said it, keeps only sources o
   await store.deleteMessage(dylan.id, shared.id);
   assert.ok(!(await snap(maya.id)).messages.some((m) => m.id === shared.id || m.id === reply.id));
   assert.equal(
-    (store.db.prepare('select count(*) n from reactions where message_id = ?').get(reply.id) as any)
-      .n,
+    (await store.sql.get('select count(*) n from reactions where message_id = ?', reply.id))!.n,
     0,
     'reactions on its replies go with them',
   );

@@ -5,13 +5,18 @@ import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import type { AgentResult, AgentRuntime } from '../server/agents/runtime.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
 
 async function setup(runtime: AgentRuntime = scriptedRuntime) {
-  const app = createApp({ dbPath: ':memory:', staticDir: null, runtime, maintenanceDelayMs: 5 });
+  const app = await createApp({
+    dbPath: ':memory:',
+    staticDir: null,
+    runtime,
+    maintenanceDelayMs: 5,
+  });
   opened.push(app);
   const { store, seats, engine } = app;
   const dylan = await store.createHuman('Dylan');
@@ -35,7 +40,7 @@ test('seats: a token is shown once, only its hash is kept, and it stops when rev
   assert.equal(seat.agent.ownerId, dylan.id);
   assert.match(token.token, /^sbx_[\w-]{40,}$/);
   assert.equal((await seats.agentForToken(token.token))?.id, seat.agent.id);
-  const stored = store.db.prepare('select * from agent_tokens').all() as any[];
+  const stored = await store.sql.all('select * from agent_tokens');
   assert.equal(stored.length, 1);
   assert.ok(!JSON.stringify(stored).includes(token.token), 'the token itself is never stored');
   assert.equal(await seats.agentForToken('sbx_not-a-real-token'), null);
@@ -171,7 +176,7 @@ test('seats: a message to a seat waits for it; Sandbox never answers in its plac
 });
 
 test('http: seat routes need the owner signed in and the app header', async () => {
-  const app = createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
+  const app = await createApp({ dbPath: ':memory:', staticDir: null, runtime: scriptedRuntime });
   opened.push(app);
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;

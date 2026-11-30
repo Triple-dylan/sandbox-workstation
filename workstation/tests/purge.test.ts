@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { createApp } from '../server/app.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { PURGE_AFTER_DAYS, purgeAfterDays, purgeDeletedWorkspaces } from '../server/purge.ts';
-import type { Db } from '../server/db.ts';
+import type { Sql } from '../server/sql/index.ts';
+import { count, everyRow } from './db-helper.ts';
 
-const opened: ReturnType<typeof createApp>[] = [];
+const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 after(async () => {
   for (const app of opened) await app.close();
 });
@@ -16,7 +17,7 @@ after(async () => {
 const DAY = 86_400_000;
 
 async function setup() {
-  const app = createApp({
+  const app = await createApp({
     dbPath: ':memory:',
     staticDir: null,
     runtime: scriptedRuntime,
@@ -101,23 +102,22 @@ async function fill(s: Awaited<ReturnType<typeof setup>>, spaceId: string) {
 }
 
 /** Every row anywhere that still holds one of these ids, as "table.column". */
-function leftovers(db: Db, ids: string[]) {
+async function leftovers(sql: Sql, ids: string[]) {
   const wanted = new Set(ids);
   const found: string[] = [];
-  const tables = db.prepare(`select name from sqlite_master where type = 'table'`).all() as {
-    name: string;
-  }[];
-  for (const { name } of tables)
-    for (const row of db.prepare(`select * from ${name}`).all() as Record<string, unknown>[])
+  for (const [name, rows] of await everyRow(sql))
+    for (const row of rows)
       for (const [column, value] of Object.entries(row))
         if (typeof value === 'string' && wanted.has(value)) found.push(`${name}.${column}`);
   return [...new Set(found)];
 }
 
-const ago = (db: Db, spaceId: string, days: number) =>
-  db
-    .prepare('update spaces set deleted_at = ? where id = ?')
-    .run(new Date(Date.now() - days * DAY).toISOString(), spaceId);
+const ago = (sql: Sql, spaceId: string, days: number) =>
+  sql.run(
+    'update spaces set deleted_at = ? where id = ?',
+    new Date(Date.now() - days * DAY).toISOString(),
+    spaceId,
+  );
 
 test('purge: a deleted workspace stays through its grace period, then everything in it goes', async () => {
   const s = await setup();
@@ -136,16 +136,16 @@ test('purge: a deleted workspace stays through its grace period, then everything
   ];
   await store.deleteProject(dylan.id, launch.id, 'Launch');
   assert.deepEqual(await purgeDeletedWorkspaces(store.sql), [], 'not on the day it is deleted');
-  ago(store.db, launch.id, PURGE_AFTER_DAYS - 1);
+  await ago(store.sql, launch.id, PURGE_AFTER_DAYS - 1);
   assert.deepEqual(
     await purgeDeletedWorkspaces(store.sql),
     [],
     'nor a day before the grace period ends',
   );
-  assert.ok(leftovers(store.db, [launch.id]).length > 0, 'its rows are still there');
-  ago(store.db, launch.id, PURGE_AFTER_DAYS);
+  assert.ok((await leftovers(store.sql, [launch.id])).length > 0, 'its rows are still there');
+  await ago(store.sql, launch.id, PURGE_AFTER_DAYS);
   assert.deepEqual(await purgeDeletedWorkspaces(store.sql), [launch.id]);
-  assert.deepEqual(leftovers(store.db, ids), [], 'nothing anywhere still names it');
+  assert.deepEqual(await leftovers(store.sql, ids), [], 'nothing anywhere still names it');
   assert.deepEqual(await purgeDeletedWorkspaces(store.sql), [], 'a second run finds nothing');
 });
 
@@ -154,18 +154,14 @@ test('purge: workspaces still in use and everyone’s own spaces are untouched',
   const { store, dylan, maya, launch, keep, snap } = s;
   await fill(s, launch.id);
   const kept = await fill(s, keep.id);
-  const tables = (db: Db) =>
-    Object.fromEntries(
-      (db.prepare(`select name from sqlite_master where type = 'table'`).all() as any[]).map(
-        (t) => [t.name, (db.prepare(`select * from ${t.name}`).all() as any[]).length],
-      ),
-    );
+  const tables = async (sql: Sql) =>
+    Object.fromEntries((await everyRow(sql)).map(([name, rows]) => [name, rows.length]));
   const before = await snap(maya.id);
   await store.deleteProject(dylan.id, launch.id, 'Launch');
-  ago(store.db, launch.id, PURGE_AFTER_DAYS + 5);
-  const counts = tables(store.db);
+  await ago(store.sql, launch.id, PURGE_AFTER_DAYS + 5);
+  const counts = await tables(store.sql);
   await purgeDeletedWorkspaces(store.sql);
-  const afterCounts = tables(store.db);
+  const afterCounts = await tables(store.sql);
   assert.ok(afterCounts.resources < counts.resources);
   const after = await snap(maya.id);
   // Maya's view is what it was once Launch was closed: Keep and her own space, all their pages.
@@ -185,9 +181,11 @@ test('purge: workspaces still in use and everyone’s own spaces are untouched',
   assert.ok(await store.projectAgent(keep.id));
   assert.ok((await store.personalAgent(dylan.id)) && (await store.personalAgent(maya.id)));
   // A workspace that was never deleted is never purged, however old.
-  store.db
-    .prepare('update spaces set created_at = ? where id = ?')
-    .run(new Date(Date.now() - 400 * DAY).toISOString(), keep.id);
+  await store.sql.run(
+    'update spaces set created_at = ? where id = ?',
+    new Date(Date.now() - 400 * DAY).toISOString(),
+    keep.id,
+  );
   assert.deepEqual(await purgeDeletedWorkspaces(store.sql), []);
 });
 
@@ -207,19 +205,19 @@ test('purge: the server purges on start, using its environment', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'purge-'));
   const dbPath = join(dir, 'workstation.db');
   try {
-    const first = createApp({ dbPath, staticDir: null, runtime: scriptedRuntime });
+    const first = await createApp({ dbPath, staticDir: null, runtime: scriptedRuntime });
     const dylan = await first.store.createHuman('Dylan');
     const launch = await first.store.createProject(dylan.id, 'Launch');
     await first.store.deleteProject(dylan.id, launch.id, 'Launch');
-    ago(first.store.db, launch.id, 10);
+    await ago(first.store.sql, launch.id, 10);
     await first.close();
     // Ten days is inside the default grace period, so a restart keeps it.
-    const second = createApp({ dbPath, staticDir: null, runtime: scriptedRuntime, env: {} });
+    const second = await createApp({ dbPath, staticDir: null, runtime: scriptedRuntime, env: {} });
     await second.purged();
     assert.ok(await second.store.space(launch.id));
     await second.close();
     // With a week's grace, the next start purges it.
-    const third = createApp({
+    const third = await createApp({
       dbPath,
       staticDir: null,
       runtime: scriptedRuntime,
@@ -237,15 +235,15 @@ test('purge: the server purges on start, using its environment', async () => {
 test('purge: a purge that fails part way leaves the workspace as it was', async () => {
   const { store, dylan, launch } = await setup();
   await store.deleteProject(dylan.id, launch.id, 'Launch');
-  const rows = () => (store.db.prepare('select count(*) n from resources').get() as any).n;
-  const before = rows();
+  const rows = () => count(store.sql, 'resources');
+  const before = await rows();
   // A trigger that refuses to drop the space row makes the last step fail.
-  store.db.exec(
+  await store.sql.exec(
     `create trigger keep_space before delete on spaces begin select raise(abort, 'kept'); end`,
   );
   await assert.rejects(() => purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), /kept/);
-  assert.equal(rows(), before, 'its pages are all still there');
+  assert.equal(await rows(), before, 'its pages are all still there');
   assert.ok(await store.space(launch.id));
-  store.db.exec('drop trigger keep_space');
+  await store.sql.exec('drop trigger keep_space');
   assert.deepEqual(await purgeDeletedWorkspaces(store.sql, { afterDays: 0 }), [launch.id]);
 });
