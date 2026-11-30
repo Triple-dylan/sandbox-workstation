@@ -4,6 +4,8 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
 ## 2026-11-30
 
+- *Open, proposed:* **Chat models go through OpenRouter; a direct key stays as the fallback.** Dylan asked whether OpenRouter would be better as Sandbox moves toward production. Proposal: one OpenRouter key, with its OpenAI-shaped API, serves the chat models (OpenAI, Claude, Hermes and others) and fails over between providers by itself, replacing today's OpenAI-first, Nous-on-failure pair. The provider layer keeps a direct OpenAI key working, so OpenRouter is not a single point of failure. It also makes "bring your own model key" a pasted OpenRouter key and lets a person choose their model. Search vectors stay on OpenAI embeddings directly, since every stored vector must come from the same embedding model and changing it means re-embedding everything. Cost: OpenRouter takes a fee on credits (about 5%; check current pricing before adopting). Waiting on Dylan's yes.
+- *Open, proposed:* **Open source with a paid hosted service.** Dylan: "we should also think about any monetization - which we can do even if open source right?" Yes. Proposal: the code is free to self-host; the hosted Sandbox has a free tier inside the shared-workspace cap with a daily agent-token limit; bringing your own model key makes agent use free and uncapped; paid plans raise agent usage, members and storage, with optional credits for agent use beyond a plan; teams later pay for sign-on through their company (SSO), an audit log, admin controls and support. Money follows the real costs: model tokens, storage and the shared browser. The license decides whether others can sell the same hosted service: MIT or Apache spreads furthest but allows a closed competing host; AGPL makes anyone hosting a changed copy publish it, often paired with a paid commercial license; FSL or BSL keep the source readable and turn open after a few years. Suggested: AGPL, if a hosted business is the plan. Waiting on Dylan's choice of license and tiers.
 - **A daily check drives the real app.** Dylan picked it from the pstack skills that suit a routine (create-verification-skill, then a daily run of what it made). The `verify` project skill builds `main`, goes through sign-in, a document, a sheet and asking your agent in a real browser with the real model, and checks the live site read-only. The live site is not signed in to, because it signs in with Google only and agents must not enter passwords. A local routine runs it every morning and reports failures; it fixes nothing on its own.
 
 ## 2026-11-27
@@ -192,5 +194,6 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
 - First-send default per situation and reply presentation (the demo uses an explicit audience chip; review it).
 - Agent character art direction and whether agents carry color.
-- Production stack and LLM budget beyond the demo.
+- Production stack and LLM budget beyond the demo (model routing: see the OpenRouter proposal, 2026-11-30).
+- License, pricing tiers and what the free hosted tier includes (see the open-source proposal, 2026-11-30).
 - Whether retiring an agent drains its running jobs or stops them.
