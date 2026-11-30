@@ -13,7 +13,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-REPO="$(cd "$HERE/../../../.." && pwd)"
+# VERIFY_REPO lets a copy of these scripts (e.g. extracted from origin/main) drive the real checkout.
+REPO="${VERIFY_REPO:-$(cd "$HERE/../../../.." && pwd)}"
 RUNS="$REPO/.verify-runs"
 LIVE_URL="${LIVE_URL:-https://sandbox-workstation-production.up.railway.app}"
 cmd="${1:-all}"; shift || true
