@@ -240,3 +240,5 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 ## Checks
 
 From `workstation/`: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build && npm run test:e2e`. Set `CHROMIUM_PATH` to run the browser test with an existing Chromium.
+
+In the running app: `.claude/skills/verify/scripts/verify.sh all [ref]` builds the ref in a throwaway worktree, signs in by name, writes a document, adds up a sheet and asks your agent in a real browser, then checks the live site read-only (health, storage, backups, home page). Evidence goes to `.verify-runs/` (git-ignored). A routine runs it on `main` every morning; see `.claude/skills/verify/SKILL.md`.

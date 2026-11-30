@@ -9,3 +9,5 @@ workstation/dist/
 *.log
 playwright-report/
 test-results/
+
+.verify-runs/
