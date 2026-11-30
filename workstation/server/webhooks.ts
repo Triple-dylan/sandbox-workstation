@@ -106,18 +106,6 @@ export class Webhooks {
     this.allow = (host) => allowed.has(host);
     this.retryMs = options.retryMs ?? [5_000, 60_000];
     this.settleMs = options.pageSettleMs ?? PAGE_SETTLE_MS;
-    store.db.exec(`create table if not exists agent_webhooks (
-      id text primary key, agent_id text not null, token_id text not null, url text not null,
-      secret text not null, created_at text not null, revoked integer not null default 0,
-      last_status integer, last_error text, last_delivery_at text
-    )`);
-    store.db.exec(`create table if not exists agent_webhook_deliveries (
-      id text primary key, webhook_id text not null, event_id text not null, type text not null,
-      attempt integer not null, at text not null, status integer, error text, ms integer not null
-    )`);
-    store.db.exec(
-      'create index if not exists agent_webhook_deliveries_by_hook on agent_webhook_deliveries (webhook_id, at)',
-    );
     this.unsubscribe = store.onChange((event) => this.onChange(event));
   }
 

@@ -126,6 +126,34 @@ create table if not exists agent_tokens (
   id text primary key, token_hash text not null unique, agent_id text not null, label text not null,
   created_at text not null, last_used_at text, revoked integer not null default 0
 );
+-- Outside agents: MCP sign-in clients, seats' activity and asks, and their webhooks.
+create table if not exists oauth_clients (
+  id text primary key, name text not null, redirect_uris text not null, created_at text not null
+);
+create table if not exists seat_activity (
+  id integer primary key autoincrement, agent_id text not null, at text not null,
+  tool text not null, wrote integer not null, ok integer not null,
+  page_id text, chat_id text, space_id text, detail text not null default ''
+);
+create index if not exists seat_activity_agent on seat_activity (agent_id, id);
+create table if not exists seat_ask_limits (
+  agent_id text primary key, tokens_per_day integer not null, set_by text not null, set_at text not null
+);
+create table if not exists seat_asks (
+  message_id text primary key, seat_id text not null, agent_id text not null,
+  conversation_id text not null, thread_id text not null, created_at text not null, answer_id text
+);
+create index if not exists seat_asks_answer on seat_asks (answer_id);
+create table if not exists agent_webhooks (
+  id text primary key, agent_id text not null, token_id text not null, url text not null,
+  secret text not null, created_at text not null, revoked integer not null default 0,
+  last_status integer, last_error text, last_delivery_at text
+);
+create table if not exists agent_webhook_deliveries (
+  id text primary key, webhook_id text not null, event_id text not null, type text not null,
+  attempt integer not null, at text not null, status integer, error text, ms integer not null
+);
+create index if not exists agent_webhook_deliveries_by_hook on agent_webhook_deliveries (webhook_id, at);
 `;
 
 export type Db = DatabaseSync;

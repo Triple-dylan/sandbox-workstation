@@ -28,14 +28,6 @@ export class SeatAsks {
 
   constructor(store: Store) {
     this.store = store;
-    store.db.exec(`create table if not exists seat_ask_limits (
-      agent_id text primary key, tokens_per_day integer not null, set_by text not null, set_at text not null
-    )`);
-    store.db.exec(`create table if not exists seat_asks (
-      message_id text primary key, seat_id text not null, agent_id text not null,
-      conversation_id text not null, thread_id text not null, created_at text not null, answer_id text
-    )`);
-    store.db.exec('create index if not exists seat_asks_answer on seat_asks (answer_id)');
     // Answers are noted one at a time, in the order they were said.
     this.unsubscribe = store.onChange((event) => {
       if (event.type !== 'message') return;

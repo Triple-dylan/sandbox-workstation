@@ -23,7 +23,10 @@ export async function copySqliteToPostgres(from: SqliteDatabase, to: Sql): Promi
     from.prepare(`select name from sqlite_master where type = 'table' order by name`).all() as {
       name: string;
     }[]
-  ).map((t) => t.name);
+  )
+    .map((t) => t.name)
+    // SQLite's own tables (sqlite_sequence keeps autoincrement counters) are not data.
+    .filter((name) => !name.startsWith('sqlite_'));
   const report: CopyReport = { copied: {}, skippedVectors: 0 };
   await to.transaction(async (tx) => {
     for (const table of tables) {
@@ -84,6 +87,17 @@ export async function copySqliteToPostgres(from: SqliteDatabase, to: Sql): Promi
         copied += count;
       }
       report.copied[table] = copied;
+      // An identity column given its values by the copy carries on counting after the largest.
+      for (const { column_name } of await tx.all(
+        `select column_name from information_schema.columns where table_schema = current_schema() and table_name = ? and is_identity = 'YES'`,
+        table,
+      ))
+        if (columns.includes(String(column_name)) && copied)
+          await tx.get(
+            `select setval(pg_get_serial_sequence(?, ?), (select max(${column_name}) from ${table}))`,
+            table,
+            String(column_name),
+          );
     }
   });
   return report;

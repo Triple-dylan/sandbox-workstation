@@ -116,13 +116,6 @@ export class Seats {
   private store: Store;
   constructor(store: Store) {
     this.store = store;
-    // What each seat read and wrote, for its owner (see record and activity below).
-    this.store.db.exec(`create table if not exists seat_activity (
-      id integer primary key autoincrement, agent_id text not null, at text not null,
-      tool text not null, wrote integer not null, ok integer not null,
-      page_id text, chat_id text, space_id text, detail text not null default ''
-    );
-    create index if not exists seat_activity_agent on seat_activity (agent_id, id)`);
   }
 
   private get(sql: string, ...args: Value[]) {
