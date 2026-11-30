@@ -1,4 +1,4 @@
-import { after, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
@@ -72,8 +72,8 @@ test('storage: the startup warning names the folder only when data would be lost
 });
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
-after(async () => {
-  for (const app of opened) await app.close();
+afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
 });
 
 test('healthz: reports whether the database is kept, and stays 200 either way', async () => {

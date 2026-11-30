@@ -34,7 +34,8 @@ async function setup() {
     database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
-    webhooks: { allowHosts: ['127.0.0.1'], retryMs: [10, 10], pageSettleMs: 30 },
+    // A burst of edits settles after 300 ms: wide enough for a slow database under load.
+    webhooks: { allowHosts: ['127.0.0.1'], retryMs: [10, 10], pageSettleMs: 300 },
   });
   closing.push(() => app.close());
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -57,7 +58,7 @@ async function setup() {
     return { status: res.status, body: (await res.json()) as any };
   };
   const settle = async () => {
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 400));
     await webhooks.idle();
   };
   return { app, store, seats, webhooks, dylan, maya, launch, seat, token, general, call, settle };

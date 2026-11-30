@@ -1,4 +1,4 @@
-import { after, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -8,8 +8,8 @@ import { allowedRedirect } from '../server/oauth.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
-after(async () => {
-  for (const app of opened) await app.close();
+afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
 });
 
 const REDIRECT = 'http://127.0.0.1:43123/callback';

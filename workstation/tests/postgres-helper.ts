@@ -11,6 +11,8 @@ import { sqliteSql } from '../server/sql/sqlite.ts';
  * pgvector is installed once in `public`, where every test schema finds it.
  */
 export const postgresUrl = process.env.TEST_DATABASE_URL;
+// Many apps run at once across test files; a few connections each keeps them under the server's limit.
+process.env.DATABASE_POOL_SIZE ??= '2';
 if (process.env.CI && !postgresUrl) throw new Error('CI must set TEST_DATABASE_URL');
 
 const schemas: string[] = [];

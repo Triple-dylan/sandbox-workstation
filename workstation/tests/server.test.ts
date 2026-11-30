@@ -160,7 +160,7 @@ test('two presses on the same suggestion at once apply it once', async () => {
 });
 
 test('a browser page keeps what it has open, quietly and only when it changes', async () => {
-  const { store, dylan, project } = await setup();
+  const { store, engine, dylan, project } = await setup();
   const browser = await store.createResource(dylan.id, {
     spaceId: project.id,
     kind: 'browser',
@@ -172,6 +172,8 @@ test('a browser page keeps what it has open, quietly and only when it changes', 
     body: 'Notes',
   });
   const body = { tabs: [{ url: 'https://example.com/', title: 'Example' }], active: 0, text: '' };
+  // Counting changes from here: nothing the agents do about the new pages is still under way.
+  await engine.idle();
   const before = store.version;
   await store.setBrowserBody(browser.id, body);
   assert.deepEqual(JSON.parse((await store.resource(browser.id))!.body).tabs, body.tabs);

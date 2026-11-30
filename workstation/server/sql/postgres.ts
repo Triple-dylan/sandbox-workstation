@@ -78,7 +78,10 @@ export function postgresSql(pool: pg.Pool): Sql {
 
 /** Opens a pool on `url` and brings the schema up to date before returning. */
 export async function openPostgres(url: string, options: { max?: number } = {}) {
-  const pool = new pg.Pool({ connectionString: url, max: options.max ?? 10, types });
+  // DATABASE_POOL_SIZE caps this server's connections (default 10), within the database's limit.
+  const size = Number.parseInt(process.env.DATABASE_POOL_SIZE ?? '', 10);
+  const max = options.max ?? (Number.isFinite(size) && size >= 1 ? size : 10);
+  const pool = new pg.Pool({ connectionString: url, max, types });
   const sql = postgresSql(pool);
   try {
     await migratePostgres(sql);
