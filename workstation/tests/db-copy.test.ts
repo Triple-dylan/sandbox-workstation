@@ -21,8 +21,10 @@ test(
     const lite = passageVectors(sqliteSql(db));
     await lite.replace('page', 's1', [{ text: 'hello', vector }]);
     await lite.replace('odd', 's1', [{ text: 'short', vector: new Float32Array(3) }]);
+    const activity = `insert into seat_activity (agent_id, at, tool, wrote, ok) values ('a', 'now', 'read', 0, 1)`;
+    db.exec(`${activity}; ${activity}`);
     const tables = db
-      .prepare(`select name from sqlite_master where type = 'table'`)
+      .prepare(`select name from sqlite_master where type = 'table' and name != 'sqlite_sequence'`)
       .all()
       .map((r) => String(r.name));
     const counts = Object.fromEntries(
@@ -41,6 +43,12 @@ test(
     assert.deepEqual(
       people.map((r) => r.name),
       ['Dylan', 'Maya'],
+    );
+    // Counted ids carry on after the copied ones.
+    await pg.run(activity);
+    assert.deepEqual(
+      (await pg.all('select id from seat_activity order by id')).map((r) => r.id),
+      [1, 2, 3],
     );
     const found = await passageVectors(pg).nearest(vector, [{ id: 'page', stamp: 's1' }], 1);
     assert.equal(found[0]?.text, 'hello');
