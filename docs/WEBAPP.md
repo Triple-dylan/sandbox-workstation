@@ -91,7 +91,9 @@ The app keeps each workspace's sign-ins in its database; the browser service kee
 
 ### Moving the data to Postgres
 
-Not done yet: it waits for Dylan's yes, because a Railway Postgres costs money. The code side is finished; these are the steps, in order. Nothing here deletes the SQLite file or the volume.
+Done on the live copy on 2026-12-01 (Dylan's yes). These are the steps, in order, for any copy moving over. Nothing here deletes the SQLite file or the volume.
+
+On the live copy: Railway's plain **PostgreSQL** (Postgres 18) offers `vector` (0.8.7), so it was used and the extension installed. The SQLite file had no rows in any table (its last backup was the size of an empty schema), so nothing was copied. Railway's scheduled database backups need a Pro workspace and are off, so for now nothing backs up the live data.
 
 1. **Create the database.** In the Railway project, add a Postgres with pgvector (Railway's **pgvector** template; its plain PostgreSQL may lack the extension). The server runs `create extension if not exists vector` itself on first start and stops with an error if it can't. Turn on its **Backups** (Railway's scheduled database backups), since the app's own nightly copies only cover the SQLite file.
 2. **Take a fresh copy of the live data.** Signed in as a `BACKUP_OWNERS` person, Settings → Backups → **Back up now**. Do this at a quiet moment: anything written after this copy and before step 4 is not carried over.
