@@ -310,6 +310,8 @@ const DID: Record<string, string> = {
   changes: 'Caught up on what changed',
   post_message: 'Posted in',
   message_person: 'Sent a direct message',
+  list_agents: "Looked up Sandbox's agents in",
+  ask_agent: "Asked Sandbox's agent in",
   suggest_edit: 'Suggested an edit to',
   suggest_cells: 'Suggested changes to',
   suggest_page: 'Suggested a new page',

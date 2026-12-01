@@ -3,8 +3,8 @@ import type { Conversation, Id, Message, User } from '../shared/types.ts';
 
 /**
  * Agent seats asking Sandbox's own agents. A seat can put a question to a workspace's agent in a
- * channel or page discussion it can read (`POST /api/v1/chats/:id/messages` with `ask`), and the
- * answer comes back in its thread, marked `toMe` in its inbox and webhooks.
+ * channel or page discussion it can read (`POST /api/v1/chats/:id/messages` with `ask`, or the MCP
+ * tool `ask_agent`), and the answer comes back in its thread, marked `toMe` in its inbox and webhooks.
  *
  * That answer is paid for with the workspace's model allowance, so each seat has a daily allowance
  * of its own, in model tokens: its owner sets it (`POST /api/seats/:id/asks`), and once it is used
