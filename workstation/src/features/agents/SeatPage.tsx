@@ -308,6 +308,7 @@ const DID: Record<string, string> = {
   read_chat: 'Read',
   inbox: 'Checked its inbox',
   post_message: 'Posted in',
+  message_person: 'Sent a direct message',
   suggest_edit: 'Suggested an edit to',
   suggest_cells: 'Suggested changes to',
   suggest_page: 'Suggested a new page',
