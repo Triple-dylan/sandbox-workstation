@@ -1,6 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { openDb } from './db.ts';
+import { copyPostgresToSqlite } from './sql/copy.ts';
+import type { Sql } from './sql/index.ts';
 
 /** Where nightly copies of the database go, how many are kept, and the hour (UTC) they are taken. */
 export type BackupOptions = { dir: string; keep: number; hour: number };
@@ -52,11 +55,7 @@ const stamp = (at: Date) => at.toISOString().slice(0, 19).replaceAll(':', '') + 
  * when complete, so a crash never leaves a broken file that looks like a backup.
  */
 export function backupNow(dbPath: string, options: BackupOptions, at = new Date()): Backup {
-  mkdirSync(options.dir, { recursive: true });
-  const name = `backup-${stamp(at)}.db`;
-  const path = join(options.dir, name);
-  const partial = `${path}.partial`;
-  rmSync(partial, { force: true });
+  const { path, partial } = startBackup(options, at);
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('pragma busy_timeout = 10000');
@@ -64,8 +63,56 @@ export function backupNow(dbPath: string, options: BackupOptions, at = new Date(
   } finally {
     db.close();
   }
+  return finishBackup(path, partial, options, at);
+}
+
+/**
+ * Backs up a Postgres database into the same kind of file as a SQLite server's backup: a SQLite
+ * database with every row, read from one snapshot while the app keeps running. It goes back into
+ * an empty Postgres with `npm run db:copy -- <file> <postgres://…>`. Same temporary name, rename
+ * and pruning as `backupNow`.
+ */
+export async function backupPostgres(
+  sql: Sql,
+  options: BackupOptions,
+  at = new Date(),
+): Promise<Backup> {
+  const { path, partial } = startBackup(options, at);
+  try {
+    const db = openDb(partial);
+    try {
+      await copyPostgresToSqlite(sql, db);
+      // One self-contained file, with nothing left in a write-ahead log beside it.
+      db.exec('pragma journal_mode = delete');
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    for (const suffix of ['', '-wal', '-shm']) rmSync(partial + suffix, { force: true });
+    throw error;
+  }
+  return finishBackup(path, partial, options, at);
+}
+
+/** A backup of whichever database the server runs on: a SQLite file's path, or Postgres. */
+export async function takeBackup(source: string | Sql, options: BackupOptions, at = new Date()) {
+  return typeof source === 'string'
+    ? backupNow(source, options, at)
+    : backupPostgres(source, options, at);
+}
+
+function startBackup(options: BackupOptions, at: Date) {
+  mkdirSync(options.dir, { recursive: true });
+  const path = join(options.dir, `backup-${stamp(at)}.db`);
+  const partial = `${path}.partial`;
+  rmSync(partial, { force: true });
+  return { path, partial };
+}
+
+function finishBackup(path: string, partial: string, options: BackupOptions, at: Date): Backup {
   renameSync(partial, path);
   for (const old of listBackups(options.dir).slice(options.keep)) rmSync(old.path, { force: true });
+  const name = path.slice(options.dir.length + 1);
   return { name, path, bytes: statSync(path).size, takenAt: at.toISOString().slice(0, 19) + 'Z' };
 }
 
@@ -87,13 +134,23 @@ export function isDue(dir: string, now = new Date()): boolean {
 const STALE_HOURS = 26;
 
 /**
- * On Postgres the app takes no copies: the database's host does (Railway's backups for its
- * Postgres, or `pg_dump`). `/healthz` says so rather than reporting backups that don't exist.
+ * On Postgres the copies need a folder on disk, named by `BACKUP_DIR` or as the folder of
+ * `WORKSTATION_DB` (the Docker image sets it to the volume). With neither, the app takes none and
+ * `/healthz` says so rather than reporting backups that don't exist.
  */
 export const POSTGRES_BACKUPS = {
   takenBy: 'postgres host',
-  note: "This server's data is in Postgres, which its host backs up (Railway's database backups, or pg_dump). The app keeps no copies of its own.",
+  note: "This server's data is in Postgres and no folder is set for its nightly copies. Set BACKUP_DIR, or back it up at its host (pg_dump).",
 } as const;
+
+/**
+ * Where a Postgres server keeps its nightly copies: in `BACKUP_DIR`, or in a `backups` folder
+ * beside `WORKSTATION_DB`. Off (null) when neither is set, or with `BACKUPS=off`.
+ */
+export function postgresBackupOptions(env: NodeJS.ProcessEnv): BackupOptions | null {
+  const home = env.BACKUP_DIR?.trim() || env.WORKSTATION_DB?.trim();
+  return home ? backupOptions(home, env) : null;
+}
 
 /**
  * What `/healthz` says about backups: how many are kept, when the newest was taken and how old it
@@ -124,7 +181,7 @@ type Log = Pick<Console, 'log' | 'error'>;
  * the app carries on.
  */
 export function scheduleBackups(
-  dbPath: string,
+  source: string | Sql,
   options: BackupOptions | null,
   { log = console as Log, startDelayMs = 60_000 }: { log?: Log; startDelayMs?: number } = {},
 ) {
@@ -139,24 +196,30 @@ export function scheduleBackups(
     timer.unref();
     timers.add(timer);
   };
-  const take = () => {
+  let running = false;
+  const take = async () => {
+    // A copy still being written (a large Postgres) is not started over.
+    if (running) return;
+    running = true;
     try {
-      const backup = backupNow(dbPath, options);
+      const backup = await takeBackup(source, options);
       log.log(`Backup saved: ${backup.path} (${backup.bytes} bytes).`);
     } catch (error) {
       log.error(`Backup failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      running = false;
     }
   };
   const nightly = () => {
     later(nextRun(new Date(), options.hour).getTime() - Date.now(), () => {
-      take();
+      void take();
       nightly();
     });
   };
   log.log(
     `Backups: nightly at ${String(options.hour).padStart(2, '0')}:00 UTC into ${options.dir}, keeping ${options.keep}.`,
   );
-  if (isDue(options.dir)) later(startDelayMs, take);
+  if (isDue(options.dir)) later(startDelayMs, () => void take());
   nightly();
   return {
     stop() {
