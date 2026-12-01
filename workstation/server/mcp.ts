@@ -3,6 +3,7 @@ import { AccessError, InputError, type Store } from './store.ts';
 import type { Seats } from './seats.ts';
 import { OAuth } from './oauth.ts';
 import { suggestChange, suggestionPlace } from './suggest.ts';
+import { OutsideAgent } from './api.ts';
 import { cellEdits, colName, evaluate } from '../shared/formula.ts';
 import { readSheet, toTsv } from '../shared/sheet.ts';
 import {
@@ -45,6 +46,8 @@ type Tool = {
 };
 
 class ToolError extends Error {}
+const NO_ACCESS =
+  'Your owner has not given you edit access, so this is a suggestion a person accepts. Check it with suggestion_status.';
 
 /** Text without Markdown's marks or extra spaces, so a quote matches what a person sees. */
 const plain = (value: string) =>
@@ -228,10 +231,27 @@ export class Mcp {
         : 'You have not been added to a workspace yet; your owner adds you in Sandbox.',
       'You see what those workspaces share and pages opened to you, nothing private.',
       'Start with inbox for messages to you. Read with list_pages, read_page, search and read_chat; answer with post_message.',
-      'Changes to pages are suggestions (suggest_edit, suggest_cells, suggest_page) that a person accepts.',
+      (await this.seats.directEdits(seat.id))
+        ? 'You have edit access: edit_page, set_cells and create_page change pages at once, under your name. Use suggest_edit, suggest_cells or suggest_page when a person should decide.'
+        : 'Changes to pages are suggestions a person accepts (suggest_edit, suggest_cells, suggest_page); edit_page, set_cells and create_page make suggestions too until your owner gives you edit access.',
       'Talk about a page with comment_on_page, list_comments and resolve_comment.',
       'Call working_on with the page you are working on so people see it, and with done: true when you stop.',
     ].join(' ');
+  }
+
+  /**
+   * Whether the seat's change to this page lands at once: with edit access from its owner, or on
+   * its own private page. Otherwise it becomes a suggestion (see suggest.ts).
+   */
+  private async mayEdit(seat: User, page: Resource | null) {
+    if (page && page.visibility === 'private' && page.ownerId === seat.id) return true;
+    return this.seats.directEdits(seat.id);
+  }
+  private async changed(page: Resource) {
+    return {
+      changed: true,
+      ...(await this.pageSummary((await this.store.resource(page.id)) ?? page)),
+    };
   }
 
   // ---------- what the seat can reach ----------
@@ -774,6 +794,139 @@ export class Mcp {
             },
             note: text(args.note, 500),
           });
+        },
+      },
+      {
+        name: 'edit_page',
+        title: 'Edit a page',
+        description:
+          'Replace exact text in a document, or rename a page. With edit access from your owner it changes at once, under your name; without it, the text change becomes a suggestion a person accepts and renaming is refused.',
+        inputSchema: obj(
+          {
+            page_id: str('The page.'),
+            find: str('The exact text to replace, copied from read_page.'),
+            replace: str('What replaces it.'),
+            title: str('A new title for the page.'),
+            note: str('One line on why, shown with a suggestion.'),
+          },
+          ['page_id'],
+        ),
+        run: async (seat, args) => {
+          const page = await this.page(seat, required(args, 'page_id'));
+          const title =
+            typeof args.title === 'string' && args.title.trim() ? args.title : undefined;
+          const find = typeof args.find === 'string' && args.find ? args.find : undefined;
+          if (!title && !find) throw new ToolError('Give find and replace, or a title.');
+          if (find && page.kind !== 'doc')
+            throw new ToolError('Text is replaced in documents. Use set_cells for sheets.');
+          if (find && !page.body.includes(find))
+            throw new ToolError('That text is not in the page. Read it again and copy it exactly.');
+          const direct = await this.mayEdit(seat, page);
+          if (direct) {
+            await new OutsideAgent(this.store, seat, { direct: true }).editPage(page.id, {
+              ...(title ? { title } : {}),
+              ...(find ? { body: page.body.replace(find, String(args.replace ?? '')) } : {}),
+            });
+            return this.changed(page);
+          }
+          if (title && title !== page.title)
+            throw new ToolError(
+              'Renaming needs edit access, which your owner gives you on your page in Sandbox.',
+            );
+          if (page.role === 'orientation')
+            throw new ToolError('This page is kept by its workspace agent.');
+          return {
+            ...(await this.suggest(seat, {
+              spaceId: page.spaceId,
+              conversation: await this.whereToSuggest(seat, page, page.spaceId, undefined),
+              proposal: {
+                kind: 'edit-doc',
+                title: find!,
+                body: String(args.replace ?? ''),
+                resourceId: page.id,
+              },
+              note: text(args.note, 500),
+            })),
+            why: NO_ACCESS,
+          };
+        },
+      },
+      {
+        name: 'set_cells',
+        title: 'Set sheet cells',
+        description:
+          'Set sheet cells, one per line like "B3 = 2800" or "C7 = =SUM(C2:C6)". With edit access from your owner they change at once; without it, they become a suggestion a person accepts.',
+        inputSchema: obj(
+          {
+            page_id: str('The sheet.'),
+            changes: str('One change per line, like B3 = 2800.'),
+            note: str('One line on why, shown with a suggestion.'),
+          },
+          ['page_id', 'changes'],
+        ),
+        run: async (seat, args) => {
+          const page = await this.page(seat, required(args, 'page_id'));
+          if (page.kind !== 'sheet') throw new ToolError('set_cells is for sheets.');
+          const changes = required(args, 'changes');
+          const edits = cellEdits(changes);
+          if (!edits) throw new ToolError('Write one change per line, like B3 = 2800.');
+          if (await this.mayEdit(seat, page)) {
+            await new OutsideAgent(this.store, seat, { direct: true }).setCells(page.id, { edits });
+            return this.changed(page);
+          }
+          return {
+            ...(await this.suggest(seat, {
+              spaceId: page.spaceId,
+              conversation: await this.whereToSuggest(seat, page, page.spaceId, undefined),
+              proposal: {
+                kind: 'edit-cells',
+                title: page.title,
+                body: changes,
+                resourceId: page.id,
+              },
+              note: text(args.note, 500),
+            })),
+            why: NO_ACCESS,
+          };
+        },
+      },
+      {
+        name: 'create_page',
+        title: 'Make a page',
+        description:
+          'Make a document in a workspace, shared with it unless private: true keeps it to you. With edit access from your owner a shared one is made at once; without it, it becomes a suggestion a person accepts. A private one is always made.',
+        inputSchema: obj(
+          {
+            workspace_id: str('The workspace.'),
+            title: str('The page title.'),
+            body: str('The page, in Markdown.'),
+            private: { type: 'boolean', description: 'true keeps it to you.' },
+            note: str('One line on what it is, shown with a suggestion.'),
+          },
+          ['workspace_id', 'title'],
+        ),
+        run: async (seat, args) => {
+          const space = await this.space(seat, required(args, 'workspace_id'));
+          const title = required(args, 'title').slice(0, 120);
+          const body = String(args.body ?? '').slice(0, 50_000);
+          const priv = args.private === true;
+          if (priv || (await this.mayEdit(seat, null))) {
+            const made = await new OutsideAgent(this.store, seat, { direct: true }).createDoc(
+              space.id,
+              { title, body, visibility: priv ? 'private' : 'space' },
+            );
+            if (!('id' in made)) throw new ToolError('The page could not be made.');
+            return this.changed((await this.store.resource(made.id))!);
+          }
+          return {
+            ...(await this.suggest(seat, {
+              spaceId: space.id,
+              conversation: await this.whereToSuggest(seat, null, space.id, undefined),
+              proposal: { kind: 'create-doc', title, body },
+              note: text(args.note, 500),
+            })),
+            why: NO_ACCESS,
+          };
         },
       },
       {
