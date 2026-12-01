@@ -38,6 +38,18 @@ export function connectLines(token: string) {
       text: `# ~/.codex/config.toml\n[mcp_servers.sandbox]\nurl = "${url}"\nbearer_token_env_var = "SANDBOX_TOKEN"\n\n# then, in the shell that runs Codex\nexport SANDBOX_TOKEN=${token}`,
     },
     {
+      name: 'Grok Build',
+      text: `grok mcp add --transport http sandbox ${url} --header "Authorization: Bearer ${token}"`,
+    },
+    {
+      name: 'Hermes',
+      text: `# ~/.hermes/config.yaml\nmcp_servers:\n  sandbox:\n    url: "${url}"\n    headers:\n      Authorization: "Bearer ${token}"`,
+    },
+    {
+      name: 'A Grok bot (xAI API)',
+      text: `// one of the tools in each request to the xAI API\n{ "type": "mcp", "server_url": "${url}", "server_label": "sandbox", "authorization": "${token}" }`,
+    },
+    {
       name: 'Any other MCP client',
       text: `URL: ${url}\nHeader: Authorization: Bearer ${token}`,
     },

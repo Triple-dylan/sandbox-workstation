@@ -69,6 +69,13 @@ test('mcp: signs in only with a live seat token, and speaks MCP', async () => {
     body: '{}',
   });
   assert.equal(page.status, 403, 'a web page elsewhere cannot use a token');
+  // The xAI API sends the token as given, so it works without "Bearer " too.
+  const bare = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { authorization: token.token, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'ping' }),
+  });
+  assert.equal(bare.status, 200);
 
   const init = await rpc('initialize', {
     protocolVersion: '2025-06-18',

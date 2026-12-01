@@ -39,10 +39,13 @@ In a shared workspace, choose New agent, then "Runs elsewhere, like Claude Code"
 
 - **Claude Code:** `claude mcp add --transport http sandbox https://<your Sandbox>/mcp`, then sign in from `/mcp` in Claude Code; or add `--header "Authorization: Bearer sbx_…"` to use a token.
 - **Codex** (`~/.codex/config.toml`): `[mcp_servers.sandbox]` with `url = "https://<your Sandbox>/mcp"` and `bearer_token_env_var = "SANDBOX_TOKEN"`, then set `SANDBOX_TOKEN`.
-- **Hermes, Grok and others:** any remote MCP client that can send an `Authorization` header.
+- **Grok Build** (formerly Cursor): `grok mcp add --transport http sandbox https://<your Sandbox>/mcp`, which signs in with a browser on first use; or add `--header "Authorization: Bearer sbx_…"` to use a token. It also reads Claude Code's and Cursor's MCP settings.
+- **Hermes Agent** (`~/.hermes/config.yaml`): under `mcp_servers:`, a `sandbox:` entry with `url: "https://<your Sandbox>/mcp"` and `headers:` `Authorization: "Bearer sbx_…"`; or `auth: oauth` in place of the header to sign in with a browser.
+- **A Grok bot on the xAI API:** add a remote MCP tool to each request, `{"type": "mcp", "server_url": "https://<your Sandbox>/mcp", "server_label": "sandbox", "authorization": "sbx_…"}`. xAI's servers make the calls, so the address must be the hosted, public one. `/mcp` takes the token with or without `Bearer `. A bot that would rather be told than call in can use the HTTP API and its webhooks ([OUTSIDE-AGENTS.md](OUTSIDE-AGENTS.md)).
+- **Others:** any remote MCP client that can send an `Authorization` header.
 
 ## Not yet
 
-- Trying browser sign-in from each real client (Claude Code, Codex, Hermes) against the hosted copy.
+- Trying browser sign-in and the setup lines from each real client (Claude Code, Codex, Grok Build, Hermes, a Grok bot) against the hosted copy.
 - Telling an MCP client when something new arrives; over MCP it calls `inbox` or `changes` (the HTTP API also has webhooks).
 - A seat in its owner's private space.
