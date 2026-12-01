@@ -428,6 +428,54 @@ test('mcp: a seat catches up on what changed from a cursor, once each, and only 
   assert.equal((await call('changes', { cursor: 'nonsense' })).isError, true);
 });
 
+test("mcp: a seat asks the workspace's own agent within its allowance, and hears the answer", async () => {
+  const { app, store, dylan, maya, launch, seat, call } = await setup();
+  const general = (await store.allConversations()).find(
+    (c) => c.kind === 'channel' && c.spaceId === launch.id,
+  )!;
+  const workspaceAgent = (await store.projectAgent(launch.id))!;
+  const listed = (await call('list_agents', { chat_id: general.id })).data;
+  assert.deepEqual(
+    listed.agents.map((a: any) => a.id),
+    [workspaceAgent.id],
+  );
+  assert.equal(listed.allowance.tokensPerDay, 40_000);
+
+  const asked = await call('ask_agent', {
+    chat_id: general.id,
+    agent_id: workspaceAgent.id,
+    text: 'When does the launch ship?',
+  });
+  assert.equal(asked.data.asked, true);
+  await app.engine.idle();
+  const answer = (await store.messages(general.id)).find((m) => m.replyTo === asked.data.messageId);
+  assert.ok(answer, 'answered in the thread of its question');
+  assert.equal(answer.authorId, workspaceAgent.id);
+  assert.ok(
+    (await call('inbox')).data.some((m: any) => m.id === answer.id),
+    'the answer is in its inbox',
+  );
+
+  // Not a person, not in a DM, and not once its owner turns asking off.
+  assert.equal(
+    (await call('ask_agent', { chat_id: general.id, agent_id: maya.id, text: 'hi' })).isError,
+    true,
+  );
+  const dm = await store.openDm(maya.id, seat.agent.id);
+  assert.equal(
+    (await call('ask_agent', { chat_id: dm.id, agent_id: workspaceAgent.id, text: 'hi' })).isError,
+    true,
+  );
+  await app.asks.setAllowance(dylan.id, seat.agent.id, 0);
+  const off = await call('ask_agent', {
+    chat_id: general.id,
+    agent_id: workspaceAgent.id,
+    text: 'Again?',
+  });
+  assert.equal(off.isError, true);
+  assert.match(off.text, /turned off/);
+});
+
 test('mcp: a seat at work shows on the page it says, and stops when done', async () => {
   const { store, maya, launch, seat, call } = await setup();
   const plan = await store.createResource(maya.id, {

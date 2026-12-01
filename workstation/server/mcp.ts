@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AccessError, InputError, type Store } from './store.ts';
 import type { Seats } from './seats.ts';
+import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
 import { OAuth } from './oauth.ts';
 import { suggestChange, suggestionPlace } from './suggest.ts';
 import { OutsideAgent } from './api.ts';
@@ -66,14 +67,17 @@ const required = (args: Json, key: string) => {
 export class Mcp {
   private store: Store;
   private seats: Seats;
+  /** Asks to Sandbox's own agents, paid from each seat's daily allowance (seat-asks.ts). */
+  private asks?: SeatAsks;
   private tools: Tool[];
   private calls = new Map<Id, { n: number; at: number }>();
   /** The job that shows each seat at work, while it is at work. */
   private working = new Map<Id, { jobId: Id; timer: ReturnType<typeof setTimeout> }>();
 
-  constructor(store: Store, seats: Seats) {
+  constructor(store: Store, seats: Seats, asks?: SeatAsks) {
     this.store = store;
     this.seats = seats;
+    this.asks = asks;
     // A restart forgets who was at work; nobody should orbit forever.
     store.endOutsideJobs().catch((error) => console.error('ending outside work failed', error));
     this.tools = this.makeTools();
@@ -232,6 +236,7 @@ export class Mcp {
         : 'You have not been added to a workspace yet; your owner adds you in Sandbox.',
       'You see what those workspaces share and pages opened to you, nothing private.',
       'Start with inbox for messages to you. Read with list_pages, read_page, search and read_chat; answer with post_message.',
+      "To have one of a workspace's own agents answer, use list_agents and ask_agent; the answer comes in your question's thread and inbox, from a daily allowance your owner sets.",
       'To keep up with everything new between sessions, call changes and keep the cursor it gives you for next time.',
       (await this.seats.directEdits(seat.id))
         ? 'You have edit access: edit_page, set_cells and create_page change pages at once, under your name. Use suggest_edit, suggest_cells or suggest_page when a person should decide.'
@@ -239,6 +244,11 @@ export class Mcp {
       'Talk about a page with comment_on_page, list_comments and resolve_comment.',
       'Call working_on with the page you are working on so people see it, and with done: true when you stop.',
     ].join(' ');
+  }
+
+  private asking() {
+    if (!this.asks) throw new ToolError("Asking Sandbox's agents is not available here.");
+    return this.asks;
   }
 
   /**
@@ -673,6 +683,60 @@ export class Mcp {
             { runtime: 'outside' },
           );
           return await this.messageSummary(message);
+        },
+      },
+      {
+        name: 'list_agents',
+        title: "List Sandbox's agents",
+        description:
+          "The workspace's own agents you can ask in a channel or page discussion, and how much of today's allowance for asking them you have left (in model tokens; it resets at 00:00 UTC).",
+        inputSchema: obj({ chat_id: str('The chat to ask in, from list_chats.') }, ['chat_id']),
+        readOnly: true,
+        run: async (seat, args) => {
+          const asks = this.asking();
+          const outside = new OutsideAgent(this.store, seat);
+          return {
+            agents: await outside.askable(required(args, 'chat_id'), asks),
+            allowance: await asks.allowance(seat.id),
+          };
+        },
+      },
+      {
+        name: 'ask_agent',
+        title: "Ask one of Sandbox's agents",
+        description:
+          "Put a question to one of a workspace's own agents (from list_agents) in a channel or page discussion you can read. It answers in your question's thread, and the answer is in your inbox; it is paid from your daily allowance. Anything it proposes to change still waits for a person.",
+        inputSchema: obj(
+          {
+            chat_id: str('The chat to ask in.'),
+            agent_id: str('The agent, from list_agents.'),
+            text: str('Your question. Markdown works.'),
+            reply_to: str('A message id, to ask inside its thread.'),
+          },
+          ['chat_id', 'agent_id', 'text'],
+        ),
+        run: async (seat, args) => {
+          const asks = this.asking();
+          try {
+            const asked = await new OutsideAgent(this.store, seat).post(
+              required(args, 'chat_id'),
+              {
+                text: required(args, 'text'),
+                replyTo: args.reply_to,
+                ask: required(args, 'agent_id'),
+              },
+              asks,
+            );
+            return {
+              asked: true,
+              messageId: asked.id,
+              chatId: required(args, 'chat_id'),
+              answer: "It answers in this message's thread; check inbox or read_chat for it.",
+            };
+          } catch (error) {
+            if (error instanceof AllowanceUsed) throw new ToolError(error.message);
+            throw error;
+          }
         },
       },
       {
