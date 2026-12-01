@@ -246,6 +246,94 @@ test('mcp: page changes are suggestions a person accepts', async () => {
   assert.equal(JSON.parse((await store.resource(sheet.id))!.body).rows[1][1], '300');
 });
 
+test('mcp: edit tools change pages only once its owner gives edit access', async () => {
+  const { store, seats, dylan, maya, launch, seat, rpc, call } = await setup();
+  const plan = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    title: 'Plan',
+    body: 'Ship on Friday.',
+  });
+  const sheet = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'sheet',
+    body: JSON.stringify({ rows: [['Item', 'Cost']] }),
+  });
+  const intro = async () =>
+    (await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {} })).body.result
+      .instructions as string;
+  assert.match(await intro(), /until your owner gives you edit access/);
+
+  // Without it, the same tools suggest, and renaming is refused.
+  const asked = await call('edit_page', { page_id: plan.id, find: 'Friday', replace: 'Monday' });
+  assert.equal(asked.data.suggested, true);
+  assert.match(asked.data.why, /edit access/);
+  assert.equal((await store.resource(plan.id))!.body, 'Ship on Friday.');
+  assert.equal((await call('edit_page', { page_id: plan.id, title: 'New' })).isError, true);
+  assert.equal(
+    (await call('set_cells', { page_id: sheet.id, changes: 'B2 = 9' })).data.suggested,
+    true,
+  );
+  const shared = await call('create_page', { workspace_id: launch.id, title: 'Notes' });
+  assert.equal(shared.data.suggested, true);
+  const mine = await call('create_page', {
+    workspace_id: launch.id,
+    title: 'Scratch',
+    private: true,
+  });
+  assert.equal(mine.data.changed, true, 'its own private page is just made');
+  assert.equal(
+    (await call('edit_page', { page_id: mine.data.id, title: 'Scratch 2' })).data.title,
+    'Scratch 2',
+  );
+
+  // With it, changes land at once under its name.
+  await seats.setDirectEdits(dylan.id, seat.agent.id, true);
+  assert.match(await intro(), /You have edit access/);
+  const done = await call('edit_page', {
+    page_id: plan.id,
+    find: 'Friday',
+    replace: 'Monday',
+    title: 'Plan v2',
+  });
+  assert.equal(done.data.changed, true);
+  const after = (await store.resource(plan.id))!;
+  assert.equal(after.body, 'Ship on Monday.');
+  assert.equal(after.title, 'Plan v2');
+  assert.equal(after.updatedBy, seat.agent.id);
+  assert.equal(
+    (await call('edit_page', { page_id: plan.id, find: 'Tuesday', replace: 'x' })).isError,
+    true,
+    'it must quote text that is there',
+  );
+  assert.equal(
+    (await call('set_cells', { page_id: sheet.id, changes: 'A2 = Domain\nB2 = 12' })).data.changed,
+    true,
+  );
+  assert.deepEqual(JSON.parse((await store.resource(sheet.id))!.body).rows[1], ['Domain', '12']);
+  assert.equal((await call('set_cells', { page_id: plan.id, changes: 'B2 = 1' })).isError, true);
+  const made = await call('create_page', {
+    workspace_id: launch.id,
+    title: 'Release',
+    body: '# Hi',
+  });
+  assert.equal(made.data.changed, true);
+  assert.ok(await store.canReadResource(maya.id, (await store.resource(made.data.id))!));
+
+  // Still never someone's private page.
+  const secret = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    body: 'secret',
+    visibility: 'private',
+  });
+  assert.equal(
+    (await call('edit_page', { page_id: secret.id, find: 'secret', replace: 'x' })).isError,
+    true,
+  );
+  assert.equal((await store.resource(secret.id))!.body, 'secret');
+});
+
 test('mcp: a seat at work shows on the page it says, and stops when done', async () => {
   const { store, maya, launch, seat, call } = await setup();
   const plan = await store.createResource(maya.id, {
