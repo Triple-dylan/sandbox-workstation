@@ -285,16 +285,34 @@ export class Mcp {
     const spaces = new Set(
       (spaceId ? [await this.space(seat, spaceId)] : await this.spacesOf(seat)).map((s) => s.id),
     );
-    return keep(
+    const shared = await keep(
       (await this.store.allConversations()).filter((c) => !!c.spaceId && spaces.has(c.spaceId)),
       (c) => this.store.canReadConversation(seat.id, c),
     );
+    return spaceId ? shared : [...shared, ...(await this.dms(seat))];
+  }
+  /** Its direct messages with people it still shares a workspace with (as the HTTP API has them). */
+  private async dms(seat: User) {
+    const out: Conversation[] = [];
+    for (const dm of await new OutsideAgent(this.store, seat).dms()) {
+      const c = await this.store.conversation(dm.id);
+      if (c) out.push(c);
+    }
+    return out;
   }
   private async conversation(seat: User, conversationId: string) {
     const c = await this.store.conversation(conversationId);
-    if (!c || !c.spaceId || !(await this.store.canReadConversation(seat.id, c)))
-      throw new ToolError('Unknown chat. Use list_chats.');
+    const readable =
+      c?.kind === 'dm'
+        ? (await this.dms(seat)).some((d) => d.id === c.id)
+        : !!c?.spaceId && (await this.store.canReadConversation(seat.id, c));
+    if (!c || !readable) throw new ToolError('Unknown chat. Use list_chats.');
     return c;
+  }
+  /** Who the seat talks to in a direct message, for its summary. */
+  private async dmWith(seat: User, c: Conversation) {
+    const other = c.participantIds.find((id) => id !== seat.id);
+    return other ? await this.name(other) : 'Someone';
   }
   private async name(userId: Id) {
     return (await this.store.user(userId))?.name ?? 'Someone';
@@ -529,16 +547,21 @@ export class Mcp {
       {
         name: 'list_chats',
         title: 'List chats',
-        description: 'Channels and page discussions you can read.',
+        description:
+          'Channels and page discussions you can read, and your direct messages with people (left out when you name a workspace).',
         inputSchema: obj({ workspace_id: str('Only this workspace. Leave out for all of them.') }),
         readOnly: true,
         run: async (seat, args) =>
-          (
+          each(
             await this.conversations(
               seat,
               typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
-            )
-          ).map((c) => this.chatSummary(c)),
+            ),
+            async (c) =>
+              c.kind === 'dm'
+                ? { ...this.chatSummary(c), with: await this.dmWith(seat, c) }
+                : this.chatSummary(c),
+          ),
       },
       {
         name: 'read_chat',
@@ -572,7 +595,7 @@ export class Mcp {
         name: 'inbox',
         title: 'Inbox',
         description:
-          'Messages to you: where someone tagged you, or replied in a thread you are in. Newest first.',
+          'Messages to you: where someone tagged you, replied in a thread you are in, or wrote to you directly. Newest first.',
         inputSchema: obj({
           since: str('Only messages after this time (ISO 8601).'),
           limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 30.' },
@@ -590,7 +613,8 @@ export class Mcp {
               ...messages.filter(
                 (m) =>
                   m.authorId !== seat.id &&
-                  (m.addressedTo === seat.id ||
+                  (c.kind === 'dm' ||
+                    m.addressedTo === seat.id ||
                     m.text.toLowerCase().includes(tag) ||
                     (!!m.replyTo && mine.has(m.replyTo))),
               ),
@@ -626,6 +650,38 @@ export class Mcp {
               text: required(args, 'text'),
               replyTo: typeof args.reply_to === 'string' && args.reply_to ? args.reply_to : null,
             },
+            { runtime: 'outside' },
+          );
+          return await this.messageSummary(message);
+        },
+      },
+      {
+        name: 'message_person',
+        title: 'Message a person',
+        description:
+          'Send a direct message to a person you share a workspace with (their id from list_workspaces), as yourself. It opens your direct messages with them, or uses the one you have.',
+        inputSchema: obj(
+          {
+            person_id: str('Their id, from the members in list_workspaces.'),
+            text: str('What to say. Markdown works.'),
+          },
+          ['person_id', 'text'],
+        ),
+        run: async (seat, args) => {
+          const said = required(args, 'text');
+          let dm;
+          try {
+            dm = await new OutsideAgent(this.store, seat).openDm({
+              userId: required(args, 'person_id'),
+            });
+          } catch (error) {
+            if (error instanceof AccessError)
+              throw new ToolError('You can message people you share a workspace with.');
+            throw error;
+          }
+          const message = await this.store.postMessage(
+            seat.id,
+            { conversationId: dm.id, text: said },
             { runtime: 'outside' },
           );
           return await this.messageSummary(message);

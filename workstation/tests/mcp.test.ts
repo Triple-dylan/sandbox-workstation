@@ -334,6 +334,52 @@ test('mcp: edit tools change pages only once its owner gives edit access', async
   assert.equal((await store.resource(secret.id))!.body, 'secret');
 });
 
+test('mcp: a seat reads and answers its direct messages, and starts one', async () => {
+  const { store, seats, dylan, maya, launch, elsewhere, seat, call } = await setup();
+  const dm = await store.openDm(maya.id, seat.agent.id);
+  await store.postMessage(maya.id, { conversationId: dm.id, text: 'Can you check the plan?' });
+
+  const inbox = await call('inbox');
+  assert.ok(
+    inbox.data.some((m: any) => m.text === 'Can you check the plan?'),
+    'a direct message is to it, tagged or not',
+  );
+  const chats = (await call('list_chats')).data;
+  assert.equal(chats.find((c: any) => c.id === dm.id)?.with, 'Maya');
+  assert.equal(
+    (await call('list_chats', { workspace_id: launch.id })).data.some((c: any) => c.id === dm.id),
+    false,
+  );
+  assert.equal((await call('read_chat', { chat_id: dm.id })).isError, false);
+  await call('post_message', { chat_id: dm.id, text: 'On it.' });
+  assert.equal((await store.messages(dm.id)).at(-1)!.text, 'On it.');
+
+  // It starts one with someone it works with, and nobody else.
+  const sent = await call('message_person', { person_id: dylan.id, text: 'Plan checked.' });
+  assert.equal(sent.isError, false);
+  const toDylan = await store.openDm(dylan.id, seat.agent.id);
+  assert.equal(sent.data.chatId, toDylan.id);
+  assert.equal((await store.messages(toDylan.id)).at(-1)!.authorId, seat.agent.id);
+  const stranger = await store.createHuman('Stranger');
+  await store.addMember(maya.id, elsewhere.id, stranger.id);
+  assert.equal(
+    (await call('message_person', { person_id: stranger.id, text: 'hi' })).isError,
+    true,
+  );
+
+  // A DM between two people stays out of reach.
+  const between = await store.openDm(maya.id, dylan.id);
+  assert.equal((await call('read_chat', { chat_id: between.id })).isError, true);
+
+  // Out of the workspace, its DMs with the people there close.
+  await seats.leave(dylan.id, seat.agent.id, launch.id);
+  assert.equal((await call('read_chat', { chat_id: dm.id })).isError, true);
+  assert.equal(
+    (await call('list_chats')).data.some((c: any) => c.kind === 'dm'),
+    false,
+  );
+});
+
 test('mcp: a seat at work shows on the page it says, and stops when done', async () => {
   const { store, maya, launch, seat, call } = await setup();
   const plan = await store.createResource(maya.id, {
