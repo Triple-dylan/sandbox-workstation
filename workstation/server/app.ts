@@ -31,7 +31,14 @@ import type { Provider } from './connectors/providers.ts';
 import type { AgentRuntime } from './agents/runtime.ts';
 import type { Embedder } from './agents/embed.ts';
 import { agentLimits, selectEmbedder, selectRuntime } from './env.ts';
-import { backupHealth, backupNow, backupOptions, listBackups, POSTGRES_BACKUPS } from './backup.ts';
+import {
+  backupHealth,
+  backupOptions,
+  listBackups,
+  POSTGRES_BACKUPS,
+  postgresBackupOptions,
+  takeBackup,
+} from './backup.ts';
 import { handOverProject } from './handover.ts';
 import { CANVAS_KINDS, PAGE_KINDS } from '../shared/types.ts';
 import { readRange, readSheet } from '../shared/sheet.ts';
@@ -147,10 +154,13 @@ export async function createApp(options: AppOptions) {
     return !!email && creators.some((c) => (c.startsWith('@') ? email.endsWith(c) : email === c));
   };
   // Who may download the whole database: the people who run this copy, by email. Unset, nobody.
-  // Nightly copies of a SQLite file. Postgres is backed up by its host, not by the app.
+  // Nightly copies of the database (server/backup.ts); on Postgres, only where a folder is set.
   const onPostgres = isPostgresUrl(options.database);
-  const backups = onPostgres ? null : backupOptions(options.database, env);
-  const backupsOff = onPostgres ? POSTGRES_BACKUPS.note : 'Backups are off on this server.';
+  const backups = onPostgres ? postgresBackupOptions(env) : backupOptions(options.database, env);
+  const backupSource = () => (onPostgres ? store.sql : options.database);
+  // On Postgres with no folder named (and backups not turned off), say how to have them.
+  const noBackupFolder = onPostgres && !backups && env.BACKUPS?.trim().toLowerCase() !== 'off';
+  const backupsOff = noBackupFolder ? POSTGRES_BACKUPS.note : 'Backups are off on this server.';
   const backupOwners = (env.BACKUP_OWNERS ?? '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
@@ -379,7 +389,7 @@ export async function createApp(options: AppOptions) {
       if (!(await mayDownloadBackup(me.id)))
         throw new AccessError('Only the people who run this server can download its backups.');
       // The newest nightly copy; if there is none yet, one is taken now.
-      const newest = listBackups(backups.dir)[0] ?? backupNow(options.database, backups);
+      const newest = listBackups(backups.dir)[0] ?? (await takeBackup(backupSource(), backups));
       res.writeHead(200, {
         'content-type': 'application/vnd.sqlite3',
         'content-length': newest.bytes,
@@ -414,7 +424,7 @@ export async function createApp(options: AppOptions) {
       const fresh =
         recent && Date.now() - Date.parse(recent.takenAt) < 60_000
           ? recent
-          : backupNow(options.database, backups);
+          : await takeBackup(backupSource(), backups);
       return send(res, 200, { name: fresh.name, takenAt: fresh.takenAt, bytes: fresh.bytes });
     }
     if (path === '/api/snapshot' && method === 'GET')
@@ -1016,7 +1026,7 @@ export async function createApp(options: AppOptions) {
           ok,
           version: store.version,
           ...storageFor(options.database),
-          ...(onPostgres ? { backups: POSTGRES_BACKUPS } : backupHealth(backups)),
+          ...(noBackupFolder ? { backups: POSTGRES_BACKUPS } : backupHealth(backups)),
         };
         return send(
           res,

@@ -2,7 +2,7 @@ import { networkInterfaces } from 'node:os';
 import { loadEnv } from './env.ts';
 import { createApp } from './app.ts';
 import { storageFor, storageWarning } from './storage.ts';
-import { backupOptions, scheduleBackups } from './backup.ts';
+import { backupOptions, postgresBackupOptions, scheduleBackups } from './backup.ts';
 import { applyPendingRestore } from './restore.ts';
 import { databaseTarget, describeDatabase } from './database.ts';
 import { isPostgresUrl } from './sql/index.ts';
@@ -19,8 +19,11 @@ const app = await createApp({
   database,
   staticDir: process.env.STATIC === 'off' ? null : undefined,
 });
-// Nightly copies of a SQLite file beside it (see server/backup.ts); Postgres is backed up by its host.
-const backups = scheduleBackups(database, onPostgres ? null : backupOptions(database, process.env));
+// Nightly copies of the database (see server/backup.ts): a SQLite file's go beside it, and
+// Postgres's go into BACKUP_DIR or beside WORKSTATION_DB (the volume, in the Docker image).
+const backups = onPostgres
+  ? scheduleBackups(app.store.sql, postgresBackupOptions(process.env))
+  : scheduleBackups(database, backupOptions(database, process.env));
 
 app.server.listen(port, host, () => {
   const address = app.server.address();

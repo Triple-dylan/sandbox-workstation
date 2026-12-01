@@ -102,3 +102,84 @@ export async function copySqliteToPostgres(from: SqliteDatabase, to: Sql): Promi
   });
   return report;
 }
+
+/**
+ * Copies every row of a Postgres database into a SQLite one whose schema is already made
+ * (`openDb`): the reverse of `copySqliteToPostgres`, for nightly backups. It reads one snapshot
+ * of Postgres, so the copy is consistent while the app keeps writing. Rows go in Postgres's
+ * `rowid` order, and search vectors go back to the bytes SQLite keeps, so the file is the same as
+ * a SQLite server's own backup and `npm run db:copy` puts it back into an empty Postgres.
+ */
+export async function copyPostgresToSqlite(from: Sql, to: SqliteDatabase): Promise<CopyReport> {
+  if (from.dialect !== 'postgres') throw new Error('The copy comes from Postgres');
+  const tables = (
+    to.prepare(`select name from sqlite_master where type = 'table' order by name`).all() as {
+      name: string;
+    }[]
+  )
+    .map((t) => t.name)
+    .filter((name) => !name.startsWith('sqlite_'));
+  const report: CopyReport = { copied: {}, skippedVectors: 0 };
+  await from.transaction(async (tx) => {
+    // One snapshot for every table, and nothing written.
+    await tx.exec('set transaction isolation level repeatable read, read only');
+    to.exec('begin');
+    try {
+      for (const table of tables) {
+        const source = new Set(
+          (
+            await tx.all(
+              `select column_name from information_schema.columns where table_schema = current_schema() and table_name = ?`,
+              table,
+            )
+          ).map((r) => String(r.column_name)),
+        );
+        if (!source.size)
+          throw new Error(`Postgres has no ${table} table; update the schema first`);
+        const columns = (
+          to.prepare(`select name from pragma_table_info(?)`).all(table) as { name: string }[]
+        )
+          .map((c) => c.name)
+          .filter((c) => source.has(c));
+        const embedding = table === 'passage_vectors' && source.has('embedding');
+        const picked = [
+          ...columns,
+          ...(embedding ? ['cast(embedding as text) as embedding_text'] : []),
+          'rowid as copy_rowid',
+        ];
+        const insert = to.prepare(
+          `insert into ${table} (${columns.join(', ')}) values (${columns.map(() => '?').join(', ')})`,
+        );
+        let copied = 0;
+        let after = -1;
+        for (;;) {
+          const rows = await tx.all(
+            `select ${picked.join(', ')} from ${table} where rowid > ? order by rowid limit ?`,
+            after,
+            BATCH,
+          );
+          for (const row of rows) {
+            if (embedding && row.embedding_text != null)
+              row.vector = new Uint8Array(
+                new Float32Array(JSON.parse(String(row.embedding_text)) as number[]).buffer,
+              );
+            if (embedding && row.vector == null) {
+              report.skippedVectors++;
+              continue;
+            }
+            insert.run(...columns.map((c) => row[c] ?? null));
+            copied++;
+          }
+          if (rows.length < BATCH) break;
+          after = Number(rows[rows.length - 1].copy_rowid);
+        }
+        report.copied[table] = copied;
+      }
+      to.exec('commit');
+    } catch (error) {
+      to.exec('rollback');
+      throw error;
+    }
+  });
+  return report;
+}

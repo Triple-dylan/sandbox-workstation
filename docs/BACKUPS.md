@@ -8,6 +8,16 @@ The copies sit on the same disk as the database. They protect against bad writes
 
 To check they are running, open `https://<your address>/healthz`: `backups.newest` is when the last copy was taken, `backups.ageHours` how long ago, and `backups.stale` is true when there is none or the newest is over 26 hours old.
 
+## On Postgres
+
+With `DATABASE_URL` set, the same nightly copies are taken from Postgres: every row, read from one snapshot while the app keeps running, written as the same kind of SQLite file into `BACKUP_DIR`, or into `backups/` beside `WORKSTATION_DB` (the Docker image sets it to `/data/workstation.db`, so on Railway they land in `/data/backups/` on the volume). With neither set, Postgres gets no copies and `/healthz` says so. Settings, **Back up now**, **Download** and `/healthz` work the same as on SQLite.
+
+`npm run restore` is for the SQLite file only. To put a copy back into Postgres, load it into an **empty** database (`db:copy` refuses one that has rows) and point the server at it:
+
+1. Make an empty database. On Railway, the least costly way is a second database in the same Postgres service (from a shell on it: `createdb restored`), which costs nothing extra; a new Postgres service is billed.
+2. From a shell on the app service: `npm run db:copy -- /data/backups/<name>.db "<that database's URL>"`. It brings the schema up to date and copies everything in one transaction, printing rows per table.
+3. Set the app's `DATABASE_URL` to that database's URL. Railway redeploys onto it. The old database is untouched, so going back is setting `DATABASE_URL` back.
+
 ## Getting a copy off the server
 
 Sign in with an email listed in `BACKUP_OWNERS` and open **Settings**. Its **Backups** row shows when the newest copy was taken, with **Back up now** and **Download** beside it. Nobody else sees that row. The download is also at `https://<your address>/api/backup`.
