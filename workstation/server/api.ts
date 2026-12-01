@@ -4,6 +4,8 @@ import type { Seats } from './seats.ts';
 import type { Webhooks } from './webhooks.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
 import { changes } from './changes.ts';
+import { suggestChange, suggestionPlace } from './suggest.ts';
+import { colName } from '../shared/formula.ts';
 import { isPage } from '../shared/types.ts';
 import type { Conversation, Id, Message, Resource, User } from '../shared/types.ts';
 
@@ -19,6 +21,8 @@ import type { Conversation, Id, Message, Resource, User } from '../shared/types.
  */
 
 const PAGE_LIMIT = 100;
+const NO_EDIT_ACCESS =
+  "This agent can only suggest changes: its owner hasn't given it edit access on its page in Sandbox.";
 const COLUMNS = 'id, conversation_id, author_id, text, reply_to, addressed_to, created_at';
 type MessageRow = {
   id: Id;
@@ -69,9 +73,15 @@ export type MessageInfo = {
 export class OutsideAgent {
   private store: Store;
   readonly agent: User;
-  constructor(store: Store, agent: User) {
+  /**
+   * Whether its edits land at once. Off, the default, they become suggestions a person accepts;
+   * its owner turns this on for it on its page (Seats.directEdits).
+   */
+  readonly direct: boolean;
+  constructor(store: Store, agent: User, options: { direct?: boolean } = {}) {
     this.store = store;
     this.agent = agent;
+    this.direct = options.direct === true;
   }
 
   private async rows<T>(sql: string, ...args: (string | number)[]) {
@@ -372,19 +382,35 @@ export class OutsideAgent {
     ]);
     return info;
   }
-  /** A new doc in a workspace: shared with the space unless asked to keep it private to itself. */
+  /**
+   * A new doc in a workspace: shared with the space unless asked to keep it private to itself.
+   * Without edit access a shared one is suggested in the workspace's main chat instead; a private
+   * one, which only it can see, is made either way.
+   */
   async createDoc(spaceId: Id, input: { title?: unknown; body?: unknown; visibility?: unknown }) {
     await this.space(spaceId);
+    const title = typeof input.title === 'string' ? input.title : '';
+    const body = typeof input.body === 'string' ? input.body : '';
+    const visibility = input.visibility === 'private' ? 'private' : 'space';
+    if (!this.direct && visibility === 'space')
+      return this.suggest(null, spaceId, {
+        kind: 'create-doc',
+        title: title.trim().slice(0, 120) || 'Untitled',
+        body: body.slice(0, 50_000),
+      });
     const page = await this.store.createResource(this.agent.id, {
       spaceId,
       kind: 'doc',
-      title: typeof input.title === 'string' ? input.title : '',
-      body: typeof input.body === 'string' ? input.body : '',
-      visibility: input.visibility === 'private' ? 'private' : 'space',
+      title,
+      body,
+      visibility,
     });
     return this.page(page.id);
   }
-  /** Renames a page, or replaces a doc's Markdown. People editing it see the new text at once. */
+  /**
+   * Renames a page, or replaces a doc's Markdown. People editing it see the new text at once.
+   * Without edit access new text is suggested in the page's discussion, and renaming is refused.
+   */
   async editPage(pageId: Id, input: { title?: unknown; body?: unknown }) {
     const page = await this.writablePage(pageId);
     const body = typeof input.body === 'string' ? input.body : undefined;
@@ -392,27 +418,86 @@ export class OutsideAgent {
       throw new InputError('Only a doc takes new text here; change a sheet with its cells.');
     const title = typeof input.title === 'string' ? input.title : undefined;
     if (title === undefined && body === undefined) throw new InputError('Nothing to change.');
+    if (!this.mayEdit(page)) {
+      if (title !== undefined && title !== page.title)
+        throw new AccessError(NO_EDIT_ACCESS + ' Renaming needs it; send only body to suggest.');
+      if (body === undefined || body === page.body) throw new InputError('Nothing to change.');
+      if (!page.body)
+        throw new AccessError(
+          NO_EDIT_ACCESS + ' This page is empty, so there is nothing to suggest a change to.',
+        );
+      return this.suggest(page, page.spaceId, {
+        kind: 'edit-doc',
+        title: page.body,
+        body,
+        resourceId: page.id,
+      });
+    }
     await this.store.updateResource(this.agent.id, page.id, {
       ...(title !== undefined ? { title } : {}),
       ...(body !== undefined ? { body } : {}),
     });
     return this.page(page.id);
   }
-  /** Sets cells on a sheet, counted from 0. A linked sheet passes them on as a person's edits do. */
+  /**
+   * Sets cells on a sheet, counted from 0. A linked sheet passes them on as a person's edits do.
+   * Without edit access they are suggested in the sheet's discussion.
+   */
   async setCells(pageId: Id, input: { edits?: unknown }) {
     const page = await this.writablePage(pageId);
     if (page.kind !== 'sheet') throw new InputError('Cells are only on sheets.');
     if (!Array.isArray(input.edits)) throw new InputError('Send edits: [{ row, col, value }].');
-    await this.store.setCells(
-      this.agent.id,
-      page.id,
-      input.edits.map((e: any) => ({
-        row: Number(e?.row),
-        col: Number(e?.col),
-        value: String(e?.value ?? ''),
-      })),
-    );
+    const edits = input.edits.map((e: any) => ({
+      row: Number(e?.row),
+      col: Number(e?.col),
+      value: String(e?.value ?? ''),
+    }));
+    if (!this.mayEdit(page)) {
+      if (
+        !edits.length ||
+        edits.some((e) => !(e.row >= 0 && e.col >= 0 && Number.isInteger(e.row + e.col)))
+      )
+        throw new InputError('Send edits: [{ row, col, value }], counted from 0.');
+      if (edits.some((e) => /[\r\n]/.test(e.value)))
+        throw new InputError('A suggested cell value has to fit on one line.');
+      return this.suggest(page, page.spaceId, {
+        kind: 'edit-cells',
+        title: page.title,
+        body: edits.map((e) => `${colName(e.col)}${e.row + 1} = ${e.value}`).join('\n'),
+        resourceId: page.id,
+      });
+    }
+    await this.store.setCells(this.agent.id, page.id, edits);
     return this.page(page.id);
+  }
+  /** Whether a change to this page lands at once: with edit access, or on its own private page. */
+  private mayEdit(page: Resource) {
+    return this.direct || (page.visibility === 'private' && page.ownerId === this.agent.id);
+  }
+  private async suggest(
+    page: Resource | null,
+    spaceId: Id,
+    proposal: Parameters<typeof suggestChange>[2]['proposal'],
+  ) {
+    const conversation = await suggestionPlace(this.store, this.agent, page, spaceId);
+    if (!conversation) throw new InputError('This workspace has no chat to suggest it in.');
+    return suggestChange(this.store, this.agent, {
+      spaceId,
+      conversation,
+      proposal,
+      note: '',
+    });
+  }
+  /** Whether a suggestion it made was accepted, declined or is still waiting. */
+  async suggestion(suggestionId: Id) {
+    const approval = await this.store.approval(suggestionId);
+    if (!approval || approval.agentId !== this.agent.id) throw new AccessError('Not available.');
+    return {
+      suggestionId: approval.id,
+      status: approval.status === 'pending' ? 'waiting' : approval.status,
+      decidedBy: who(approval.decidedBy ? await this.store.user(approval.decidedBy) : null),
+      pageId: approval.resultResourceId ?? approval.proposal.resourceId ?? null,
+    };
   }
   private async writablePage(pageId: Id) {
     const page = await this.readablePage(pageId);
@@ -524,18 +609,24 @@ export async function outsideApi(
 ): Promise<{ status: number; data: unknown }> {
   const agent = await seats.agentForToken(bearer(request.authorization));
   if (!agent) return { status: 401, data: { error: 'Use a live agent seat token.' } };
-  const outside = new OutsideAgent(store, agent);
+  const outside = new OutsideAgent(store, agent, { direct: await seats.directEdits(agent.id) });
   const { method, query } = request;
   const [, , version, a, b, c] = request.path.split('/');
   if (version !== 'v1') return { status: 404, data: { error: 'Not found.' } };
   const options = { since: query.get('since') ?? undefined, limit: Number(query.get('limit')) };
-  const ok = async (data: unknown) => ({ status: 200, data: await data });
+  // A change made as a suggestion answers 202: accepted for a person to decide.
+  const ok = async (pending: unknown) => {
+    const data = await pending;
+    const suggested = !!data && typeof data === 'object' && 'suggested' in data;
+    return { status: suggested ? 202 : 200, data };
+  };
   if (method === 'GET') {
     if (a === 'me' && !b) return ok(outside.me());
     if (a === 'spaces' && !b) return ok(outside.spaces());
     if (a === 'spaces' && b && c === 'pages') return ok(outside.pages(b));
     if (a === 'spaces' && b && c === 'chats') return ok(outside.chats(b));
     if (a === 'pages' && b && !c) return ok(outside.page(b));
+    if (a === 'suggestions' && b && !c) return ok(outside.suggestion(b));
     if (a === 'chats' && b && c === 'messages') return ok(outside.messages(b, options));
     if (a === 'inbox' && !b) return ok(outside.inbox(options));
     if (a === 'dms' && !b) return ok(outside.dms());

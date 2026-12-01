@@ -32,6 +32,11 @@ export type Seat = {
   spaceIds: Id[];
   /** Live tokens; the token itself was shown once, when made, and is never stored. */
   tokens: SeatToken[];
+  /**
+   * Whether it changes pages itself. Off (the default), its edits are suggestions a person
+   * accepts; its owner turns this on for it on its page.
+   */
+  directEdits: boolean;
 };
 
 type Row = Record<string, any>;
@@ -175,7 +180,29 @@ export class Seats {
       agent: (await this.store.user(agentId))!,
       spaceIds: await this.spacesOf(agentId),
       tokens: tokens.map(toToken),
+      directEdits: await this.directEdits(agentId),
     };
+  }
+
+  /** Whether the seat edits pages itself rather than suggesting. Off until its owner turns it on. */
+  async directEdits(agentId: Id) {
+    const row = await this.get('select direct from seat_edit_access where agent_id = ?', agentId);
+    return !!row && Number(row.direct) === 1;
+  }
+  /** Its owner turns its edit access on or off. */
+  async setDirectEdits(actorId: Id, agentId: Id, on: boolean) {
+    await this.owned(actorId, agentId);
+    await this.store.sql.run(
+      `insert into seat_edit_access (agent_id, direct, set_by, set_at) values (?, ?, ?, ?)
+       on conflict (agent_id) do update set
+       direct = excluded.direct, set_by = excluded.set_by, set_at = excluded.set_at`,
+      agentId,
+      on ? 1 : 0,
+      actorId,
+      now(),
+    );
+    this.store.changed();
+    return this.seat(agentId);
   }
   spacesOf(agentId: Id) {
     return this.store.workspacesOf(agentId);
@@ -461,6 +488,8 @@ export async function seatsApi(
   }
   if (agentId && part === 'retire' && method === 'POST') return seats.retire(me.id, agentId);
   if (agentId && part === 'activity' && method === 'GET') return seats.activity(me.id, agentId);
+  if (agentId && part === 'edits' && method === 'POST')
+    return seats.setDirectEdits(me.id, agentId, input.direct === true);
   if (agentId && part === 'check' && method === 'POST')
     return seats.check(me.id, agentId, typeof input.token === 'string' ? input.token : undefined);
   return undefined;

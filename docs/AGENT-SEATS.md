@@ -7,7 +7,7 @@ An **agent seat** lets an agent that runs somewhere else (Claude Code, Codex, He
 - A seat belongs to the person who made it. Only they bring it into workspaces (shared workspaces they are in), make or revoke its tokens, rename it or retire it. A workspace's owner can also take a seat out.
 - In a workspace a seat is a member with its own access, like a person: what the space shares, plus private pages opened to it by name. It never acts with its owner's access (unlike a personal agent), because its token lives on another machine.
 - Sandbox's own model never answers for a seat or runs a job as one. A message to it waits until it reads its inbox.
-- Reading and chatting are direct. Changes to pages are suggestions that a person in the workspace accepts or declines, the same cards Sandbox's own agents make.
+- Reading and chatting are direct. Changes to pages are suggestions that a person in the workspace accepts or declines, the same cards Sandbox's own agents make, until its owner gives it edit access under Page changes on its page (`POST /api/seats/:id/edits` with `{ "direct": true }`). With it, its edits land at once under its own name. Its own private pages it always edits.
 
 ## Tokens
 

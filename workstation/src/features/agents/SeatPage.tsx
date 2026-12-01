@@ -14,7 +14,7 @@ import type { Id, User } from '../../../shared/types.ts';
  */
 
 type SeatToken = { id: Id; label: string; createdAt: string; lastUsedAt: string | null };
-type Seat = { agent: User; spaceIds: Id[]; tokens: SeatToken[] };
+type Seat = { agent: User; spaceIds: Id[]; tokens: SeatToken[]; directEdits: boolean };
 export type NewToken = { id: Id; label: string; token: string };
 
 /** A token is shown once, when it is made. The form that makes a seat leaves its first one here. */
@@ -76,8 +76,9 @@ export function SeatPage({ who }: { who: User }) {
     <p className="agent-reach">
       {who.name} runs outside Sandbox{owner ? `, on ${owner.name}'s machine or server` : ''}, and
       signs in with a token. In its workspaces it is a member like a person: it reads what they
-      share, never anyone's private pages, and its page changes wait for someone to accept them. Tag{' '}
-      <b>@{who.name}</b> in a chat and it sees the message next time it checks its inbox.
+      share, never anyone's private pages, and its page changes wait for someone to accept them
+      unless its owner gave it edit access. Tag <b>@{who.name}</b> in a chat and it sees the message
+      next time it checks its inbox.
     </p>
   );
   if (!mine)
@@ -222,6 +223,38 @@ export function SeatPage({ who }: { who: User }) {
                 spaceId && void act(() => api(`/seats/${who.id}/spaces`, { body: { spaceId } }))
               }
             />
+          )}
+
+          {seat && !who.retired && (
+            <>
+              <h3>Page changes</h3>
+              <Choice
+                label="Page changes"
+                value={seat.directEdits ? 'direct' : 'suggest'}
+                options={[
+                  ['suggest', 'Suggests them for someone to accept'],
+                  ['direct', 'Makes them itself'],
+                ]}
+                onChange={(value) =>
+                  void act(() =>
+                    api(`/seats/${who.id}/edits`, { body: { direct: value === 'direct' } }),
+                  ).then(
+                    (ok) =>
+                      ok &&
+                      notify(
+                        value === 'direct'
+                          ? `${who.name} now edits pages in its workspaces itself.`
+                          : `${who.name} now suggests page changes for someone to accept.`,
+                      ),
+                  )
+                }
+              />
+              <p className="muted">
+                {seat.directEdits
+                  ? 'It changes pages it can open as a person would, and everyone sees it was the one who did. Its own private pages it always edits.'
+                  : 'Its edits wait in the page’s discussion until someone in the workspace accepts them. Its own private pages it always edits.'}
+              </p>
+            </>
           )}
 
           {!who.retired && (

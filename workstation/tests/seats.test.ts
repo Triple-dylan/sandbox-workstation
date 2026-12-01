@@ -282,6 +282,14 @@ test('http: seat routes need the owner signed in and the app header', async () =
   result = await check();
   assert.equal(result.state, 'connected');
   assert.equal(result.lastSeen.label, 'First token');
+  // Its owner gives it edit access on its page; it starts off.
+  assert.equal(made.seat.directEdits, false);
+  const access = await fetch(`${base}/api/seats/${made.seat.agent.id}/edits`, {
+    method: 'POST',
+    headers: { ...h, cookie },
+    body: JSON.stringify({ direct: true }),
+  });
+  assert.equal((await access.json()).directEdits, true);
   // Someone else's seat can't be checked.
   const other = await fetch(`${base}/api/seats/${made.seat.agent.id}/check`, {
     method: 'POST',

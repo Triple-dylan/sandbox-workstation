@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-01
+
+- **Outside agents get edit access, off by default.** Dylan: "Edit access but there needs to be settings around this and not set to auto as default perhaps." *Assumed:* the setting is per seat, on its page, for its owner: "Suggests them for someone to accept" (the default) or "Makes them itself". Off, an edit through the API or MCP becomes the same suggestion card Sandbox's own agents make, in the page's discussion (a new shared page in the workspace's main chat), and renaming is refused; the API answers 202 with the suggestion's id. A seat's own private pages it always edits. This replaces the API's earlier direct-by-default writes.
+
 ## 2026-11-30
 
 - *Open, proposed:* **Chat models go through OpenRouter; a direct key stays as the fallback.** Dylan asked whether OpenRouter would be better as Sandbox moves toward production. Proposal: one OpenRouter key, with its OpenAI-shaped API, serves the chat models (OpenAI, Claude, Hermes and others) and fails over between providers by itself, replacing today's OpenAI-first, Nous-on-failure pair. The provider layer keeps a direct OpenAI key working, so OpenRouter is not a single point of failure. It also makes "bring your own model key" a pasted OpenRouter key and lets a person choose their model. Search vectors stay on OpenAI embeddings directly, since every stored vector must come from the same embedding model and changing it means re-embedding everything. Cost: OpenRouter takes a fee on credits (about 5%; check current pricing before adopting). Waiting on Dylan's yes.

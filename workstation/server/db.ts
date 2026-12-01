@@ -139,6 +139,9 @@ create index if not exists seat_activity_agent on seat_activity (agent_id, id);
 create table if not exists seat_ask_limits (
   agent_id text primary key, tokens_per_day integer not null, set_by text not null, set_at text not null
 );
+create table if not exists seat_edit_access (
+  agent_id text primary key, direct integer not null, set_by text not null, set_at text not null
+);
 create table if not exists seat_asks (
   message_id text primary key, seat_id text not null, agent_id text not null,
   conversation_id text not null, thread_id text not null, created_at text not null, answer_id text
