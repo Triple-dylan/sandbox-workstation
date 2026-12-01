@@ -380,6 +380,54 @@ test('mcp: a seat reads and answers its direct messages, and starts one', async 
   );
 });
 
+test('mcp: a seat catches up on what changed from a cursor, once each, and only what it can see', async () => {
+  const { store, maya, launch, elsewhere, call } = await setup();
+  const start = (await call('changes')).data;
+  assert.deepEqual(start.changes, [], 'with no cursor it starts now');
+  assert.ok(start.cursor);
+
+  const general = (await store.allConversations()).find(
+    (c) => c.kind === 'channel' && c.spaceId === launch.id,
+  )!;
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'Morning' });
+  const plan = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    title: 'Plan',
+    body: 'v1',
+  });
+  await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    title: 'Diary',
+    body: 'mine',
+    visibility: 'private',
+  });
+  await store.createResource(maya.id, {
+    spaceId: elsewhere.id,
+    kind: 'doc',
+    title: 'Other',
+    body: '',
+  });
+
+  const next = (await call('changes', { cursor: start.cursor })).data;
+  const seen = next.changes.map((c: any) =>
+    c.type === 'message.created' ? c.message.text : c.page.title,
+  );
+  assert.ok(seen.includes('Morning'));
+  assert.ok(seen.includes('Plan'));
+  assert.equal(seen.includes('Diary'), false, 'never a private page');
+  assert.equal(seen.includes('Other'), false, 'never a workspace it is not in');
+  assert.equal(next.changes.find((c: any) => c.page?.id === plan.id).page.body, undefined);
+
+  // The workspace's own agent may still be writing its About page; nothing already seen comes back.
+  const key = (c: any) => c.message?.id ?? `${c.page.id}@${c.page.updatedAt}`;
+  const before = new Set(next.changes.map(key));
+  const again = (await call('changes', { cursor: next.cursor })).data;
+  assert.equal(again.changes.filter((c: any) => before.has(key(c))).length, 0, 'nothing twice');
+  assert.equal((await call('changes', { cursor: 'nonsense' })).isError, true);
+});
+
 test('mcp: a seat at work shows on the page it says, and stops when done', async () => {
   const { store, maya, launch, seat, call } = await setup();
   const plan = await store.createResource(maya.id, {

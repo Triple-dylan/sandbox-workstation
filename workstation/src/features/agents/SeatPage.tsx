@@ -307,6 +307,7 @@ const DID: Record<string, string> = {
   list_chats: 'Listed chats',
   read_chat: 'Read',
   inbox: 'Checked its inbox',
+  changes: 'Caught up on what changed',
   post_message: 'Posted in',
   message_person: 'Sent a direct message',
   suggest_edit: 'Suggested an edit to',
