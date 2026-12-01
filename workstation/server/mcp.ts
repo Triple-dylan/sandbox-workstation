@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AccessError, InputError, type Store } from './store.ts';
 import type { Seats } from './seats.ts';
 import { OAuth } from './oauth.ts';
+import { suggestChange, suggestionPlace } from './suggest.ts';
 import { cellEdits, colName, evaluate } from '../shared/formula.ts';
 import { readSheet, toTsv } from '../shared/sheet.ts';
 import {
@@ -275,10 +276,6 @@ export class Mcp {
       throw new ToolError('Unknown chat. Use list_chats.');
     return c;
   }
-  private async general(spaceId: Id) {
-    const id = await this.store.generalChannel(spaceId);
-    return id ? await this.store.conversation(id) : null;
-  }
   private async name(userId: Id) {
     return (await this.store.user(userId))?.name ?? 'Someone';
   }
@@ -343,45 +340,8 @@ export class Mcp {
   }
 
   /** A suggestion from the seat: a person in the workspace accepts or declines it where it lands. */
-  private async suggest(
-    seat: User,
-    input: {
-      spaceId: Id;
-      conversation: Conversation;
-      proposal: {
-        kind: 'create-doc' | 'edit-doc' | 'edit-cells';
-        title: string;
-        body: string;
-        resourceId?: Id;
-      };
-      note: string;
-    },
-  ) {
-    const job = await this.store.createJob({
-      agentId: seat.id,
-      spaceId: input.spaceId,
-      conversationId: input.conversation.id,
-      kind: 'instruction',
-      request: input.note || `Suggested by ${seat.name}`,
-      targetResourceId: input.proposal.resourceId ?? null,
-      runtime: 'outside',
-    });
-    const approval = await this.store.createApproval(job, input.proposal);
-    await this.store.setJob(job.id, 'awaiting_approval');
-    const message = await this.store.postMessage(
-      seat.id,
-      {
-        conversationId: input.conversation.id,
-        text: input.note || 'I drafted a suggestion for review.',
-      },
-      { jobId: job.id, approvalId: approval.id, runtime: 'outside' },
-    );
-    return {
-      suggestionId: approval.id,
-      status: 'waiting for a person to accept',
-      chatId: input.conversation.id,
-      messageId: message.id,
-    };
+  private suggest(seat: User, input: Parameters<typeof suggestChange>[2]) {
+    return suggestChange(this.store, seat, input);
   }
   private async whereToSuggest(seat: User, page: Resource | null, spaceId: Id, chatId: unknown) {
     if (typeof chatId === 'string' && chatId) {
@@ -389,9 +349,7 @@ export class Mcp {
       if (c.spaceId !== spaceId) throw new ToolError('That chat is in another workspace.');
       return c;
     }
-    const c = page
-      ? await this.store.openDiscussion(seat.id, page.id)
-      : await this.general(spaceId);
+    const c = await suggestionPlace(this.store, seat, page, spaceId);
     if (!c) throw new ToolError('Name a chat_id to put the suggestion in.');
     return c;
   }

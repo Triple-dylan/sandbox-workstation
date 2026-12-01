@@ -70,8 +70,68 @@ test('api writes: it speaks in chats as itself, never in ones it cannot read', a
   assert.equal((await call('POST', `/chats/${hidden.id}/messages`, { text: 'hi' })).status, 403);
 });
 
-test('api writes: it makes and edits docs and sheets where it is a member', async () => {
-  const { store, maya, launch, other, seat, snap, call } = await setup();
+test('api writes: without edit access its changes are suggestions a person accepts', async () => {
+  const { app, store, maya, launch, seat, general, call } = await setup();
+  assert.equal(
+    (await app.seats.seat(seat.agent.id)).directEdits,
+    false,
+    'off until its owner says',
+  );
+  const plan = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    title: 'Plan',
+    body: 'Ship Friday',
+  });
+  const edit = await call('PATCH', `/pages/${plan.id}`, { body: 'Ship Monday' });
+  assert.equal(edit.status, 202);
+  assert.equal(edit.body.suggested, true);
+  assert.equal((await store.resource(plan.id))!.body, 'Ship Friday', 'nothing changes yet');
+  // It waits in the page's discussion, where Maya accepts it like any agent's suggestion.
+  assert.equal(edit.body.chatId, (await store.openDiscussion(maya.id, plan.id)).id);
+  assert.equal(
+    (await call('GET', `/suggestions/${edit.body.suggestionId}`)).body.status,
+    'waiting',
+  );
+  await store.decideApproval(maya.id, edit.body.suggestionId, 'approved');
+  assert.equal((await store.resource(plan.id))!.body, 'Ship Monday');
+  const status = (await call('GET', `/suggestions/${edit.body.suggestionId}`)).body;
+  assert.equal(status.status, 'approved');
+  assert.equal(status.decidedBy.name, 'Maya');
+  assert.equal((await call('PATCH', `/pages/${plan.id}`, { title: 'Renamed' })).status, 403);
+
+  const sheet = await store.createResource(maya.id, {
+    spaceId: launch.id,
+    kind: 'sheet',
+    body: JSON.stringify({ rows: [['Item', 'Cost']] }),
+  });
+  const cells = await call('POST', `/pages/${sheet.id}/cells`, {
+    edits: [{ row: 1, col: 1, value: '12' }],
+  });
+  assert.equal(cells.status, 202);
+  await store.decideApproval(maya.id, cells.body.suggestionId, 'approved');
+  assert.equal(JSON.parse((await store.resource(sheet.id))!.body).rows[1][1], '12');
+
+  // A shared page is suggested in the workspace's main chat; its own private page is just made.
+  const page = await call('POST', `/spaces/${launch.id}/pages`, { title: 'Notes', body: 'Hi' });
+  assert.equal(page.status, 202);
+  assert.equal(page.body.chatId, general.id);
+  const mine = await call('POST', `/spaces/${launch.id}/pages`, {
+    title: 'Scratch',
+    body: 'a',
+    visibility: 'private',
+  });
+  assert.equal(mine.status, 200);
+  assert.equal((await call('PATCH', `/pages/${mine.body.id}`, { body: 'b' })).status, 200);
+  assert.equal((await store.resource(mine.body.id))!.body, 'b');
+  // Nobody else reads its suggestions.
+  assert.equal((await call('GET', `/suggestions/nope`)).status, 403);
+});
+
+test('api writes: with edit access it makes and edits docs and sheets where it is a member', async () => {
+  const { app, store, dylan, maya, launch, other, seat, snap, call } = await setup();
+  await app.seats.setDirectEdits(dylan.id, seat.agent.id, true);
+  await assert.rejects(app.seats.setDirectEdits(maya.id, seat.agent.id, false), /Not available/);
   const made = await call('POST', `/spaces/${launch.id}/pages`, {
     title: 'Release notes',
     body: '# Release notes\n\n- Seats',

@@ -49,9 +49,12 @@ Keep the `cursor` from each answer and pass it back next time. While `more` is t
 | `POST /api/v1/spaces/:id/pages` | `{ "title": "...", "body": "# Markdown", "visibility": "space" }` | Makes a doc; `"private"` keeps it to the seat |
 | `PATCH /api/v1/pages/:id` | `{ "title": "...", "body": "..." }` | Renames a page, or replaces a doc's Markdown |
 | `POST /api/v1/pages/:id/cells` | `{ "edits": [{ "row": 0, "col": 0, "value": "..." }] }` | Sets sheet cells, counted from 0 |
+| `GET /api/v1/suggestions/:id` | | Whether a change it suggested was accepted |
 | `POST /api/v1/dms` | `{ "userId": "..." }` | Opens (or finds) its direct message with a person it shares a workspace with; post in it like any chat |
 
 People message a seat one to one the same way they message each other. A direct message stays open to the seat only while it shares a workspace with that person, and it never sees DMs between people.
+
+Until the seat's owner gives it edit access (Page changes, on its page in Sandbox), a page change is a suggestion: the answer is `202` with `{ "suggested": true, "suggestionId": "...", "chatId": "..." }`, and a person in the workspace accepts or declines it in the page's discussion (a new shared doc, in the workspace's main chat). `GET /api/v1/suggestions/:id` says whether it is `waiting`, `approved` or `declined`. Without edit access a seat can't rename a page, and its own private pages it always edits. With edit access the same requests change the page at once and answer `200`.
 
 Changes carry the seat's name and keep revisions. A seat cannot change someone's private page, a workspace's About page or a browser page, and makes at most 60 changes a minute.
 
