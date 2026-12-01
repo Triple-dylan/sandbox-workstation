@@ -4,6 +4,7 @@ import type { Seats } from './seats.ts';
 import { OAuth } from './oauth.ts';
 import { suggestChange, suggestionPlace } from './suggest.ts';
 import { OutsideAgent } from './api.ts';
+import { changes } from './changes.ts';
 import { cellEdits, colName, evaluate } from '../shared/formula.ts';
 import { readSheet, toTsv } from '../shared/sheet.ts';
 import {
@@ -231,6 +232,7 @@ export class Mcp {
         : 'You have not been added to a workspace yet; your owner adds you in Sandbox.',
       'You see what those workspaces share and pages opened to you, nothing private.',
       'Start with inbox for messages to you. Read with list_pages, read_page, search and read_chat; answer with post_message.',
+      'To keep up with everything new between sessions, call changes and keep the cursor it gives you for next time.',
       (await this.seats.directEdits(seat.id))
         ? 'You have edit access: edit_page, set_cells and create_page change pages at once, under your name. Use suggest_edit, suggest_cells or suggest_page when a person should decide.'
         : 'Changes to pages are suggestions a person accepts (suggest_edit, suggest_cells, suggest_page); edit_page, set_cells and create_page make suggestions too until your owner gives you edit access.',
@@ -628,6 +630,24 @@ export class Mcp {
             (m) => this.messageSummary(m),
           );
         },
+      },
+      {
+        name: 'changes',
+        title: 'What changed',
+        description:
+          'Everything new you can see since your last call, oldest first: messages in chats you can read (your DMs included), pages made or edited (details only; read_page for the text), and shared pages removed. Pass back the cursor from the last answer; call again straight away while more is true. With no cursor it starts now, or pass since once to start earlier.',
+        inputSchema: obj({
+          cursor: str('The cursor from your last answer.'),
+          since: str('Start from this time (ISO 8601) when you have no cursor.'),
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 50.' },
+        }),
+        readOnly: true,
+        run: (seat, args) =>
+          changes(this.store, new OutsideAgent(this.store, seat), {
+            cursor: typeof args.cursor === 'string' && args.cursor ? args.cursor : null,
+            since: typeof args.since === 'string' && args.since ? args.since : null,
+            limit: Number(args.limit),
+          }),
       },
       {
         name: 'post_message',
