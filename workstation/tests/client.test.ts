@@ -270,3 +270,22 @@ test('working agents orbit the page they are on, chats orbit the centre, one orb
   const all = orbitersOf([act('elsewhere', null, 'working', 's2')], [], has, 'root', null);
   assert.deepEqual([...all.keys()], ['s2']);
 });
+
+test('agents around a node fit the map: they never touch, a crowd folds into a count, labels clear the track', async () => {
+  const { ORBIT_MAX, orbitLayout } = await import('../src/features/graph/orbiters.ts');
+  const one = orbitLayout(1, 14, 1);
+  assert.equal(one.mark, 28, 'full size on a map that fits');
+  assert.ok(one.ring - one.plate / 2 > 14, 'the agent sits clear of the disc');
+  const small = orbitLayout(1, 6, 0.32);
+  assert.ok(small.mark < one.mark, 'smaller on a zoomed-out map');
+  for (const count of [2, 3, 4, 5, 6]) {
+    const o = orbitLayout(count, 8, 0.5);
+    const between = 2 * o.ring * Math.sin(Math.PI / o.slots);
+    assert.ok(between >= o.plate, `${count} agents do not overlap`);
+  }
+  const crowd = orbitLayout(9, 8, 1);
+  assert.equal(crowd.slots, ORBIT_MAX);
+  assert.equal(crowd.shown + crowd.more, 9);
+  assert.equal(crowd.more, 9 - (ORBIT_MAX - 1));
+  assert.ok(crowd.labelGap >= crowd.ring + crowd.plate / 2 - 8, 'the label sits below the track');
+});
