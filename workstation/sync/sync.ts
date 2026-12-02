@@ -750,9 +750,15 @@ export async function syncOnce(
           delete entry.fieldsHeld;
           if (!report.pushed.includes(entry.path)) report.pushed.push(entry.path);
         } catch (error) {
-          if (!(error instanceof ApiError) || ![400, 403, 409].includes(error.status)) throw error;
+          if (!(error instanceof ApiError) || ![400, 403, 409, 429].includes(error.status))
+            throw error;
           // Changed in Sandbox since: settled next run, from the page as it is then.
           if (error.status === 409) continue;
+          // Over the seat's changes a minute even after waiting: the rest go next run.
+          if (error.status === 429) {
+            report.notes.push('Sandbox asked to slow down; the remaining fields go next run.');
+            break;
+          }
           report.notes.push(`${entry.path}: ${error.message}`);
           entry.fieldsHeld = held;
           continue;
