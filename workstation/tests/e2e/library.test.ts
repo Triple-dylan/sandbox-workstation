@@ -81,6 +81,14 @@ test('library: add a file and a link, find them, and preview one beside the list
   // A saved link opens in the preview, with its text.
   const preview = page.getByRole('complementary', { name: 'Preview: Style guide' });
   await preview.getByText('Write in sentence case.').waitFor();
+  // The preview links to the original, and pins the page for every agent.
+  assert.equal(
+    await preview.getByRole('link', { name: /127\.0\.0\.1/ }).getAttribute('href'),
+    site,
+  );
+  await preview.getByRole('button', { name: 'Pin for every agent' }).click();
+  await preview.getByText('Read in full by every agent here').waitFor();
+  await list.getByText(/read by every agent/).waitFor();
 
   // Shelves split files from links.
   await page.getByRole('radio', { name: 'Links' }).click();
