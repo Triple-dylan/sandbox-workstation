@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Library,
   Lock,
   PanelLeftClose,
   PanelLeftOpen,
@@ -301,6 +302,15 @@ export function Sidebar() {
             onClick={(e) => open({ type: 'graph' }, beside(e))}
           >
             <Share2 size={15} />
+          </button>
+          <button
+            className="list-graph"
+            aria-label="Library"
+            title="Library: files, links and notes kept as context (Alt L)"
+            aria-pressed={isOpen({ type: 'library' })}
+            onClick={(e) => open({ type: 'library' }, beside(e))}
+          >
+            <Library size={15} />
           </button>
         </div>
       </div>

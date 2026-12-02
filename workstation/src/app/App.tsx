@@ -443,6 +443,7 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
       if (mod && e.key === '/') (e.preventDefault(), setUi({ dialog: 'shortcuts' }));
       if (e.altKey && !mod && e.code === 'KeyN') (e.preventDefault(), setUi({ creating: true }));
       if (e.altKey && !mod && e.code === 'KeyG') (e.preventDefault(), open({ type: 'graph' }));
+      if (e.altKey && !mod && e.code === 'KeyL') (e.preventDefault(), open({ type: 'library' }));
       if (e.key === '?' && !typing && !mod) setUi({ dialog: 'shortcuts' });
       if (e.key === 'Escape') {
         if (menuAt) setMenuAt(null);
@@ -503,6 +504,11 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
           : []),
         { label: 'New agent', run: () => setUi({ making: 'agent' }) },
         { label: 'Open the graph', hint: 'Alt G', run: () => open({ type: 'graph' }) },
+        {
+          label: 'Open the library: files, links and notes',
+          hint: 'Alt L',
+          run: () => open({ type: 'library' }),
+        },
         { label: 'Ask your agent', hint: '⌘J', run: () => setUi({ railOpen: true }) },
         { label: 'Settings', hint: '⌘,', run: () => setUi({ dialog: 'settings' }) },
         { label: 'Shortcuts', hint: '⌘/', run: () => setUi({ dialog: 'shortcuts' }) },
