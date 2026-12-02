@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AccessError, InputError, type Store } from './store.ts';
+import { inLibrary } from './library.ts';
 import type { Seats } from './seats.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
 import { OAuth } from './oauth.ts';
@@ -494,6 +495,36 @@ export class Mcp {
               .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
               .slice(0, 200),
             (r) => this.pageSummary(r),
+          ),
+      },
+      {
+        name: 'list_library',
+        title: 'List the library',
+        description:
+          'What a workspace keeps as context and reference: files brought in, saved links (with the address they came from), notes, pages added to the library, and pages pinned for every agent to read in full. Read one with read_page; search finds words in them.',
+        inputSchema: obj({ workspace_id: str('Only this workspace. Leave out for all of them.') }),
+        readOnly: true,
+        run: async (seat, args) =>
+          each(
+            (
+              await this.pages(
+                seat,
+                typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+              )
+            )
+              .filter(inLibrary)
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(0, 200),
+            async (r) => ({
+              ...(await this.pageSummary(r)),
+              ...(r.pinned ? { readByEveryAgent: true } : {}),
+              ...(r.source
+                ? {
+                    from: r.source.url ?? r.source.name,
+                    fromType: r.source.type,
+                  }
+                : {}),
+            }),
           ),
       },
       {
