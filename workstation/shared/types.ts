@@ -272,6 +272,8 @@ export type Conversation = {
 export type CellRange = { top: number; left: number; bottom: number; right: number };
 /** What a message is about: a quote from a page, and on a sheet the exact cells chosen. */
 export type Anchor = { resourceId: Id; quote: string; range?: CellRange };
+/** The longest selection kept as an anchor's quote: enough for a few paragraphs, so a selection is never cut short. */
+export const MAX_QUOTE = 2000;
 export type Message = {
   id: Id;
   conversationId: Id;
@@ -377,6 +379,7 @@ export type Proposal = {
   /** edit-doc: title is the exact text to replace in the page, body is what replaces it. */
   /** edit-cells: title is the sheet's exact title, body is one change per line, like "B3 = 2800". */
   /** sheet-ops: title is the sheet's exact title, body is one operation as JSON (shared/sheetOps.ts). */
+  /** edit-canvas: title is the canvas's exact title, body is the change as JSON (shared/canvasOps.ts). */
   kind:
     | 'create-doc'
     | 'create-agent'
@@ -384,10 +387,11 @@ export type Proposal = {
     | 'edit-doc'
     | 'edit-cells'
     | 'sheet-ops'
+    | 'edit-canvas'
     | 'create-skill';
   title: string;
   body: string;
-  /** edit-doc and edit-cells: the page to change. create-doc: the canvas to put the new page on, if any. */
+  /** edit-doc, edit-cells, sheet-ops and edit-canvas: the page to change. create-doc: the canvas to put the new page on, if any. */
   resourceId?: Id;
   /**
    * edit-cells, once applied: the cells as they were, in the same form, so it can be undone.
