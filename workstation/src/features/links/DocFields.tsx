@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { api } from '../../data/client.ts';
 import { useWorkspace } from '../../app/workspace.tsx';
@@ -26,26 +26,37 @@ export function DocFields({
   const { run, notify } = useWorkspace();
   const saved = page.fields ?? [];
   const [rows, setRows] = useState<Row[]>(saved);
+  // Unsaved changes here: a change arriving from elsewhere waits until they're saved, so it
+  // can't wipe a field you're still typing.
+  const dirty = useRef(false);
+  const edit = (change: (r: Row[]) => Row[]) => {
+    dirty.current = true;
+    setRows(change);
+  };
   // Someone else's change (or the sync's) shows as soon as it arrives.
   const savedKey = JSON.stringify(saved);
-  useEffect(() => setRows(JSON.parse(savedKey) as Row[]), [savedKey]);
+  useEffect(() => {
+    if (!dirty.current) setRows(JSON.parse(savedKey) as Row[]);
+  }, [savedKey]);
   useEffect(() => {
     if (!adding) return;
-    setRows((r) => (r.some(([k]) => !k) ? r : [...r, ['', '']]));
+    edit((r) => (r.some(([k]) => !k) ? r : [...r, ['', '']]));
     onAdded();
   }, [adding, onAdded]);
   if (!rows.length) return null;
 
   const save = (next: Row[]) => {
+    if (!dirty.current) return setRows(JSON.parse(savedKey) as Row[]);
     const kept = next.filter(([k]) => k.trim());
     const bad = kept.find(([k]) => !FIELD_NAME.test(k.trim()));
     if (bad) return notify(`“${bad[0]}” can't be a field name: letters, digits, - and _.`);
+    dirty.current = false;
     const clean = kept.map(([k, v]) => [k.trim(), v] as Row);
-    if (JSON.stringify(clean) === savedKey) return;
+    if (JSON.stringify(clean) === savedKey) return setRows(clean);
     void run(() => api(`/resources/${page.id}`, { method: 'PATCH', body: { fields: clean } }));
   };
   const set = (i: number, at: 0 | 1, value: string) =>
-    setRows((r) =>
+    edit((r) =>
       r.map((row, j) => (j === i ? ((at ? [row[0], value] : [value, row[1]]) as Row) : row)),
     );
   const leave = (e: React.FocusEvent) => {
@@ -90,7 +101,7 @@ export function DocFields({
                 title="Remove"
                 onClick={() => {
                   const next = rows.filter((_, j) => j !== i);
-                  setRows(next);
+                  edit(() => next);
                   save(next);
                 }}
               >
@@ -101,7 +112,7 @@ export function DocFields({
         </div>
       ))}
       {!locked && (
-        <button className="doc-field-add" onClick={() => setRows((r) => [...r, ['', '']])}>
+        <button className="doc-field-add" onClick={() => edit((r) => [...r, ['', '']])}>
           <Plus size={12} /> Add a field
         </button>
       )}
