@@ -141,8 +141,9 @@ test('connector: the owner @mentions it, the local agent answers in the thread',
   assert.equal(direct.replyTo, null);
   assert.match(direct.text, /Answer to: And the deploy\?/);
 
-  // Messages that aren't to it, and its own, wake nothing.
-  await store.postMessage(dylan.id, { conversationId: general.id, text: 'Thanks all' });
+  // Messages that aren't to it, and its own answers, wake nothing. (Dylan's next word in the
+  // channel would: Sandbox counts it as carrying on with the agent he just talked to.)
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'Thanks all' });
   await pause(500);
   assert.equal(agent.runs().length, 2);
 });

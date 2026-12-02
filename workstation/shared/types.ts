@@ -419,6 +419,8 @@ export type Snapshot = {
   signIn?: 'open' | 'invite';
   /** Whether this person may start a new workspace here. */
   mayStartWorkspace?: boolean;
+  /** When they may not, why: the server's own words, such as the shared-workspace cap. */
+  startWorkspaceNote?: string;
   /** Places spreadsheets can be linked from, and whether this person has signed in to each. */
   connectors?: {
     id: 'google' | 'microsoft';
