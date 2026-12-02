@@ -17,7 +17,27 @@ export type CheckContext = {
   sheetRows?: (title: string) => string[][] | null;
   /** The cells the person chose, when the request is anchored on a sheet. */
   chosen?: { title: string; range: CellRange } | null;
+  /** Titles of the goals the agent may see, lower-cased: the plan's and those of pages it can open. */
+  goals?: Set<string>;
 };
+
+/** What is wrong with an add-goal or set-goal proposal, or null when it would apply. */
+export function goalProblem(p: Proposal, ctx: CheckContext): string | null {
+  if (p.kind === 'add-goal') {
+    const page = p.body.trim().toLowerCase();
+    if (page ? !ctx.titles.has(page) : !ctx.editTarget)
+      return page
+        ? `"${p.body.trim()}" is not a page you were given. For "add-goal", "body" is the exact title of the page the goal is for.`
+        : 'You proposed "add-goal" but no page is in question. Put the exact title of the page in "body".';
+  }
+  if (p.kind === 'set-goal') {
+    if (!['todo', 'doing', 'done'].includes(p.body.trim().toLowerCase()))
+      return 'For "set-goal", "body" is one of todo, doing or done.';
+    if (!ctx.goals?.has(p.title.trim().toLowerCase()))
+      return `"${p.title}" is not a goal you were given. For "set-goal", "title" is a goal's exact text.`;
+  }
+  return null;
+}
 
 /** What is wrong with a sheet-ops proposal, or null when it would run. */
 export function sheetOpProblem(p: Proposal, ctx: CheckContext): string | null {
@@ -77,6 +97,10 @@ export function problemsWith(result: AgentResult, ctx: CheckContext): string[] {
     const problem = sheetOpProblem(p, ctx);
     if (problem) problems.push(problem);
   }
+  if (p) {
+    const problem = goalProblem(p, ctx);
+    if (problem) problems.push(problem);
+  }
   if (result.handoff) {
     const to = result.handoff.to.toLowerCase();
     if (!ctx.colleagues.some((c) => c.toLowerCase() === to))
@@ -123,6 +147,10 @@ export function keepOnlyValid(result: AgentResult, ctx: CheckContext): AgentResu
         `I couldn't set that up on the sheet: ${problem.replace(/^Your sheet-ops[^:]*: /, '')}`,
       );
     }
+  }
+  if (out.proposal && goalProblem(out.proposal, ctx)) {
+    delete out.proposal;
+    notes.push("I couldn't tell which page or goal that was for, so I haven't suggested it.");
   }
   if (
     out.handoff &&

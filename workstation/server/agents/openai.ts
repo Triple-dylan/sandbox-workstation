@@ -64,6 +64,8 @@ export const answerSchema = {
             'sheet-ops',
             'create-agent',
             'add-step',
+            'add-goal',
+            'set-goal',
             'create-skill',
           ],
         },

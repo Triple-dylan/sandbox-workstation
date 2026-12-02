@@ -3021,6 +3021,25 @@ export class Store {
     }
     if (decision === 'approved' && approval.proposal.kind === 'add-step')
       await this.createGoal(actorId, { spaceId: space.id, title: approval.proposal.title });
+    // A goal an agent suggested for a page: added as the person who accepts it, if they can open the page.
+    if (decision === 'approved' && approval.proposal.kind === 'add-goal') {
+      if (!approval.proposal.resourceId) throw new InputError('This goal has no page. Ask again.');
+      await this.createGoal(actorId, {
+        spaceId: space.id,
+        resourceId: approval.proposal.resourceId,
+        title: approval.proposal.title,
+      });
+      resultResourceId = approval.proposal.resourceId;
+    }
+    if (decision === 'approved' && approval.proposal.kind === 'set-goal') {
+      const status = approval.proposal.body.trim().toLowerCase();
+      if (!approval.proposal.goalId || !(GOAL_STATUSES as readonly string[]).includes(status))
+        throw new InputError('This change could not be read. Ask again.');
+      const goal = await this.updateGoal(actorId, approval.proposal.goalId, {
+        status: status as GoalStatus,
+      });
+      resultResourceId = goal.resourceId;
+    }
     if (decision === 'approved' && approval.proposal.kind === 'create-skill') {
       // A skill an agent wrote for itself: saved where the work happened and given to that agent.
       const author = await this.user(approval.agentId);

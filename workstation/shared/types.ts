@@ -381,7 +381,7 @@ export type Routine = {
   createdAt: string;
 };
 
-/** create-doc: title and body of the document. create-agent: title is its name, body is what it is for. add-step: title is a new step for the plan. */
+/** create-doc: title and body of the document. create-agent: title is its name, body is what it is for. add-step: title is a new step for the plan. add-goal: title is a new goal for a page. set-goal: title is a goal, body where it now stands. */
 export type Proposal = {
   /** edit-doc: title is the exact text to replace in the page, body is what replaces it. */
   /** edit-cells: title is the sheet's exact title, body is one change per line, like "B3 = 2800". */
@@ -390,14 +390,18 @@ export type Proposal = {
     | 'create-doc'
     | 'create-agent'
     | 'add-step'
+    | 'add-goal'
+    | 'set-goal'
     | 'edit-doc'
     | 'edit-cells'
     | 'sheet-ops'
     | 'create-skill';
   title: string;
   body: string;
-  /** edit-doc and edit-cells: the page to change. create-doc: the canvas to put the new page on, if any. */
+  /** edit-doc and edit-cells: the page to change. create-doc: the canvas to put the new page on, if any. add-goal: the page the goal is for. */
   resourceId?: Id;
+  /** set-goal: the goal whose standing changes (body is todo, doing or done). */
+  goalId?: Id;
   /**
    * edit-cells, once applied: the cells as they were, in the same form, so it can be undone.
    * sheet-ops: JSON, {"edits": [...]} or {"filter": ...}, of what was there before.
