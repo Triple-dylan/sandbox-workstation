@@ -30,6 +30,7 @@ import {
 } from './workspace.tsx';
 import type { Snapshot } from '../../shared/types.ts';
 import { StartOrJoin } from './Welcome.tsx';
+import { noteSignedInHere, takeSignedBackIn } from './returning.ts';
 
 const STORE = 'sw-view-v2';
 function remembered(): Partial<Ui> {
@@ -92,7 +93,9 @@ export function App() {
     !linkToken('invite') &&
     !skipped &&
     !skippedStart(s.me.id)
-  )
+  ) {
+    // Someone back with no workspace yet is shown the start screen, not greeted on the next one.
+    takeSignedBackIn();
     return (
       <StartOrJoin
         s={s}
@@ -107,6 +110,7 @@ export function App() {
         }}
       />
     );
+  }
   return <Shell s={s} refresh={refresh} />;
 }
 
@@ -193,6 +197,14 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
       setUi({ panes: shownPanes, active, spaceId: space.id });
   });
   useEffect(() => applyTheme(ui.theme), [ui.theme]);
+  // Just signed back in: say so and name where you are, so it's plain your spaces were kept.
+  useEffect(() => {
+    noteSignedInHere();
+    if (!takeSignedBackIn() || linkToken('invite')) return;
+    const where = space.kind === 'personal' ? 'your private space' : space.name;
+    notify(`Welcome back, ${s.me.name.split(' ')[0]}. You're in ${where}.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Already signed in and opened an invite link: join that space and go to it.
   useEffect(() => {
     const token = linkToken('invite');
