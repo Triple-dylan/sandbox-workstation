@@ -105,6 +105,6 @@ test('library: add a file and a link, find them, and preview one beside the list
   await list.getByText(/last frost/).waitFor();
   // The list waits for the search, so only the matching page stays.
   await list.getByText('Style guide', { exact: true }).waitFor({ state: 'detached' });
-  await list.getByRole('button', { name: /Planting plan/ }).click();
+  await list.locator('.library-item', { hasText: 'Planting plan' }).click();
   await page.getByRole('complementary', { name: 'Preview: Planting plan' }).waitFor();
 });
