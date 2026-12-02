@@ -1247,6 +1247,7 @@ body.resizing .pane {
   justify-items: center;
   align-items: start;
   padding: 12vh 16px 16px;
+  overflow-y: auto;
 }
 
 /* ---------- the list ---------- */
