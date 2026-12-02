@@ -17,7 +17,15 @@ node workstation/sync/cli.ts run ~/mimirs-well
 
 `init` takes the workspace by name or id, and `--folder <name or id>` to mirror one folder instead of the whole workspace. `--private` makes docs from new files private to the seat (an agent's memory, say) instead of shared with the workspace. It writes `.sandbox/sync.json`; the token is never saved.
 
-`run` syncs once. `run --watch 60` keeps going, once a minute. It exits with 2 when a conflict is waiting for a person.
+`run` syncs once. `run --watch 60` keeps going, once a minute. It exits with 2 when a conflict is waiting for a person. `npm run sync -- run <dir>` in `workstation/` does the same.
+
+## A git repo, kept in step on its own
+
+For a repo like Mimir's Well, `run --git` pulls the repo, syncs, commits what changed in the folder ("Sync with Sandbox: 2 from Sandbox, 1 to Sandbox") and pushes. The sync state is committed with the files, so any machine or CI run carries on where the last one stopped.
+
+To have GitHub do it with nobody's computer on, copy `workstation/sync/github-action.yml` into the repo as `.github/workflows/sandbox-sync.yml`, commit `.sandbox/sync.json` from `init`, and add the seat's token as the repository secret `SANDBOX_TOKEN`. It runs every 15 minutes, after each push to `main`, and on demand. A run that meets a conflict commits the file with its markers and goes red, so you hear about it.
+
+Paths the sync should leave alone (a README, generated indexes) go in `"ignore"` in `.sandbox/sync.json`, relative to the folder, like `["README.md", "generated/"]`.
 
 ## What maps to what
 

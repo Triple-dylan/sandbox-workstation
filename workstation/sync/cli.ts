@@ -2,20 +2,23 @@
 import { resolve } from 'node:path';
 import { SandboxClient } from './client.ts';
 import { describe, readConfig, syncOnce, writeConfig } from './sync.ts';
+import { gitSync } from './git.ts';
 
 /**
  * sandbox-sync: keeps a folder of Markdown files and a Sandbox workspace (or one folder in it) in
  * step, both ways. The token is an agent seat's (`sbx_…`), read from SANDBOX_TOKEN and never saved.
  *
  *   sandbox-sync init <dir> --url https://sandbox.example --space <id or name> [--folder <id or name>] [--private]
- *   sandbox-sync run [dir] [--watch <seconds>]
+ *   sandbox-sync run [dir] [--watch <seconds>] [--git]
  *
  * docs/SYNC.md explains setting it up.
  */
 
 const USAGE = `Usage:
   sandbox-sync init <dir> --url <sandbox address> --space <workspace id or name> [--folder <folder id or name>] [--private]
-  sandbox-sync run [dir] [--watch <seconds>]
+  sandbox-sync run [dir] [--watch <seconds>] [--git]
+
+--git: the folder is in a git repo; each run pulls, syncs, commits and pushes.
 
 The agent seat's token comes from SANDBOX_TOKEN.`;
 
@@ -25,7 +28,7 @@ function parse(argv: string[]) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (!arg.startsWith('--')) rest.push(arg);
-    else if (['private'].includes(arg.slice(2))) flags[arg.slice(2)] = true;
+    else if (['private', 'git'].includes(arg.slice(2))) flags[arg.slice(2)] = true;
     else flags[arg.slice(2)] = argv[++i] ?? '';
   }
   return { flags, rest };
@@ -78,8 +81,11 @@ async function run(dir: string, flags: Record<string, string | true>) {
   const secret = token();
   const every = Number(flags.watch);
   for (;;) {
-    const report = await syncOnce(dir, secret);
-    const text = describe(report);
+    const done = flags.git ? await gitSync(dir, secret) : null;
+    const report = done ?? (await syncOnce(dir, secret));
+    let text = describe(report);
+    if (done?.git.committed)
+      text += done.git.pushed ? '\nCommitted and pushed.' : '\nCommitted (no upstream to push to).';
     if (!(every > 0) || text !== 'Already in step.')
       console.log(`[${new Date().toISOString()}] ${text}`);
     if (!(every > 0)) {
