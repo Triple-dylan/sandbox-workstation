@@ -16,7 +16,7 @@ import { markSeen, markVisit } from './saved.ts';
 import { PasteText, Settings, Shortcuts } from './Dialogs.tsx';
 import { clearLink, linkToken } from './Join.tsx';
 import { bringIn } from '../features/import/bringIn.ts';
-import { takeAfterConnect } from '../features/connectors/connect.ts';
+import { linkedSays, takeAfterConnect } from '../features/connectors/connect.ts';
 import { isPage } from '../../shared/types.ts';
 import {
   WorkspaceContext,
@@ -282,7 +282,7 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
       setUi({ spaceId, panes: [{ type: 'page', id: pageId }], active: 0 });
     if (after?.then === 'link')
       void run(() =>
-        api<{ id: string; title: string }[]>('/sheets/link', {
+        api<{ id: string; title: string; tabs?: number }[]>('/sheets/link', {
           body: {
             spaceId: after.spaceId,
             url: after.url,
@@ -292,9 +292,7 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
       ).then((made) => {
         if (!made?.length) return;
         show(after.spaceId, made[0].id);
-        notify(
-          `${name} is connected. Linked ${made.length > 1 ? `${made.length} tabs as ${made.length} sheets` : made[0].title}.`,
-        );
+        notify(`${name} is connected. ${linkedSays(made)}`);
       });
     else if (after?.then === 'open') {
       const page = s.resources.find((r) => r.id === after.pageId);

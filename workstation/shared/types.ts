@@ -134,6 +134,8 @@ export type SheetLink = {
   linkedBy: Id;
   syncedAt: string | null;
   error?: string | null;
+  /** When only part of the original fits here: how much shows. */
+  note?: string | null;
 };
 /**
  * A sheet's stored form: rows of cells. A cell beginning with "=" is a formula. Formats and

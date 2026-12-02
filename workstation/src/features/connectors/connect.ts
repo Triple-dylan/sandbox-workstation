@@ -36,3 +36,12 @@ export function takeAfterConnect(provider: string): AfterConnect | null {
     return null;
   }
 }
+
+/** What linking made, in a few words: one sheet, every tab, or the first ten of more. */
+export function linkedSays(made: { title: string; tabs?: number }[]) {
+  const tabs = made[0]?.tabs ?? made.length;
+  if (made.length === 1 && tabs <= 1) return `Linked ${made[0].title}.`;
+  if (tabs > made.length)
+    return `Linked the first ${made.length} of ${tabs} tabs as sheets; one spreadsheet links at most ${made.length}.`;
+  return `Linked ${made.length} tabs as ${made.length} sheets.`;
+}

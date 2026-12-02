@@ -44,12 +44,12 @@ export function LinkStatus({ page }: { page: Resource }) {
         className="truncate"
         title={
           link.error ??
-          `Linked by ${linker}, tab "${link.tab}". Reads and writes through ${mine ? 'your' : `${linker}'s`} ${name} account. Changes go both ways.`
+          `${link.note ? `${link.note} ` : ''}Linked by ${linker}, tab "${link.tab}". Reads and writes through ${mine ? 'your' : `${linker}'s`} ${name} account. Changes go both ways.`
         }
       >
         {link.error
           ? link.error
-          : `${name} · ${link.syncedAt ? `in sync ${ago(link.syncedAt)}` : 'not synced yet'}`}
+          : `${name} · ${link.syncedAt ? `in sync ${ago(link.syncedAt)}` : 'not synced yet'}${link.note ? ' · part of it' : ''}`}
       </span>
       {reconnect ? (
         <button
