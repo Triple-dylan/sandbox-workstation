@@ -530,10 +530,13 @@ export function Graph({
         const page = n?.data.resourceId ? resource(n.data.resourceId) : undefined;
         if (!n || !page || page.id === selected || dragging.current) return null;
         const right = sx(n) > size.width - 300;
+        // Beside the node, or beside its agents' track when they are circling it.
+        const orbit = orbits.get(n.id);
+        const off = orbit ? orbit.ring + orbit.plate / 2 + 10 : discRadius(n) + 14;
         return (
           <div
             className={`graph-peek ${right ? 'to-left' : ''}`}
-            style={{ left: sx(n) + (right ? -n.radius - 14 : n.radius + 14), top: sy(n) }}
+            style={{ left: sx(n) + (right ? -off : off), top: sy(n) }}
             aria-hidden="true"
           >
             <strong>{page.title}</strong>
