@@ -50,6 +50,7 @@ export function useMentions({
   setText,
   agents,
   people = [],
+  elsewhere = [],
   jobs,
   box,
 }: {
@@ -58,6 +59,8 @@ export function useMentions({
   agents: User[];
   /** People who can be tagged: they get a mention. */
   people?: User[];
+  /** Agents that run elsewhere and joined this workspace: tagging one puts it in its inbox. */
+  elsewhere?: { user: User; says: string }[];
   jobs: Job[];
   box: React.RefObject<HTMLTextAreaElement | null>;
 }) {
@@ -66,7 +69,13 @@ export function useMentions({
   const [dismissed, setDismissed] = useState<number | null>(null);
   const q = mentionQuery(text, caret);
   const fits = (u: User) => u.name.toLowerCase().includes(q!.query);
-  const options = q ? [...people.filter(fits).slice(0, 4), ...agents.filter(fits)].slice(0, 7) : [];
+  const options = q
+    ? [
+        ...people.filter(fits).slice(0, 4),
+        ...agents.filter(fits),
+        ...elsewhere.map((e) => e.user).filter(fits),
+      ].slice(0, 7)
+    : [];
   const open = !!q && options.length > 0 && dismissed !== q.start;
   const pick = (agent: User) => {
     if (!q) return;
@@ -125,9 +134,11 @@ export function useMentions({
               <small>
                 {a.kind === 'human'
                   ? 'Gets a mention'
-                  : a.role === 'personal'
-                    ? `Asks ${a.name.replace(/'s agent$/, '')} first; they decide what it shares`
-                    : a.purpose || 'Shared with the space'}
+                  : a.role === 'outside'
+                    ? (elsewhere.find((e) => e.user.id === a.id)?.says ?? 'Runs elsewhere')
+                    : a.role === 'personal'
+                      ? `Asks ${a.name.replace(/'s agent$/, '')} first; they decide what it shares`
+                      : a.purpose || 'Shared with the space'}
               </small>
             </span>
           </button>

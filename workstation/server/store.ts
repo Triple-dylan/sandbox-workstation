@@ -208,7 +208,41 @@ type ResourcePatch = {
   parentId?: Id | null;
   archived?: boolean;
   pinned?: boolean;
+  /** The page's link name; null or '' takes it away. */
+  name?: string | null;
+  /** All of the page's fields, replacing the ones it had; null or [] takes them away. */
+  fields?: [string, string][] | null;
 };
+
+type Meta = { name?: string; fields?: [string, string][] };
+/** A page's link name and fields, checked: no more than a page can sensibly show. */
+export function cleanMeta(name: unknown, fields: unknown): Meta {
+  const meta: Meta = {};
+  const n = typeof name === 'string' ? name.trim().slice(0, 120) : '';
+  if (n) meta.name = n;
+  if (fields !== undefined && fields !== null && !Array.isArray(fields))
+    throw new InputError('fields is a list of [name, value] pairs.');
+  const seen = new Set<string>();
+  const list: [string, string][] = [];
+  for (const pair of (fields as unknown[] | null) ?? []) {
+    if (!Array.isArray(pair) || typeof pair[0] !== 'string')
+      throw new InputError('fields is a list of [name, value] pairs.');
+    const key = pair[0].trim();
+    if (!/^[A-Za-z_][\w-]{0,39}$/.test(key))
+      throw new InputError(`"${key.slice(0, 40)}" isn't a field name: letters, digits, - and _.`);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push([
+      key,
+      String(pair[1] ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .slice(0, 2000),
+    ]);
+  }
+  if (list.length > 60) throw new InputError('A page holds 60 fields at most.');
+  if (list.length) meta.fields = list;
+  return meta;
+}
 
 const toResource = (r: Row): Resource => ({
   id: r.id,
@@ -225,6 +259,7 @@ const toResource = (r: Row): Resource => ({
   ...(r.source ? { source: parse<NonNullable<Resource['source']>>(r.source)! } : {}),
   ...(r.archived ? { archived: true } : {}),
   ...(r.pinned ? { pinned: true } : {}),
+  ...(parse<Meta>(r.meta) ?? {}),
   updatedAt: r.updated_at,
   updatedBy: r.updated_by,
 });
@@ -1612,6 +1647,17 @@ export class Store {
           patch.pinned ? 1 : 0,
           resourceId,
         );
+      if ((patch.name !== undefined || patch.fields !== undefined) && isPage(resource.kind)) {
+        const meta = cleanMeta(
+          patch.name !== undefined ? patch.name : resource.name,
+          patch.fields !== undefined ? patch.fields : resource.fields,
+        );
+        await tx.run(
+          'update resources set meta = ? where id = ?',
+          meta.name || meta.fields ? json(meta) : null,
+          resourceId,
+        );
+      }
       if (patch.style !== undefined)
         await tx.run(
           'update resources set style = ? where id = ?',

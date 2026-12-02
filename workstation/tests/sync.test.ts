@@ -10,7 +10,14 @@ import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
 import { SandboxClient } from '../sync/client.ts';
 import { describe, syncOnce, writeConfig } from '../sync/sync.ts';
-import { formatFile, parseFile } from '../sync/files.ts';
+import {
+  formatFile,
+  frontFields,
+  mergeFields,
+  parseFile,
+  replaceFront,
+  withFields,
+} from '../sync/files.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 const dirs: string[] = [];
@@ -298,4 +305,232 @@ test('sync: with no folder chosen, the whole workspace is mirrored', async () =>
   )!;
   assert.equal(loose.parentId, null);
   assert.equal(loose.body, 'No heading here.');
+});
+
+test('sync: new pages can come down as unique slugs with a header, for a knowledge base', async () => {
+  const { url, well, root, dir, sync, file, put, doc } = await setup();
+  await writeConfig(dir, {
+    url,
+    spaceId: well.id,
+    folderId: root.id,
+    visibility: 'space',
+    ignore: [],
+    names: 'slug',
+    header: 'title: {title}\ntype: note\nupdated: {date}\nprivacy: private',
+  });
+  await put('people/gift-ideas.md', '---\ntitle: Gift ideas\n---\n# Gift ideas\n\nSocks.\n');
+  await sync();
+  await doc('Gift Ideas', 'Books.');
+  await doc("Mimir's Well: how it works", 'Read [[index]].');
+  const report = await sync();
+  const today = new Date().toISOString().slice(0, 10);
+  // A slug another file already has, in any directory, gets a number.
+  assert.deepEqual(report.pulled.sort(), ['gift-ideas-2.md', 'mimirs-well-how-it-works.md']);
+  assert.equal(
+    await file('mimirs-well-how-it-works.md'),
+    `---\ntitle: "Mimir's Well: how it works"\ntype: note\nupdated: ${today}\nprivacy: private\n---\n# Mimir's Well: how it works\n\nRead [[index]].\n`,
+  );
+  assert.match(await file('gift-ideas-2.md'), /^---\ntitle: Gift Ideas\n/);
+  // The header stays in the file through edits from either side.
+  await put(
+    'gift-ideas-2.md',
+    (await file('gift-ideas-2.md')).replace('Books.', 'Books and socks.'),
+  );
+  assert.deepEqual((await sync()).pushed, ['gift-ideas-2.md']);
+  assert.match(
+    await file('gift-ideas-2.md'),
+    /^---\ntitle: Gift Ideas\n[\s\S]*Books and socks\.\n$/,
+  );
+});
+
+test('sync: Obsidian [[links]] survive a save in the editor, which escapes their brackets', async () => {
+  const { sync, file, put, store, dylan, pagesIn, root } = await setup();
+  await put('Dylan.md', '# Dylan\n\nSee [[mimir]] and [[my-quant|My Quant]].\n');
+  assert.deepEqual((await sync()).created, ['Dylan.md']);
+  const [page] = await pagesIn(root.id);
+  // What the editor saves when someone types a word after the links.
+  await store.updateResource(dylan.id, page.id, {
+    body: 'See \\[\\[mimir\\]\\] and \\[\\[my-quant|My Quant\\]\\]. Agents too.',
+  });
+  assert.deepEqual((await sync()).pulled, ['Dylan.md']);
+  assert.equal(
+    await file('Dylan.md'),
+    '# Dylan\n\nSee [[mimir]] and [[my-quant|My Quant]]. Agents too.\n',
+  );
+  assert.equal(describe(await sync()), 'Already in step.');
+});
+
+test('sync files: plain front matter reads as fields and is rewritten line by line', () => {
+  const front = '---\ntitle: "Lucas: brother"\ntype: person\ntags: [family, rets]\n---\n';
+  assert.deepEqual(frontFields(front), [
+    ['title', '"Lucas: brother"'],
+    ['type', 'person'],
+    ['tags', '[family, rets]'],
+  ]);
+  assert.deepEqual(frontFields(''), []);
+  // Nested values or lists over several lines aren't fields: that front matter stays in the file.
+  assert.equal(frontFields('---\ntags:\n  - family\n---\n'), null);
+  assert.equal(frontFields('---\na: 1\na: 2\n---\n'), null);
+  assert.equal(
+    withFields(front, [
+      ['title', '"Lucas: brother"'],
+      ['tags', '[family]'],
+      ['status', 'away'],
+    ]),
+    '---\ntitle: "Lucas: brother"\ntags: [family]\nstatus: away\n---\n',
+  );
+  assert.equal(withFields(front, []), '');
+  assert.equal(withFields('', [['a', '1']]), '---\na: 1\n---\n');
+  assert.equal(
+    replaceFront('---\na: 1\n---\n# T\n\nx\n', '---\nb: 2\n---\n'),
+    '---\nb: 2\n---\n# T\n\nx\n',
+  );
+  assert.equal(replaceFront('---\na: 1\n---\n\nx\n', ''), 'x\n');
+  // Each side's changes are kept; where both changed one field, Sandbox's wins.
+  assert.deepEqual(
+    mergeFields(
+      [
+        ['a', '1'],
+        ['b', '1'],
+        ['c', '1'],
+        ['d', '1'],
+      ],
+      [
+        ['a', '2'],
+        ['b', '1'],
+        ['c', '2'],
+        ['e', '1'],
+      ],
+      [
+        ['a', '1'],
+        ['b', '3'],
+        ['c', '3'],
+        ['d', '1'],
+        ['f', '1'],
+      ],
+    ),
+    {
+      merged: [
+        ['a', '2'],
+        ['b', '3'],
+        ['c', '3'],
+        ['e', '1'],
+        ['f', '1'],
+      ],
+      clash: ['c'],
+    },
+  );
+});
+
+test('sync: with fields on, front matter and page fields stay in step both ways', async () => {
+  const { url, well, root, dir, sync, file, put, doc, store, dylan, pagesIn } = await setup();
+  await writeConfig(dir, {
+    url,
+    spaceId: well.id,
+    folderId: root.id,
+    visibility: 'space',
+    ignore: [],
+    names: 'slug',
+    header: 'title: {title}\ntype: note',
+    fields: true,
+  });
+  await put(
+    'people/lucas.md',
+    '---\ntitle: Lucas\ntype: person\nstatus: active\n---\n# Lucas\n\nBrother.\n',
+  );
+  await put('odd.md', '---\ntags:\n  - a\n---\n# Odd\n\nNested header.\n');
+  assert.deepEqual((await sync()).created.sort(), ['odd.md', 'people/lucas.md']);
+  const byTitle = async (title: string) =>
+    (await store.readableResources(dylan.id, well.id)).find((r) => r.title === title)!;
+  const lucas = await byTitle('Lucas');
+  assert.equal(lucas.name, 'lucas');
+  assert.deepEqual(lucas.fields, [
+    ['title', 'Lucas'],
+    ['type', 'person'],
+    ['status', 'active'],
+  ]);
+  // A header that isn't plain name: value lines stays in the file only; the name still goes.
+  const odd = await byTitle('Odd');
+  assert.equal(odd.name, 'odd');
+  assert.equal(odd.fields, undefined);
+  assert.equal(describe(await sync()), 'Already in step.');
+
+  // Changed on both sides, different fields: both changes kept, everywhere.
+  await store.updateResource(dylan.id, lucas.id, {
+    fields: [
+      ['title', 'Lucas'],
+      ['type', 'person'],
+      ['status', 'away'],
+    ],
+  });
+  await put(
+    'people/lucas.md',
+    (await file('people/lucas.md')).replace('type: person', 'type: family'),
+  );
+  await sync();
+  assert.equal(
+    await file('people/lucas.md'),
+    '---\ntitle: Lucas\ntype: family\nstatus: away\n---\n# Lucas\n\nBrother.\n',
+  );
+  assert.deepEqual((await store.resource(lucas.id))!.fields, [
+    ['title', 'Lucas'],
+    ['type', 'family'],
+    ['status', 'away'],
+  ]);
+  assert.equal(describe(await sync()), 'Already in step.');
+
+  // Both changed the same field: Sandbox's value kept, and said so.
+  await store.updateResource(dylan.id, lucas.id, {
+    fields: [
+      ['title', 'Lucas'],
+      ['type', 'brother'],
+      ['status', 'away'],
+    ],
+  });
+  await put(
+    'people/lucas.md',
+    (await file('people/lucas.md')).replace('type: family', 'type: kin'),
+  );
+  assert.match((await sync()).notes.join(' '), /type changed on both sides/);
+  assert.match(await file('people/lucas.md'), /type: brother/);
+
+  // A page made in Sandbox comes down with the header and its fields, and gets its file's name.
+  const plan = await doc('Launch plan', 'Ship it.');
+  await store.updateResource(dylan.id, plan.id, { fields: [['status', 'draft']] });
+  await sync();
+  assert.equal(
+    await file('launch-plan.md'),
+    '---\ntitle: Launch plan\ntype: note\nstatus: draft\n---\n# Launch plan\n\nShip it.\n',
+  );
+  const after = (await store.resource(plan.id))!;
+  assert.equal(after.name, 'launch-plan');
+  assert.deepEqual(after.fields, [
+    ['title', 'Launch plan'],
+    ['type', 'note'],
+    ['status', 'draft'],
+  ]);
+  // Renamed on disk: the link name follows.
+  await rename(join(dir, 'launch-plan.md'), join(dir, 'plan.md'));
+  await sync();
+  assert.equal((await store.resource(plan.id))!.name, 'plan');
+  assert.equal(describe(await sync()), 'Already in step.');
+  assert.equal((await pagesIn(root.id)).length, 2, 'odd and plan; lucas is in people');
+});
+
+test('sync: fields without edit access are said once, not sent every run', async () => {
+  const { url, well, root, dir, sync, put, doc, seats, dylan, seat } = await setup();
+  await writeConfig(dir, {
+    url,
+    spaceId: well.id,
+    folderId: root.id,
+    visibility: 'space',
+    ignore: [],
+    fields: true,
+  });
+  await doc('Rules', 'Be kind.');
+  await sync();
+  await seats.setDirectEdits(dylan.id, seat.agent.id, false);
+  await put('Rules.md', '---\nstatus: draft\n---\n# Rules\n\nBe kind.\n');
+  assert.match((await sync()).notes.join(' '), /name or fields/);
+  assert.equal(describe(await sync()), 'Already in step.');
 });

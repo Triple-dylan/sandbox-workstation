@@ -1,22 +1,26 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path';
 import { SandboxClient } from './client.ts';
-import { describe, readConfig, syncOnce, writeConfig } from './sync.ts';
+import { describe, readConfig, readConfigFile, syncOnce, writeConfig } from './sync.ts';
 import { gitSync } from './git.ts';
 
 /**
  * sandbox-sync: keeps a folder of Markdown files and a Sandbox workspace (or one folder in it) in
  * step, both ways. The token is an agent seat's (`sbx_…`), read from SANDBOX_TOKEN and never saved.
  *
- *   sandbox-sync init <dir> --url https://sandbox.example --space <id or name> [--folder <id or name>] [--private]
+ *   sandbox-sync init <dir> --url https://sandbox.example [--space <id or name>] [--folder <id or name>] [--private]
  *   sandbox-sync run [dir] [--watch <seconds>] [--git]
  *
  * docs/SYNC.md explains setting it up.
  */
 
 const USAGE = `Usage:
-  sandbox-sync init <dir> --url <sandbox address> --space <workspace id or name> [--folder <folder id or name>] [--private]
+  sandbox-sync init <dir> --url <sandbox address> [--space <workspace id or name>] [--folder <folder id or name>] [--private]
   sandbox-sync run [dir] [--watch <seconds>] [--git]
+
+Without --space, init uses the folder of your private space opened to the seat, if there is one.
+Run again, init keeps the address (when --url is left out), ignore list, names, header and fields already
+in .sandbox/sync.json.
 
 --git: the folder is in a git repo; each run pulls, syncs, commits and pushes.
 
@@ -42,19 +46,25 @@ const token = () => {
 };
 
 async function init(dir: string, flags: Record<string, string | true>) {
-  const url = typeof flags.url === 'string' ? flags.url : '';
+  const before = (await readConfigFile(dir)) ?? {};
+  const url = typeof flags.url === 'string' ? flags.url : (before.url ?? '');
   if (!/^https?:\/\//.test(url)) throw new Error('Give --url, the Sandbox address.');
   const client = new SandboxClient(url, token());
   const spaces = await client.spaces();
-  const wanted = String(flags.space ?? '');
-  const space =
-    spaces.find((s) => s.id === wanted) ??
-    spaces.find((s) => s.name.toLowerCase() === wanted.toLowerCase());
+  const wanted = typeof flags.space === 'string' ? flags.space : '';
+  // With no workspace named, the folder its owner opened to the seat in their private space.
+  const opened = spaces.filter((s) => s.privateFolderId);
+  const space = wanted
+    ? (spaces.find((s) => s.id === wanted) ??
+      spaces.find((s) => s.name.toLowerCase() === wanted.toLowerCase()))
+    : opened.length === 1
+      ? opened[0]
+      : undefined;
   if (!space)
     throw new Error(
       `Give --space, one of this agent's workspaces: ${spaces.map((s) => `"${s.name}" (${s.id})`).join(', ') || 'none yet'}.`,
     );
-  let folderId: string | null = null;
+  let folderId: string | null = !wanted && space.privateFolderId ? space.privateFolderId : null;
   if (typeof flags.folder === 'string' && flags.folder) {
     const folders = await client.folders(space.id);
     const folder =
@@ -68,8 +78,11 @@ async function init(dir: string, flags: Record<string, string | true>) {
     url,
     spaceId: space.id,
     folderId,
-    visibility: flags.private ? 'private' : 'space',
-    ignore: [],
+    visibility: flags.private || before.visibility === 'private' ? 'private' : 'space',
+    ignore: Array.isArray(before.ignore) ? before.ignore : [],
+    ...(before.names ? { names: before.names } : {}),
+    ...(before.header ? { header: before.header } : {}),
+    ...(before.fields ? { fields: true } : {}),
   });
   console.log(
     `Set up: ${dir} ↔ ${space.name}${folderId ? ' (one folder)' : ''}. Run "sandbox-sync run" to sync.`,

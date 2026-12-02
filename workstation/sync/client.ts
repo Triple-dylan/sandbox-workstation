@@ -11,6 +11,10 @@ export type PageInfo = {
   title: string;
   visibility: 'space' | 'private';
   parentId: string | null;
+  /** The name other pages link to it by; null when it has none. Older servers leave it out. */
+  name?: string | null;
+  /** Named fields, [name, value] in order. Older servers leave it out. */
+  fields?: [string, string][];
   updatedAt: string;
 };
 export type Page = PageInfo & { body: string };
@@ -19,6 +23,26 @@ export type Suggestion = {
   suggestionId: string;
   status: 'waiting' | 'approved' | 'declined' | string;
   pageId: string | null;
+};
+
+/**
+ * Sandbox's editor saves `[[slug]]` as `\[\[slug\]\]`: it escapes square brackets so they can't
+ * read as a Markdown link. Knowledge bases kept for Obsidian (like Mimir's Well) link with
+ * `[[slug]]`, so a page saved in the editor would otherwise break every link in its file. Put them
+ * back as they were.
+ */
+export const fromEditor = (body: string) =>
+  body.replace(
+    /\\\[\\\[((?:\\.|[^\\\n])*?)\\\]\\\]/g,
+    (_, inner: string) => `[[${inner.replace(/\\([\\`*_~|])/g, '$1')}]]`,
+  );
+const tidy = (value: any) => {
+  if (value && typeof value === 'object') {
+    if (typeof value.body === 'string') value.body = fromEditor(value.body);
+    if (value.page && typeof value.page.body === 'string')
+      value.page.body = fromEditor(value.page.body);
+  }
+  return value;
 };
 
 export class ApiError extends Error {
@@ -62,8 +86,8 @@ export class SandboxClient {
         await this.wait(61_000);
         continue;
       }
-      if (!res.ok) throw new ApiError(res.status, body);
-      return body as T;
+      if (!res.ok) throw new ApiError(res.status, tidy(body));
+      return tidy(body) as T;
     }
   }
 
@@ -73,8 +97,9 @@ export class SandboxClient {
       spaces: { id: string; name: string }[];
     }>('GET', '/me');
   }
+  /** privateFolderId: the one folder of its owner's private space opened to this seat. */
   spaces() {
-    return this.call<{ id: string; name: string }[]>('GET', '/spaces');
+    return this.call<{ id: string; name: string; privateFolderId?: string }[]>('GET', '/spaces');
   }
   folders(spaceId: string) {
     return this.call<Folder[]>('GET', `/spaces/${spaceId}/folders`);
@@ -95,6 +120,8 @@ export class SandboxClient {
       body: string;
       visibility: 'space' | 'private';
       parentId: string | null;
+      name?: string;
+      fields?: [string, string][];
     },
   ) {
     return this.call<Page | Suggested>('POST', `/spaces/${spaceId}/pages`, input);
@@ -108,6 +135,8 @@ export class SandboxClient {
       parentId?: string | null;
       archived?: true;
       baseUpdatedAt?: string;
+      name?: string | null;
+      fields?: [string, string][];
     },
   ) {
     return this.call<Page | Suggested | { id: string; archived: true }>(

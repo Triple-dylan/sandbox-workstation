@@ -452,6 +452,9 @@ export async function createApp(options: AppOptions) {
       const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
       return send(res, 200, {
         ...snap,
+        seatPresence: await seats.presence(
+          snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
+        ),
         signIn: mode,
         mayStartWorkspace: !block,
         ...(block ? { startWorkspaceNote: block } : {}),
@@ -1006,6 +1009,8 @@ export async function createApp(options: AppOptions) {
             ...('parentId' in input ? { parentId: str('parentId') || null } : {}),
             ...(typeof input.archived === 'boolean' ? { archived: input.archived } : {}),
             ...(typeof input.pinned === 'boolean' ? { pinned: input.pinned } : {}),
+            ...('name' in input ? { name: str('name') || null } : {}),
+            ...('fields' in input ? { fields: input.fields as [string, string][] | null } : {}),
             ...(input.visibility === 'private' || input.visibility === 'space'
               ? { visibility: input.visibility }
               : {}),

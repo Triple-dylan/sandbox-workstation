@@ -20,6 +20,7 @@ import { cellEdits, colName, evaluate } from '../../../shared/formula.ts';
 import { readSheet } from '../../../shared/sheet.ts';
 import { readOp, runOp } from '../../../shared/sheetOps.ts';
 import { REACTIONS } from '../../../shared/types.ts';
+import { seatHears } from '../agents/presence.ts';
 import type { Conversation, Id, Message, Proposal, Resource, User } from '../../../shared/types.ts';
 
 /** Which agents can be spoken to in a conversation. Mirrors the server's rule. */
@@ -494,7 +495,7 @@ export function Composer({
   anchor?: { resourceId: Id; quote: string } | null;
   autoFocus?: boolean;
 }) {
-  const { s, ui, setUi, run, pick, resource, space } = useWorkspace();
+  const { s, ui, setUi, run, pick, resource, space, user } = useWorkspace();
   const text = ui.drafts[draftKey] ?? '';
   const setText = (value: string) =>
     setUi((old) => ({ drafts: { ...old.drafts, [draftKey]: value } }));
@@ -518,11 +519,26 @@ export function Composer({
             ? conversation.participantIds.includes(u.id)
             : s.members.some((m) => m.spaceId === space.id && m.userId === u.id)),
       );
+  // Agents that run elsewhere and joined this workspace, in its channels and page discussions.
+  const elsewhere =
+    privateAgent || conversation?.kind === 'dm'
+      ? []
+      : s.users
+          .filter(
+            (u) =>
+              u.role === 'outside' &&
+              !u.retired &&
+              s.members.some(
+                (m) => m.spaceId === (conversation?.spaceId ?? space.id) && m.userId === u.id,
+              ),
+          )
+          .map((u) => ({ user: u, says: seatHears(s, u.id, user(u.ownerId)?.name) }));
   const mentions = useMentions({
     text,
     setText,
     agents: privateAgent ? [] : agents,
     people,
+    elsewhere,
     jobs: s.jobs,
     box,
   });

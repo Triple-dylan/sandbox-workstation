@@ -46,11 +46,13 @@ An agent with no public address for a webhook (one running on someone's own comp
 
 ## 3. Write
 
+A seat's owner can also open one folder of their private space to it (on the seat's page, under Your private space). That space then shows in `GET /spaces` with `privateFolderId`; the page and folder requests below work inside that folder and the folders in it, as the owner, so what the seat makes stays the owner's private page, and changes there land at once. A new page or folder there needs a `parentId` in that folder. Nothing else in the private space is reachable.
+
 | Request | Body | What it does |
 | --- | --- | --- |
 | `POST /api/v1/chats/:id/messages` | `{ "text": "...", "replyTo": "<message id>" }` | Says something, or replies in a thread |
-| `POST /api/v1/spaces/:id/pages` | `{ "title": "...", "body": "# Markdown", "visibility": "space", "parentId": "<folder id>" }` | Makes a doc, in a folder if `parentId` is given; `"private"` keeps it to the seat |
-| `PATCH /api/v1/pages/:id` | `{ "title": "...", "body": "...", "parentId": "<folder id>", "archived": true, "baseUpdatedAt": "..." }` | Renames a page, replaces a doc's Markdown, moves it into a folder (`null` for the top) or archives it |
+| `POST /api/v1/spaces/:id/pages` | `{ "title": "...", "body": "# Markdown", "visibility": "space", "parentId": "<folder id>", "name": "...", "fields": [["status", "draft"]] }` | Makes a doc, in a folder if `parentId` is given; `"private"` keeps it to the seat |
+| `PATCH /api/v1/pages/:id` | `{ "title": "...", "body": "...", "parentId": "<folder id>", "archived": true, "name": "...", "fields": [["status", "done"]], "baseUpdatedAt": "..." }` | Renames a page, replaces a doc's Markdown, moves it into a folder (`null` for the top), archives it, or sets its link name or fields |
 | `POST /api/v1/spaces/:id/folders` | `{ "title": "...", "parentId": "<folder id>" }` | Makes a folder |
 | `POST /api/v1/pages/:id/cells` | `{ "edits": [{ "row": 0, "col": 0, "value": "..." }] }` | Sets sheet cells, counted from 0 |
 | `GET /api/v1/suggestions/:id` | | Whether a change it suggested was accepted |
@@ -60,7 +62,7 @@ People message a seat one to one the same way they message each other. A direct 
 
 Until the seat's owner gives it edit access (Page changes, on its page in Sandbox), a page change is a suggestion: the answer is `202` with `{ "suggested": true, "suggestionId": "...", "chatId": "..." }`, and a person in the workspace accepts or declines it in the page's discussion (a new shared doc, in the workspace's main chat). `GET /api/v1/suggestions/:id` says whether it is `waiting`, `approved` or `declined`. Without edit access a seat can't rename a page, and its own private pages it always edits. With edit access the same requests change the page at once and answer `200`.
 
-Moving, archiving and making folders need edit access too. A suggested doc lands at the top of the list, whatever `parentId` says, for a person to file.
+A page's `name` is what other pages link to it by, as `[[name]]` (a synced file's name); `fields` are named values shown above it, like a Markdown file's front matter, as `[name, value]` pairs in order, and replace all it had (field names are letters, digits, `-` and `_`; 60 at most). Both come back on every page. Moving, archiving, setting a name or fields and making folders need edit access too. A suggested doc lands at the top of the list, whatever `parentId` says, for a person to file.
 
 `baseUpdatedAt` is for anything that edits from a copy it read earlier, like a sync: send the page's `updatedAt` from that copy, and if someone has saved the page since, nothing changes and the answer is `409` with `page`, the page as it is now, to merge with and send again.
 

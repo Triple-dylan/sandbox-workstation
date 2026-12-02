@@ -204,3 +204,51 @@ test('api writes: a looping agent is slowed down; its reads are not', async () =
   assert.equal(last, 429);
   assert.equal((await call('GET', '/me')).status, 200);
 });
+
+test('api writes: a page carries a link name and fields, changed only with edit access', async () => {
+  const { app, store, dylan, maya, launch, seat, call } = await setup();
+  const plan = await store.createResource(maya.id, { spaceId: launch.id, kind: 'doc', body: 'x' });
+  // Without edit access, fields can't be suggested: it says why.
+  const refused = await call('PATCH', `/pages/${plan.id}`, { fields: [['status', 'active']] });
+  assert.equal(refused.status, 403);
+  assert.match(refused.body.error, /name or fields/);
+
+  await app.seats.setDirectEdits(dylan.id, seat.agent.id, true);
+  const made = await call('POST', `/spaces/${launch.id}/pages`, {
+    title: 'Lucas',
+    body: 'Brother.',
+    name: 'lucas',
+    fields: [
+      ['type', 'person'],
+      ['status', 'active'],
+    ],
+  });
+  assert.equal(made.status, 200);
+  assert.equal(made.body.name, 'lucas');
+  assert.deepEqual(made.body.fields, [
+    ['type', 'person'],
+    ['status', 'active'],
+  ]);
+  const edited = await call('PATCH', `/pages/${made.body.id}`, {
+    fields: [['status', 'away']],
+    baseUpdatedAt: made.body.updatedAt,
+  });
+  assert.equal(edited.status, 200);
+  assert.deepEqual(edited.body.fields, [['status', 'away']]);
+  assert.equal(edited.body.name, 'lucas', 'the name stays when only fields change');
+  const listed = await call('GET', `/spaces/${launch.id}/pages`);
+  assert.deepEqual(listed.body.find((p: any) => p.id === made.body.id).fields, [
+    ['status', 'away'],
+  ]);
+  // Sent unchanged, nothing is saved again.
+  const same = await call('PATCH', `/pages/${made.body.id}`, { fields: [['status', 'away']] });
+  assert.equal(same.body.updatedAt, edited.body.updatedAt);
+  // A field name that a Markdown header couldn't hold is refused.
+  const bad = await call('PATCH', `/pages/${made.body.id}`, { fields: [['two words', 'x']] });
+  assert.equal(bad.status, 400);
+  // Cleared: no name, no fields.
+  const cleared = await call('PATCH', `/pages/${made.body.id}`, { name: null, fields: [] });
+  assert.equal(cleared.body.name, null);
+  assert.deepEqual(cleared.body.fields, []);
+  assert.equal((await store.resource(made.body.id))!.name, undefined);
+});
