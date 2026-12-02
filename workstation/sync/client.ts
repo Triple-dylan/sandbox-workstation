@@ -21,6 +21,26 @@ export type Suggestion = {
   pageId: string | null;
 };
 
+/**
+ * Sandbox's editor saves `[[slug]]` as `\[\[slug\]\]`: it escapes square brackets so they can't
+ * read as a Markdown link. Knowledge bases kept for Obsidian (like Mimir's Well) link with
+ * `[[slug]]`, so a page saved in the editor would otherwise break every link in its file. Put them
+ * back as they were.
+ */
+export const fromEditor = (body: string) =>
+  body.replace(
+    /\\\[\\\[((?:\\.|[^\\\n])*?)\\\]\\\]/g,
+    (_, inner: string) => `[[${inner.replace(/\\([\\`*_~|])/g, '$1')}]]`,
+  );
+const tidy = (value: any) => {
+  if (value && typeof value === 'object') {
+    if (typeof value.body === 'string') value.body = fromEditor(value.body);
+    if (value.page && typeof value.page.body === 'string')
+      value.page.body = fromEditor(value.page.body);
+  }
+  return value;
+};
+
 export class ApiError extends Error {
   status: number;
   data: any;
@@ -62,8 +82,8 @@ export class SandboxClient {
         await this.wait(61_000);
         continue;
       }
-      if (!res.ok) throw new ApiError(res.status, body);
-      return body as T;
+      if (!res.ok) throw new ApiError(res.status, tidy(body));
+      return tidy(body) as T;
     }
   }
 

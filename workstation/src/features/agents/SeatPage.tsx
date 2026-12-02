@@ -59,6 +59,11 @@ export function connectLines(token: string) {
       name: 'Any other MCP client',
       text: `URL: ${url}\nHeader: Authorization: Bearer ${token}`,
     },
+    // The connector runs it on your computer when it is @mentioned (docs/LOCAL-AGENTS.md).
+    ...(['claude', 'codex'] as const).map((agent) => ({
+      name: `Answer @mentions with ${agent === 'claude' ? 'Claude Code' : 'Codex'} on your computer`,
+      text: `# in the folder it should work in; leave it running\nSANDBOX_TOKEN=${token} npx -y ${location.origin}/connect/sandbox-connect.tgz ${agent} --sandbox ${location.origin}`,
+    })),
   ];
 }
 
@@ -96,7 +101,8 @@ export function SeatPage({ who }: { who: User }) {
       signs in with a token. In its workspaces it is a member like a person: it reads what they
       share, never anyone's private pages, and its page changes wait for someone to accept them
       unless its owner gave it edit access. Tag <b>@{who.name}</b> in a chat and it sees the message
-      next time it checks its inbox.
+      next time it checks its inbox, or at once if it runs Sandbox's connector on its owner's
+      computer.
     </p>
   );
   if (!mine)

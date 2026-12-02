@@ -170,3 +170,18 @@ test('changes: a seat holds at most four answers open at once', async () => {
   assert.ok(Date.now() - t0 < 1000, 'the fifth answers at once');
   await Promise.all(held);
 });
+
+test('changes: waiting with no cursor starts when asked, not when it reads again', async () => {
+  const { store, maya, sam, general, elsewhere, get } = await setup();
+  const pending = get('/changes?wait=10');
+  await new Promise((r) => setTimeout(r, 150));
+  // Stirs the store, so it reads again before Maya speaks.
+  await store.postMessage(sam.id, { conversationId: elsewhere.id, text: 'not yours' });
+  await new Promise((r) => setTimeout(r, 150));
+  const hello = await store.postMessage(maya.id, { conversationId: general.id, text: 'Morning' });
+  const answer = await pending;
+  assert.deepEqual(
+    answer.body.changes.map((c: any) => c.message?.id),
+    [hello.id],
+  );
+});
