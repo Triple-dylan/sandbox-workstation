@@ -33,7 +33,8 @@ test('templates: each is complete and uses only settings agents already have', (
     assert.ok(!ids.has(t.id), `${t.id} is listed once`);
     ids.add(t.id);
     assert.ok(t.name.length > 0 && t.name.length <= 40, `${t.id} has a short name`);
-    assert.ok(t.role, `${t.id} says what it does`);
+    // A role shows under the name only when the name doesn't already say what it does.
+    assert.ok(t.role !== '' && t.role !== t.name, `${t.id} shows no empty or repeated role`);
     assert.ok(t.purpose.length <= 300 && t.instructions.length <= 4000);
     assert.ok((AGENT_FORMS as readonly string[]).includes(t.form));
     assert.ok(['ask', 'small', 'plan'].includes(t.approvals));
@@ -44,18 +45,18 @@ test('templates: each is complete and uses only settings agents already have', (
 
 test('templates: a workspace agent made from one gets its instructions, approvals, look and skills', async () => {
   const { store, dylan, maya, launch } = await setup();
-  const oracle = agentTemplate('oracle')!;
+  const researcher = agentTemplate('researcher')!;
   const agent = await store.newAgent(dylan.id, {
-    name: 'Oracle',
-    purpose: oracle.purpose,
+    name: 'Researcher',
+    purpose: researcher.purpose,
     spaceId: launch.id,
-    template: 'oracle',
+    template: 'researcher',
   });
-  assert.equal(agent.instructions, oracle.instructions);
-  assert.equal(agent.approvals, oracle.approvals);
-  assert.equal(agent.character?.form, oracle.form);
+  assert.equal(agent.instructions, researcher.instructions);
+  assert.equal(agent.approvals, researcher.approvals);
+  assert.equal(agent.character?.form, researcher.form);
   const skills = await store.skillsOf(agent.id);
-  assert.deepEqual(skills.map((k) => k.name).sort(), oracle.skills.map((k) => k.name).sort());
+  assert.deepEqual(skills.map((k) => k.name).sort(), researcher.skills.map((k) => k.name).sort());
   // The skills are the workspace's, so everyone in it sees and can reuse them.
   assert.ok(skills.every((k) => k.spaceId === launch.id));
   const mayaSees = await store.snapshot(maya.id, [], { id: 'x', label: 'x' });
@@ -65,14 +66,14 @@ test('templates: a workspace agent made from one gets its instructions, approval
 test('templates: a second agent from the same template reuses the skills instead of copying them', async () => {
   const { store, dylan, launch } = await setup();
   const first = await store.newAgent(dylan.id, {
-    name: 'Bard',
+    name: 'Editor',
     spaceId: launch.id,
-    template: 'bard',
+    template: 'editor',
   });
   const second = await store.newAgent(dylan.id, {
-    name: 'Second bard',
+    name: 'Second editor',
     spaceId: launch.id,
-    template: 'bard',
+    template: 'editor',
   });
   const a = (await store.skillsOf(first.id)).map((k) => k.id).sort();
   const b = (await store.skillsOf(second.id)).map((k) => k.id).sort();
@@ -84,9 +85,9 @@ test('templates: a second agent from the same template reuses the skills instead
 test('templates: typed instructions win, a personal agent keeps its skills private, and an unknown template is refused', async () => {
   const { store, dylan, maya, launch } = await setup();
   const mine = await store.newAgent(dylan.id, {
-    name: 'My navigator',
+    name: 'My analyst',
     instructions: 'Only the Q1 budget.',
-    template: 'navigator',
+    template: 'analyst',
   });
   assert.equal(mine.instructions, 'Only the Q1 budget.');
   assert.equal(mine.role, 'personal');

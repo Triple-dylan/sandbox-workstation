@@ -6,15 +6,15 @@ import type { AgentForm, ApprovalLevel } from './types.ts';
  * the agent is an ordinary agent: a later change here never rewrites one already made.
  *
  * Kept as plain data, not Markdown files, so the server and the one-file in-page build read the
- * same list with no parser. To add a template, add an entry here in a pull request: a name with
- * some character, the plain role shown under it, and only fields agents already have.
+ * same list with no parser. To add a template, add an entry here in a pull request: a plain name
+ * (or a role under it when the name doesn't say what it does), and only fields agents already have.
  */
 export type AgentTemplate = {
   id: string;
-  /** The suggested name, with a sci-fi, medieval or mystical feel. Editable before Create. */
+  /** The suggested name, editable before Create. Plain, so it says what the agent does. */
   name: string;
-  /** What it does, in plain words, shown under the name so nobody has to guess. */
-  role: string;
+  /** What it does, shown under the name, only for a name that doesn't already say it. */
+  role?: string;
   form: AgentForm;
   /** Its one line: shown in the list and used to route requests to it. At most 300 characters. */
   purpose: string;
@@ -31,9 +31,8 @@ export type AgentTemplate = {
 
 export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
   {
-    id: 'oracle',
-    name: 'Oracle',
-    role: 'Researcher',
+    id: 'researcher',
+    name: 'Researcher',
     form: 'searching',
     purpose: 'Finds and reads sources, and answers with where each point came from.',
     instructions:
@@ -53,9 +52,8 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
     ],
   },
   {
-    id: 'bard',
-    name: 'Bard',
-    role: 'Editor',
+    id: 'editor',
+    name: 'Editor',
     form: 'composing',
     purpose: "Drafts and tightens writing in the workspace's own voice.",
     instructions:
@@ -75,9 +73,8 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
     ],
   },
   {
-    id: 'navigator',
-    name: 'Navigator',
-    role: 'Analyst',
+    id: 'analyst',
+    name: 'Analyst',
     form: 'solving',
     purpose: 'Works in sheets: totals, summaries, and explaining what a number means.',
     instructions:
@@ -97,9 +94,8 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
     ],
   },
   {
-    id: 'captain',
-    name: 'Captain',
-    role: 'Project manager',
+    id: 'project-manager',
+    name: 'Project manager',
     form: 'working',
     purpose: 'Keeps track of goals, owners and dates, and flags what is late or has no owner.',
     instructions:
@@ -119,9 +115,8 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
     ],
   },
   {
-    id: 'chronicler',
-    name: 'Chronicler',
-    role: 'Note taker',
+    id: 'note-taker',
+    name: 'Note taker',
     form: 'listening',
     purpose: 'Turns notes and transcripts into decisions and to-dos.',
     instructions:

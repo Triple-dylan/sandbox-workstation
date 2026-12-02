@@ -350,8 +350,8 @@ export function NewChannel() {
 }
 
 /**
- * A new agent: a name and what it is for, or a ready-made one to start from (Oracle, Bard and the
- * rest, shared/agentTemplates.ts). Its instructions, look and skills are on its page.
+ * A new agent: a name and what it is for, or a ready-made one to start from (Researcher, Editor and
+ * the rest, shared/agentTemplates.ts). Its instructions, look and skills are on its page.
  */
 export function NewAgent() {
   const ws = useWorkspace();
@@ -487,7 +487,11 @@ export function NewAgent() {
             onClick={() => pick(t?.id ?? null)}
           >
             <b>{t?.name ?? (outside ? 'Other' : 'Blank')}</b>
-            <span>{t?.role ?? (outside ? 'Any MCP client' : 'Start empty')}</span>
+            {!t ? (
+              <span>{outside ? 'Any MCP client' : 'Start empty'}</span>
+            ) : (
+              t.role && <span>{t.role}</span>
+            )}
           </button>
         ))}
       </div>
@@ -499,8 +503,8 @@ export function NewAgent() {
       ) : (
         shown && (
           <div className="list-new-says">
-            {shown.name} · {shown.role}. Comes with {shown.skills.map((k) => k.name).join(', ')},
-            and {APPROVAL_SAYS[shown.approvals]}.
+            {shown.role ? `${shown.name} · ${shown.role}` : shown.name}. Comes with{' '}
+            {shown.skills.map((k) => k.name).join(', ')}, and {APPROVAL_SAYS[shown.approvals]}.
           </div>
         )
       )}
