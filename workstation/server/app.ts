@@ -783,6 +783,14 @@ export async function createApp(options: AppOptions) {
         return send(res, 200, { ok: true });
       }
     }
+    if (path === '/api/github/peek' && method === 'GET') {
+      const query = new URL(req.url ?? '/', 'http://local').searchParams;
+      return send(
+        res,
+        200,
+        await github.peek(me.id, query.get('spaceId') ?? '', query.get('url') ?? ''),
+      );
+    }
     if (path === '/api/github/items' && method === 'POST')
       return send(
         res,

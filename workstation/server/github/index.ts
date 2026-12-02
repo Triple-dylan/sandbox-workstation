@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { AccessError, InputError, type Store } from '../store.ts';
 import { list, oneOf } from '../sql/index.ts';
-import type { GitHubInfo, GitHubLive, Id, Resource } from '../../shared/types.ts';
+import type { GitHubInfo, GitHubLive, GitHubPeek, Id, Resource } from '../../shared/types.ts';
 import { GitHubError, githubApp, parseItemUrl, type GitHubApi, type GitHubItem } from './api.ts';
 
 const kindName = (kind: string) => (kind === 'pull' ? 'pull request' : 'issue');
@@ -49,6 +49,8 @@ export class GitHub {
   private states = new Map<string, { userId: Id; spaceId: Id; at: number }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private pulling = new Set<Id>();
+  /** Items read for chat cards in the last minute, so a busy chat doesn't ask GitHub again. */
+  private peeked = new Map<string, { item: GitHubItem; at: number }>();
 
   constructor(store: Store, env: NodeJS.ProcessEnv, api?: GitHubApi) {
     this.store = store;
@@ -233,6 +235,58 @@ export class GitHub {
     );
     this.store.changed();
     return { id: page.id, title: page.title, existing: false };
+  }
+
+  /**
+   * What a pasted issue or pull request link is, for a card in a chat: read through the
+   * workspace's installation, with the page that already follows it if this person can open one.
+   */
+  async peek(userId: Id, spaceId: Id, url: string): Promise<GitHubPeek> {
+    const ref = parseItemUrl(url);
+    if (!ref) throw new InputError('Not a GitHub issue or pull request link.');
+    this.ready();
+    await this.store.requireMember(userId, spaceId);
+    const install = await this.install(spaceId);
+    if (!install) throw new InputError('GitHub is not added to this workspace yet.');
+    const key = `${install.id}:${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase();
+    const kept = this.peeked.get(key);
+    let item: GitHubItem;
+    if (kept && Date.now() - kept.at < 60_000) item = kept.item;
+    else {
+      try {
+        item = await this.api.item(install.id, ref);
+      } catch (error) {
+        throw new InputError(this.says(error, ref.kind, install.account));
+      }
+      if (this.peeked.size > 500) this.peeked.clear();
+      this.peeked.set(key, { item, at: Date.now() });
+    }
+    let pageId: Id | null = null;
+    const rows = await this.store.sql.all(
+      'select resource_id from github_items where space_id = ? and lower(owner) = lower(?) and lower(repo) = lower(?) and number = ?',
+      spaceId,
+      ref.owner,
+      ref.repo,
+      ref.number,
+    );
+    for (const row of rows) {
+      const page = await this.store.resource(String(row.resource_id));
+      if (page && (await this.store.canReadResource(userId, page))) {
+        pageId = page.id;
+        break;
+      }
+    }
+    return {
+      url: item.url,
+      kind: item.kind,
+      repo: `${item.owner}/${item.repo}`,
+      number: item.number,
+      title: item.title,
+      state: item.state,
+      checks: item.checks,
+      author: item.author,
+      pageId,
+    };
   }
 
   /** Whether a page follows GitHub. */

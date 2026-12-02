@@ -6642,7 +6642,7 @@ select:focus-visible {
   background: color-mix(in oklab, #d33 14%, transparent);
   color: var(--ink);
 }
-.sheet-tools .link-status button,
+.link-status > button,
 .link-status a {
   border: 0;
   padding: 3px;
@@ -6657,6 +6657,55 @@ select:focus-visible {
   color: var(--ink);
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* An issue or pull request page's header, and GitHub links in chats as cards. */
+.doc-tools .link-status {
+  margin-right: 6px;
+}
+.gh-cards {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  max-width: 460px;
+}
+.gh-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.gh-card > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.gh-card.gh-open > svg {
+  color: #2f9e5a;
+}
+.gh-card.gh-merged > svg {
+  color: #8250df;
+}
+.gh-card.gh-closed > svg {
+  color: #c4433b;
+}
+.gh-card-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.gh-card-text a {
+  color: var(--ink);
+  text-decoration: none;
+}
+.gh-card-text a:hover {
+  text-decoration: underline;
+}
+.gh-card-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
 }
 
 /* Settings → Connections: one line per place sheets are linked from. */
