@@ -205,6 +205,35 @@ test('github: an owner adds GitHub to a workspace, members bring in issues and P
   ).json();
   assert.deepEqual(twice, { id: made.id, title: page!.title, existing: true });
 
+  // A link pasted in a chat: what it is, read through the workspace's app, before it's brought in.
+  const peekPr = async (as: typeof p) =>
+    (
+      await as.get(
+        `/github/peek?spaceId=${launch.id}&url=${encodeURIComponent('https://github.com/acme/rocket/pull/12')}`,
+      )
+    ).json();
+  assert.deepEqual(await peekPr(b), {
+    url: 'https://github.com/acme/rocket/pull/12',
+    kind: 'pull',
+    repo: 'acme/rocket',
+    number: 12,
+    title: 'Fix the launch button on Safari',
+    state: 'open',
+    checks: { passed: 3, failed: 0, running: 1 },
+    author: 'sam',
+    pageId: null,
+  });
+  const outsider = await store.createHuman('Olu');
+  const o = await as(outsider.id);
+  const notThere = await o.get(
+    `/github/peek?spaceId=${launch.id}&url=${encodeURIComponent(issueUrl)}`,
+  );
+  assert.equal(notThere.status, 403, 'only members read through the workspace app');
+  const peekIssue = await (
+    await b.get(`/github/peek?spaceId=${launch.id}&url=${encodeURIComponent(issueUrl)}`)
+  ).json();
+  assert.equal(peekIssue.pageId, made.id, 'it names the page already here');
+
   // A pull request says its checks; the snapshot carries where each stands.
   const pr = await (
     await p.send('/github/items', {
@@ -214,6 +243,7 @@ test('github: an owner adds GitHub to a workspace, members bring in issues and P
   ).json();
   snap = await (await p.get('/snapshot')).json();
   assert.equal(snap.githubLive[pr.id].state, 'open');
+  assert.equal((await peekPr(p)).pageId, pr.id);
   assert.deepEqual(snap.githubLive[pr.id].checks, { passed: 3, failed: 0, running: 1 });
   assert.equal(snap.githubLive[made.id].repo, 'acme/rocket');
   assert.equal(snap.github.spaces[launch.id].items, 2);

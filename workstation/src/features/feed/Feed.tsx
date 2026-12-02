@@ -15,6 +15,7 @@ import { Actor, Character, agentState, nameStyle } from '../agents/Character.tsx
 import { proposalText } from '../agents/proposal.ts';
 import { addressed, markMentions, mentions as mentionsMe, useMentions } from './mentions.tsx';
 import { DRAG, pagesNamed } from '../../app/scope.ts';
+import { GitHubCards } from '../connectors/GitHubCards.tsx';
 import { cellEdits, colName, evaluate } from '../../../shared/formula.ts';
 import { readSheet } from '../../../shared/sheet.ts';
 import { readOp, runOp } from '../../../shared/sheetOps.ts';
@@ -394,6 +395,7 @@ export function MessageView({
         )}
         <Md text={markMentions(m.text, mentionable)} />
         {m.embed && <LivePiece embed={m.embed} />}
+        <GitHubCards text={m.text} spaceId={conversationSpace} />
         {m.resolved && !m.anchor && (
           <span className="decided" title="Marked decided. Agents treat it as settled.">
             <Check size={12} /> Decided
