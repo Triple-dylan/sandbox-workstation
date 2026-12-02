@@ -277,9 +277,32 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
     history.replaceState(null, '', location.pathname);
     const after = takeAfterConnect(done ?? '');
     if (failed || !done) return notify(`Not connected: ${failed}`);
-    const name = done === 'google' ? 'Google Sheets' : 'Excel';
     const show = (spaceId: string, pageId: string) =>
       setUi({ spaceId, panes: [{ type: 'page', id: pageId }], active: 0 });
+    if (done === 'github') {
+      const spaceId = q.get('space') ?? '';
+      const where = s.spaces.find((x) => x.id === spaceId)?.name ?? 'the workspace';
+      if (after?.then === 'link')
+        void run(() =>
+          api<{ id: string; title: string }>('/github/items', {
+            body: { spaceId, url: after.url, visibility: after.mine ? 'private' : 'space' },
+          }),
+        ).then((made) => {
+          if (!made) return;
+          show(spaceId, made.id);
+          notify(`GitHub is added to ${where}. Brought in ${made.title}.`);
+        });
+      else if (after?.then === 'open') {
+        const page = s.resources.find((r) => r.id === after.pageId);
+        if (page) show(page.spaceId, page.id);
+        notify(`GitHub is added to ${where} again. Its pages follow GitHub from now on.`);
+      } else
+        notify(
+          `GitHub is added to ${where}. Paste an issue or pull request link under Pages, + → Linked.`,
+        );
+      return;
+    }
+    const name = done === 'google' ? 'Google Sheets' : 'Excel';
     if (after?.then === 'link')
       void run(() =>
         api<{ id: string; title: string; tabs?: number }[]>('/sheets/link', {

@@ -212,6 +212,30 @@ export type Resource = {
   updatedBy: Id;
 };
 
+/** GitHub as one person sees it: whether this server can use it, and where it was added. */
+export type GitHubInfo = {
+  ready: boolean;
+  /** The settings this server still needs, named for whoever runs it. */
+  missing?: string[];
+  /** Workspaces it was added to, with the GitHub account and how many pages follow it there. */
+  spaces: Record<Id, { account: string; items: number; failing: number }>;
+};
+/** Where an issue or pull request page stands on GitHub, shown on the page. */
+export type GitHubLive = {
+  url: string;
+  kind: 'issue' | 'pull';
+  repo: string;
+  number: number;
+  state: 'open' | 'closed' | 'merged' | 'draft' | null;
+  checks: { passed: number; failed: number; running: number } | null;
+  comments: number;
+  syncedAt: string | null;
+  error: string | null;
+};
+/** A page brought in from GitHub: an issue or a pull request, kept in step with it. */
+export const followsGitHub = (r: Pick<Resource, 'source'>) =>
+  r.source?.name === 'GitHub' && (r.source.type === 'issue' || r.source.type === 'pull request');
+
 export type ConversationKind = 'channel' | 'dm' | 'agent-private' | 'discussion';
 export type Conversation = {
   id: Id;
@@ -435,6 +459,9 @@ export type Snapshot = {
     /** Not set up on this server: the settings it needs. */
     keys?: string[];
   }[];
+  /** GitHub: where it was added, and where each issue or pull request page stands. */
+  github?: GitHubInfo;
+  githubLive?: Record<Id, GitHubLive>;
 };
 
 /** What the composer sends. Exactly one destination; never inferred from a selection. */

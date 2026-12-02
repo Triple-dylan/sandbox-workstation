@@ -19,6 +19,8 @@ import { databaseAnswers, storageFor } from './storage.ts';
 import { AccessError, InputError, Store, workspaceCapNote } from './store.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
+import { GitHub } from './github/index.ts';
+import type { GitHubApi } from './github/api.ts';
 import { Collab } from './collab.ts';
 import { Seats, seatsApi } from './seats.ts';
 import { outsideApi } from './api.ts';
@@ -71,6 +73,8 @@ export type AppOptions = {
   browserService?: string;
   /** Where linked spreadsheets live. Tests pass stand-ins; by default Google Sheets and Excel. */
   providers?: Provider[];
+  /** GitHub. Tests pass a stand-in; by default the GitHub App in the environment. */
+  github?: GitHubApi;
   /** Checks a Google sign-in credential. Tests pass a stand-in; by default Google's keys are used. */
   verifyGoogle?: (credential: string, clientId: string) => Promise<GoogleAccount>;
   /** Outside agents' webhooks. Tests allow a local receiver and retry sooner. */
@@ -116,6 +120,7 @@ export async function createApp(options: AppOptions) {
         : (options.embedder ?? undefined),
   });
   const connectors = new Connectors(store, env, options.providers);
+  const github = new GitHub(store, env, options.github);
   const collab = new Collab(store);
   const seats = new Seats(store);
   // Before webhooks: an answer to a seat's ask is marked before its event goes out.
@@ -440,13 +445,49 @@ export async function createApp(options: AppOptions) {
     }
     if (path === '/api/snapshot' && method === 'GET') {
       const block = await startWorkspaceBlock(me.id);
+      const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
       return send(res, 200, {
-        ...(await store.snapshot(me.id, [...presence.values()], runtimeInfo)),
+        ...snap,
         signIn: mode,
         mayStartWorkspace: !block,
         ...(block ? { startWorkspaceNote: block } : {}),
         connectors: await connectors.info(me.id),
+        github: await github.info(me.id),
+        githubLive: await github.live(
+          snap.resources
+            .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
+            .map((r) => r.id),
+        ),
       });
+    }
+    // Adding GitHub to a workspace: off to GitHub to install the app, and back.
+    if (path === '/api/github/install' && method === 'GET') {
+      const query = new URL(req.url ?? '/', 'http://local').searchParams;
+      let location: string;
+      try {
+        location = await github.start(me.id, query.get('spaceId') ?? '');
+      } catch (error) {
+        location = `/?connect-error=${encodeURIComponent((error as Error).message)}`;
+      }
+      res.writeHead(302, { location, 'cache-control': 'no-store' });
+      return res.end();
+    }
+    if (path === '/api/github/callback' && method === 'GET') {
+      const query = new URL(req.url ?? '/', 'http://local').searchParams;
+      let note: string;
+      try {
+        const done = await github.finish(me.id, {
+          code: query.get('code') ?? '',
+          installationId: query.get('installation_id') ?? '',
+          state: query.get('state') ?? '',
+          setupAction: query.get('setup_action') ?? '',
+        });
+        note = `connected=github&space=${encodeURIComponent(done.spaceId)}`;
+      } catch (error) {
+        note = `connect-error=${encodeURIComponent((error as Error).message)}`;
+      }
+      res.writeHead(302, { location: `/?${note}`, 'cache-control': 'no-store' });
+      return res.end();
     }
     if (segments0(path) === 'connect' && method === 'GET') {
       const [, , , provider, step] = path.split('/');
@@ -735,6 +776,26 @@ export async function createApp(options: AppOptions) {
         return send(res, 200, { ok: true });
       }
     }
+    if (path === '/api/github/items' && method === 'POST')
+      return send(
+        res,
+        200,
+        await github.link(me.id, {
+          spaceId: str('spaceId'),
+          url: str('url'),
+          parentId: str('parentId') || null,
+          visibility: input.visibility === 'private' ? 'private' : 'space',
+        }),
+      );
+    if (
+      segments[0] === 'github' &&
+      segments[1] === 'spaces' &&
+      segments[2] &&
+      method === 'DELETE'
+    ) {
+      await github.remove(me.id, segments[2]);
+      return send(res, 200, { ok: true });
+    }
     if (segments[0] === 'connections' && segments[1] && method === 'DELETE') {
       await connectors.disconnect(me.id, segments[1]);
       return send(res, 200, { ok: true });
@@ -754,7 +815,8 @@ export async function createApp(options: AppOptions) {
       const page = await store.resource(segments[1]);
       if (!page || !(await store.canReadResource(me.id, page)))
         throw new AccessError('Not available.');
-      await connectors.pull(page.id);
+      if (await github.follows(page.id)) await github.pull(page.id);
+      else await connectors.pull(page.id);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'resources' && segments[1] && segments[2] === 'layout' && method === 'POST')
@@ -1069,6 +1131,7 @@ export async function createApp(options: AppOptions) {
     store,
     engine,
     connectors,
+    github,
     browsers,
     collab,
     seats,
@@ -1088,6 +1151,7 @@ export async function createApp(options: AppOptions) {
       asks.stop();
       mcp.stop();
       connectors.close();
+      github.close();
       await collab.stop();
       await browsers.stop();
       for (const res of streams.keys()) res.end();

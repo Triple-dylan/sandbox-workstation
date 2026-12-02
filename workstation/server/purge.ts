@@ -91,6 +91,7 @@ async function wipeResources(tx: Sql, resourceIds: Id[]) {
     [`delete from grants where resource_id in ${each}`, resources],
     [`delete from passage_vectors where resource_id in ${each}`, resources],
     [`delete from doc_states where resource_id in ${each}`, resources],
+    [`delete from github_items where resource_id in ${each}`, resources],
     [`delete from watches where resource_id in ${each}`, resources],
     [`delete from resources where id in ${each}`, resources],
   ];
@@ -156,6 +157,7 @@ export async function wipeSpace(tx: Sql, spaceId: Id) {
     [`delete from grants where resource_id in ${each}`, resources],
     [`delete from passage_vectors where resource_id in ${each}`, resources],
     [`delete from doc_states where resource_id in ${each}`, resources],
+    [`delete from github_items where resource_id in ${each}`, resources],
     [`delete from watches where resource_id in ${each} or agent_id in ${each}`, resources, agents],
     ['delete from resources where space_id = ?', spaceId],
     [`delete from agent_skills where skill_id in ${each} or agent_id in ${each}`, skills, agents],
@@ -167,6 +169,7 @@ export async function wipeSpace(tx: Sql, spaceId: Id) {
     ['delete from agent_requests where space_id = ?', spaceId],
     ['delete from goals where space_id = ?', spaceId],
     ['delete from browser_states where space_id = ?', spaceId],
+    ['delete from github_installs where space_id = ?', spaceId],
     [`delete from agent_usage where scope = 'space' and key = ?`, spaceId],
     ['delete from invites where space_id = ?', spaceId],
     [`delete from members where space_id = ? or user_id in ${each}`, spaceId, agents],

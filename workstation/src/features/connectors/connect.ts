@@ -1,8 +1,9 @@
 import type { Id } from '../../../shared/types.ts';
 
 /**
- * What to finish once someone is back from signing in to Google or Microsoft. Kept in this tab
- * only, so connecting from the link form or a sheet's Reconnect lands back where it started.
+ * What to finish once someone is back from signing in to Google or Microsoft, or from adding
+ * GitHub. Kept in this tab only, so connecting from the link form or a sheet's Reconnect lands
+ * back where it started.
  */
 export type AfterConnect =
   { then: 'link'; spaceId: Id; url: string; mine: boolean } | { then: 'open'; pageId: Id };
@@ -18,6 +19,20 @@ export function connect(provider: string, after?: AfterConnect) {
     // Without storage the sign-in still works; only the way back is lost.
   }
   location.assign(`/api/connect/${encodeURIComponent(provider)}`);
+}
+
+/**
+ * Sends this tab to GitHub to add it to a workspace (owners only), remembering what to finish
+ * once it is back, such as bringing in the issue whose link was pasted.
+ */
+export function addGitHub(spaceId: Id, after?: AfterConnect) {
+  try {
+    if (after) sessionStorage.setItem(KEY, JSON.stringify({ provider: 'github', ...after }));
+    else sessionStorage.removeItem(KEY);
+  } catch {
+    // Without storage it is still added; only the way back is lost.
+  }
+  location.assign(`/api/github/install?spaceId=${encodeURIComponent(spaceId)}`);
 }
 
 /** What was waiting for this provider's sign-in, taken once. */

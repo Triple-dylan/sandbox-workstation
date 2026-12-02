@@ -107,6 +107,15 @@ create table if not exists connections (
   refresh text, expires_at integer not null,
   primary key (user_id, provider)
 );
+create table if not exists github_installs (
+  space_id text primary key, installation_id text not null, account text not null,
+  installed_by text not null, installed_at text not null
+);
+create table if not exists github_items (
+  resource_id text primary key, space_id text not null, url text not null, owner text not null,
+  repo text not null, number integer not null, kind text not null, data text,
+  synced_at text, error text
+);
 create table if not exists watches (
   agent_id text not null, resource_id text not null, rule text not null, set_by text not null,
   last_state text, created_at text not null,
