@@ -186,7 +186,8 @@ export function Graph({
     ? ''
     : s.resources
         .filter((r) => r.spaceId === space.id && r.kind !== 'image')
-        .map((r) => r.body.length)
+        // A page's link name turns [[links]] to it into lines.
+        .map((r) => `${r.body.length}:${r.name ?? ''}`)
         .join(',');
   // Rebuild only when the tree's shape changes, not on every keystroke or presence update.
   // eslint-disable-next-line react-hooks/exhaustive-deps
