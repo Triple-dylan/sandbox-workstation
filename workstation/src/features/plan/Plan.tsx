@@ -13,7 +13,7 @@ import type { Goal, Id } from '../../../shared/types.ts';
 export function PlanList({ spaceId, compact = false }: { spaceId: Id; compact?: boolean }) {
   const { s, run, user, open } = useWorkspace();
   const [draft, setDraft] = useState('');
-  const goals = s.goals.filter((g) => g.spaceId === spaceId);
+  const goals = s.goals.filter((g) => g.spaceId === spaceId && !g.resourceId);
   const members = s.members.filter((m) => m.spaceId === spaceId).map((m) => user(m.userId)!);
   const people = members.filter((u) => u?.kind === 'human');
   const agents = members.filter((u) => u?.kind === 'agent' && !u.retired);

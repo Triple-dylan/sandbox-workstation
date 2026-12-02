@@ -8,6 +8,8 @@ import { passageVectors, type PassageVectors } from './sql/vectors.ts';
 import {
   CANVAS_KINDS,
   AGENT_FORMS,
+  GOAL_STATUSES,
+  INITIATIVE_STATUSES,
   PAGE_KINDS,
   REACTIONS,
   SHAPES,
@@ -27,7 +29,10 @@ import type {
   Character,
   Conversation,
   Goal,
+  GoalStatus,
   Id,
+  Initiative,
+  InitiativeStatus,
   Job,
   JobKind,
   JobStatus,
@@ -3173,33 +3178,122 @@ export class Store {
 
   // ---------- goals ----------
 
-  async goals(spaceId: Id): Promise<Goal[]> {
-    return (
-      await this.sql.all('select * from goals where space_id = ? order by position, rowid', spaceId)
-    ).map((r) => ({
+  private toGoal(r: Record<string, any>): Goal {
+    const status: GoalStatus = (GOAL_STATUSES as readonly string[]).includes(r.status)
+      ? r.status
+      : r.done
+        ? 'done'
+        : 'todo';
+    return {
       id: r.id,
       spaceId: r.space_id,
+      resourceId: r.resource_id ?? null,
+      initiativeId: r.initiative_id ?? null,
       title: r.title,
       ownerId: r.owner_id,
       agentId: r.agent_id,
       due: r.due,
-      done: !!r.done,
-      position: r.position,
+      status,
+      done: status === 'done',
+      position: Number(r.position),
       sourceMessageId: r.source_message_id,
       createdBy: r.created_by,
-    }));
+    };
+  }
+  /** Every goal in a space, the plan's steps and every page's goals, with no access check. */
+  async goals(spaceId: Id): Promise<Goal[]> {
+    return (
+      await this.sql.all('select * from goals where space_id = ? order by position, rowid', spaceId)
+    ).map((r) => this.toGoal(r));
+  }
+  /** The space's plan: its goals that belong to no page. */
+  async planOf(spaceId: Id): Promise<Goal[]> {
+    return (await this.goals(spaceId)).filter((g) => !g.resourceId);
+  }
+  /** The goals on one page, in order. Callers check that the page can be opened. */
+  async goalsOn(resourceId: Id): Promise<Goal[]> {
+    return (
+      await this.sql.all(
+        'select * from goals where resource_id = ? order by position, rowid',
+        resourceId,
+      )
+    ).map((r) => this.toGoal(r));
+  }
+  /** The goals in a space someone may see: the plan, and the goals of pages they can open. */
+  async goalsFor(userId: Id, spaceId: Id): Promise<Goal[]> {
+    const all = await this.goals(spaceId);
+    const pages = new Map<Id, boolean>();
+    const out: Goal[] = [];
+    for (const goal of all) {
+      if (!goal.resourceId) {
+        out.push(goal);
+        continue;
+      }
+      if (!pages.has(goal.resourceId)) {
+        const page = await this.resource(goal.resourceId);
+        pages.set(goal.resourceId, !!page && (await this.canReadResource(userId, page)));
+      }
+      if (pages.get(goal.resourceId)) out.push(goal);
+    }
+    return out;
+  }
+  /**
+   * Checks that someone may change a goal: a member of its space, and for a page's goal, someone
+   * who can open that page. Returns the goal's row.
+   */
+  private async requireGoal(actorId: Id, goalId: Id) {
+    const row = await this.sql.get('select * from goals where id = ?', goalId);
+    if (!row) throw new AccessError('Not available.');
+    await this.requireMember(actorId, row.space_id);
+    if (row.resource_id) {
+      const page = await this.resource(row.resource_id);
+      if (!page || !(await this.canReadResource(actorId, page)))
+        throw new AccessError('Not available.');
+    }
+    return row;
+  }
+  /** A date as YYYY-MM-DD, or null. */
+  private static day(value: string | null | undefined) {
+    return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+  }
+  /** An initiative of this space, or null. */
+  private async initiativeIn(spaceId: Id, initiativeId: Id | null | undefined) {
+    if (!initiativeId) return null;
+    const row = await this.sql.get(
+      'select id from initiatives where id = ? and space_id = ?',
+      initiativeId,
+      spaceId,
+    );
+    return row ? (row.id as Id) : null;
   }
   async createGoal(
     actorId: Id,
-    input: { spaceId: Id; title: string; sourceMessageId?: Id | null },
+    input: {
+      spaceId: Id;
+      title: string;
+      sourceMessageId?: Id | null;
+      /** The page the goal belongs to; none for a step in the space's plan. */
+      resourceId?: Id | null;
+      initiativeId?: Id | null;
+    },
   ) {
-    const space = await this.requireMember(actorId, input.spaceId);
+    let spaceId = input.spaceId;
+    let resourceId: Id | null = null;
+    if (input.resourceId) {
+      const page = await this.resource(input.resourceId);
+      if (!page || !isPage(page.kind) || !(await this.canReadResource(actorId, page)))
+        throw new AccessError('Not available.');
+      spaceId = page.spaceId;
+      resourceId = page.id;
+    }
+    const space = await this.requireMember(actorId, spaceId);
     const title = String(input.title ?? '')
       .trim()
       .slice(0, 200);
-    if (!title) throw new InputError('Write the step first.');
+    if (!title)
+      throw new InputError(resourceId ? 'Write the goal first.' : 'Write the step first.');
     let source: Id | null = null;
-    if (input.sourceMessageId) {
+    if (input.sourceMessageId && !resourceId) {
       // Only a message everyone in this space can read may be linked from its shared plan.
       const row = await this.sql.get(
         'select conversation_id from messages where id = ?',
@@ -3216,13 +3310,18 @@ export class Store {
     }
     const goalId = id();
     const position = Number(
-      (await this.sql.get(
-        'select coalesce(max(position), 0) + 1 n from goals where space_id = ?',
-        space.id,
-      ))!.n,
+      (resourceId
+        ? await this.sql.get(
+            'select coalesce(max(position), 0) + 1 n from goals where resource_id = ?',
+            resourceId,
+          )
+        : await this.sql.get(
+            'select coalesce(max(position), 0) + 1 n from goals where space_id = ? and resource_id is null',
+            space.id,
+          ))!.n,
     );
     await this.sql.run(
-      'insert into goals (id, space_id, title, owner_id, agent_id, due, done, position, source_message_id, created_by, created_at) values (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
+      'insert into goals (id, space_id, title, owner_id, agent_id, due, done, position, source_message_id, created_by, created_at, resource_id, initiative_id, status) values (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)',
       goalId,
       space.id,
       title,
@@ -3233,9 +3332,12 @@ export class Store {
       source,
       actorId,
       now(),
+      resourceId,
+      await this.initiativeIn(space.id, input.initiativeId),
+      'todo',
     );
     this.changed();
-    return (await this.goals(space.id)).find((g) => g.id === goalId)!;
+    return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
   }
   async updateGoal(
     actorId: Id,
@@ -3246,11 +3348,11 @@ export class Store {
       agentId?: Id | null;
       due?: string | null;
       done?: boolean;
+      status?: GoalStatus;
+      initiativeId?: Id | null;
     },
   ) {
-    const row = await this.sql.get('select * from goals where id = ?', goalId);
-    if (!row) throw new AccessError('Not available.');
-    await this.requireMember(actorId, row.space_id);
+    const row = await this.requireGoal(actorId, goalId);
     const memberOf = async (userId: Id | null | undefined, kind: 'human' | 'agent') => {
       if (!userId) return null;
       const u = await this.user(userId);
@@ -3258,28 +3360,39 @@ export class Store {
     };
     const title =
       patch.title === undefined ? row.title : patch.title.trim().slice(0, 200) || row.title;
+    const was = this.toGoal(row).status;
+    const status: GoalStatus =
+      patch.status && (GOAL_STATUSES as readonly string[]).includes(patch.status)
+        ? patch.status
+        : patch.done === undefined
+          ? was
+          : patch.done
+            ? 'done'
+            : was === 'done'
+              ? 'todo'
+              : was;
     await this.sql.run(
-      'update goals set title = ?, owner_id = ?, agent_id = ?, due = ?, done = ? where id = ?',
+      'update goals set title = ?, owner_id = ?, agent_id = ?, due = ?, done = ?, status = ?, initiative_id = ? where id = ?',
       title,
       patch.ownerId === undefined ? row.owner_id : await memberOf(patch.ownerId, 'human'),
       patch.agentId === undefined ? row.agent_id : await memberOf(patch.agentId, 'agent'),
-      patch.due === undefined
-        ? row.due
-        : patch.due && /^\d{4}-\d{2}-\d{2}$/.test(patch.due)
-          ? patch.due
-          : null,
-      patch.done === undefined ? row.done : patch.done ? 1 : 0,
+      patch.due === undefined ? row.due : Store.day(patch.due),
+      status === 'done' ? 1 : 0,
+      status,
+      patch.initiativeId === undefined
+        ? row.initiative_id
+        : await this.initiativeIn(row.space_id, patch.initiativeId),
       goalId,
     );
     this.changed();
-    return (await this.goals(row.space_id)).find((g) => g.id === goalId)!;
+    return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
   }
-  /** Moves a step one place earlier or later in its plan. */
+  /** Moves a goal one place earlier or later among its page's goals, or in the plan. */
   async moveGoal(actorId: Id, goalId: Id, direction: 'up' | 'down') {
-    const row = await this.sql.get('select space_id from goals where id = ?', goalId);
-    if (!row) throw new AccessError('Not available.');
-    await this.requireMember(actorId, row.space_id);
-    const order = await this.goals(row.space_id);
+    const row = await this.requireGoal(actorId, goalId);
+    const order = row.resource_id
+      ? await this.goalsOn(row.resource_id)
+      : await this.planOf(row.space_id);
     const index = order.findIndex((g) => g.id === goalId);
     const other = order[index + (direction === 'up' ? -1 : 1)];
     if (!other) return;
@@ -3290,10 +3403,144 @@ export class Store {
     this.changed();
   }
   async deleteGoal(actorId: Id, goalId: Id) {
-    const row = await this.sql.get('select space_id from goals where id = ?', goalId);
+    const row = await this.sql.get('select id from goals where id = ?', goalId);
     if (!row) return;
-    await this.requireMember(actorId, row.space_id);
+    await this.requireGoal(actorId, goalId);
     await this.sql.run('delete from goals where id = ?', goalId);
+    this.changed();
+  }
+
+  // ---------- initiatives ----------
+
+  private toInitiative(r: Record<string, any>): Initiative {
+    return {
+      id: r.id,
+      spaceId: r.space_id,
+      title: r.title,
+      detail: r.detail ?? '',
+      ownerId: r.owner_id ?? null,
+      due: r.due ?? null,
+      status: (INITIATIVE_STATUSES as readonly string[]).includes(r.status) ? r.status : 'active',
+      position: Number(r.position),
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+    };
+  }
+  /** A space's initiatives, in order. Everyone in the space sees them all. */
+  async initiatives(spaceId: Id): Promise<Initiative[]> {
+    return (
+      await this.sql.all(
+        'select * from initiatives where space_id = ? order by position, rowid',
+        spaceId,
+      )
+    ).map((r) => this.toInitiative(r));
+  }
+  private async requireInitiative(actorId: Id, initiativeId: Id) {
+    const row = await this.sql.get('select * from initiatives where id = ?', initiativeId);
+    if (!row) throw new AccessError('Not available.');
+    await this.requireMember(actorId, row.space_id);
+    return row;
+  }
+  async createInitiative(
+    actorId: Id,
+    input: { spaceId: Id; title: string; detail?: string; due?: string | null },
+  ) {
+    const space = await this.requireMember(actorId, input.spaceId);
+    const actor = await this.user(actorId);
+    if (actor?.kind !== 'human') throw new AccessError('Only people set initiatives.');
+    const title = String(input.title ?? '')
+      .trim()
+      .slice(0, 200);
+    if (!title) throw new InputError('Name the initiative first.');
+    const initiativeId = id();
+    const position = Number(
+      (await this.sql.get(
+        'select coalesce(max(position), 0) + 1 n from initiatives where space_id = ?',
+        space.id,
+      ))!.n,
+    );
+    await this.sql.run(
+      'insert into initiatives (id, space_id, title, detail, owner_id, due, status, position, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      initiativeId,
+      space.id,
+      title,
+      String(input.detail ?? '')
+        .trim()
+        .slice(0, 1000),
+      actorId,
+      Store.day(input.due),
+      'active',
+      position,
+      actorId,
+      now(),
+    );
+    this.changed();
+    return this.toInitiative(
+      (await this.sql.get('select * from initiatives where id = ?', initiativeId))!,
+    );
+  }
+  async updateInitiative(
+    actorId: Id,
+    initiativeId: Id,
+    patch: {
+      title?: string;
+      detail?: string;
+      ownerId?: Id | null;
+      due?: string | null;
+      status?: InitiativeStatus;
+    },
+  ) {
+    const row = await this.requireInitiative(actorId, initiativeId);
+    const owner = async (userId: Id | null | undefined) => {
+      if (!userId) return null;
+      const u = await this.user(userId);
+      return u?.kind === 'human' && (await this.isMember(userId, row.space_id)) ? userId : null;
+    };
+    await this.sql.run(
+      'update initiatives set title = ?, detail = ?, owner_id = ?, due = ?, status = ? where id = ?',
+      patch.title === undefined ? row.title : patch.title.trim().slice(0, 200) || row.title,
+      patch.detail === undefined ? row.detail : patch.detail.trim().slice(0, 1000),
+      patch.ownerId === undefined ? row.owner_id : await owner(patch.ownerId),
+      patch.due === undefined ? row.due : Store.day(patch.due),
+      patch.status && (INITIATIVE_STATUSES as readonly string[]).includes(patch.status)
+        ? patch.status
+        : row.status,
+      initiativeId,
+    );
+    this.changed();
+    return this.toInitiative(
+      (await this.sql.get('select * from initiatives where id = ?', initiativeId))!,
+    );
+  }
+  async moveInitiative(actorId: Id, initiativeId: Id, direction: 'up' | 'down') {
+    const row = await this.requireInitiative(actorId, initiativeId);
+    const order = await this.initiatives(row.space_id);
+    const index = order.findIndex((i) => i.id === initiativeId);
+    const other = order[index + (direction === 'up' ? -1 : 1)];
+    if (!other) return;
+    await this.sql.transaction(async (tx) => {
+      await tx.run(
+        'update initiatives set position = ? where id = ?',
+        other.position,
+        initiativeId,
+      );
+      await tx.run(
+        'update initiatives set position = ? where id = ?',
+        order[index].position,
+        other.id,
+      );
+    });
+    this.changed();
+  }
+  /** Removes an initiative. Goals that served it stay, no longer tied to it. */
+  async deleteInitiative(actorId: Id, initiativeId: Id) {
+    const row = await this.sql.get('select id from initiatives where id = ?', initiativeId);
+    if (!row) return;
+    await this.requireInitiative(actorId, initiativeId);
+    await this.sql.transaction(async (tx) => {
+      await tx.run('update goals set initiative_id = null where initiative_id = ?', initiativeId);
+      await tx.run('delete from initiatives where id = ?', initiativeId);
+    });
     this.changed();
   }
 
@@ -3483,9 +3730,16 @@ export class Store {
       return spaceIds.has(a.spaceId) && (!from || conversationIds.has(from));
     });
     const goals: Goal[] = [];
+    const initiatives: Initiative[] = [];
     const skills: Skill[] = [];
     for (const space of spaces) {
-      goals.push(...(await this.goals(space.id)));
+      // A page's goals go only to people who can open the page.
+      goals.push(
+        ...(await this.goals(space.id)).filter(
+          (g) => !g.resourceId || resourceIds.has(g.resourceId),
+        ),
+      );
+      initiatives.push(...(await this.initiatives(space.id)));
       skills.push(...(await this.skillsIn(space.id)));
     }
     const lastRead = Object.fromEntries(
@@ -3527,6 +3781,7 @@ export class Store {
             resources.some((r: Resource) => r.id === w.resourceId),
         ),
       goals,
+      initiatives,
       skills,
       activity,
       presence: visiblePresence,

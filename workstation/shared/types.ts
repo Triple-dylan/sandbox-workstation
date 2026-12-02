@@ -408,19 +408,52 @@ export type Approval = {
   createdAt: string;
 };
 
-/** A lightweight, ordered step: an owner, an optional agent and an optional date. Not a task system. */
+/** Where a goal stands. done is also kept as its own flag, for the plan's checkbox. */
+export const GOAL_STATUSES = ['todo', 'doing', 'done'] as const;
+export type GoalStatus = (typeof GOAL_STATUSES)[number];
+/**
+ * A lightweight, ordered goal: an owner, an optional agent and an optional date. Not a task system.
+ * With no page it is a step in the space's plan. On a page it is one of that page's goals, seen
+ * only by people who can open the page; on a project page those goals are its tasks.
+ */
 export type Goal = {
   id: Id;
   spaceId: Id;
+  /** The page it belongs to; null for the space's plan. */
+  resourceId: Id | null;
+  /** The space-wide initiative it works toward, if any. */
+  initiativeId: Id | null;
   title: string;
   ownerId: Id | null;
   agentId: Id | null;
   due: string | null;
+  status: GoalStatus;
   done: boolean;
   position: number;
   /** The message this step came from, when it was made from a pinned message. */
   sourceMessageId: Id | null;
   createdBy: Id;
+};
+
+export const INITIATIVE_STATUSES = ['active', 'paused', 'done'] as const;
+export type InitiativeStatus = (typeof INITIATIVE_STATUSES)[number];
+/**
+ * Something the whole space is working toward, set once for everyone in it: a launch, a quarter's
+ * push. Every member and every agent in the space sees the space's initiatives; goals on pages can
+ * say which one they serve.
+ */
+export type Initiative = {
+  id: Id;
+  spaceId: Id;
+  title: string;
+  /** Why it matters or what done looks like, in a line or two. */
+  detail: string;
+  ownerId: Id | null;
+  due: string | null;
+  status: InitiativeStatus;
+  position: number;
+  createdBy: Id;
+  createdAt: string;
 };
 
 /** What a pin on the board stores. The message stays where it was said; this only points at it. */
@@ -454,6 +487,8 @@ export type Snapshot = {
   /** Pages agents look after, for the pages and agents this person can see. */
   watches: Watch[];
   goals: Goal[];
+  /** The initiatives of every space this person is in. */
+  initiatives: Initiative[];
   skills: Skill[];
   /** Agents at work right now, as much as this person may know about each. */
   activity: Activity[];
