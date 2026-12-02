@@ -134,6 +134,8 @@ export type SheetLink = {
   linkedBy: Id;
   syncedAt: string | null;
   error?: string | null;
+  /** When only part of the original fits here: how much shows. */
+  note?: string | null;
 };
 /**
  * A sheet's stored form: rows of cells. A cell beginning with "=" is a formula. Formats and
@@ -439,6 +441,11 @@ export type Snapshot = {
     name: string;
     ready: boolean;
     account: string | null;
+    /** Live sheets linked through this person's sign-in, and how many are not syncing. */
+    linked?: number;
+    failing?: number;
+    /** Not set up on this server: the settings it needs. */
+    keys?: string[];
   }[];
 };
 

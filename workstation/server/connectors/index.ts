@@ -9,6 +9,17 @@ export type ConnectorInfo = {
   name: string;
   ready: boolean;
   account: string | null;
+  /** Live sheets linked through this person's sign-in, and how many of those are not syncing. */
+  linked: number;
+  failing: number;
+  /** When not set up on this server: the settings it needs. */
+  keys?: string[];
+};
+
+/** The server settings each connector needs before anyone can connect it. */
+const KEYS: Record<Provider['id'], string[]> = {
+  google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+  microsoft: ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET'],
 };
 
 /**
@@ -37,12 +48,19 @@ export class Connectors {
 
   async info(userId: Id): Promise<ConnectorInfo[]> {
     const mine = await this.store.connectionsOf(userId);
-    return this.providers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      ready: p.ready,
-      account: mine.find((c) => c.provider === p.id)?.account ?? null,
-    }));
+    const sheets = await this.store.linkedSheetsBy(userId);
+    return this.providers.map((p) => {
+      const linked = sheets.filter((s) => s.link.provider === p.id);
+      return {
+        id: p.id,
+        name: p.name,
+        ready: p.ready,
+        account: mine.find((c) => c.provider === p.id)?.account ?? null,
+        linked: linked.length,
+        failing: linked.filter((s) => s.link.error).length,
+        ...(p.ready ? {} : { keys: KEYS[p.id] }),
+      };
+    });
   }
   provider(id: string) {
     const p = this.providers.find((x) => x.id === id);
@@ -66,9 +84,31 @@ export class Connectors {
       throw new AccessError('That sign-in link has expired. Try connecting again.');
     const p = this.provider(providerId);
     await this.store.saveConnection(userId, p.id, await p.exchange(code, redirect));
+    // Sheets that stopped when the sign-in ended pick up again at once.
+    void this.pullMine(userId, p.id).catch(() => undefined);
   }
+  /**
+   * Forgets the sign-in. Sheets linked through it keep their last copy and say why they stopped,
+   * until their linker connects again or someone links them anew.
+   */
   async disconnect(userId: Id, providerId: string) {
+    const p = this.providers.find((x) => x.id === providerId);
     await this.store.dropConnection(userId, providerId);
+    for (const { id, link } of await this.store.linkedSheetsBy(userId))
+      if (link.provider === providerId)
+        await this.store.replaceLinkedSheet(id, null, {
+          ...link,
+          error: await this.stopped(link.linkedBy, p),
+        });
+  }
+  private async pullMine(userId: Id, providerId: Provider['id']) {
+    for (const { id, link } of await this.store.linkedSheetsBy(userId))
+      if (link.provider === providerId) await this.pull(id);
+  }
+  /** Why a linked sheet is not syncing when the account it was linked through is gone. */
+  private async stopped(linkedBy: Id, p: Provider | undefined) {
+    const who = (await this.store.user(linkedBy))?.name ?? 'Whoever linked it';
+    return `Not syncing: ${who} disconnected ${p?.name ?? 'the account it was linked through'}. It keeps its last copy until they connect again.`;
   }
 
   private async token(userId: Id, p: Provider) {
@@ -93,9 +133,10 @@ export class Connectors {
     if (!p.ready) throw new InputError(`${p.name} is not set up on this server yet.`);
     const token = await this.token(userId, p);
     const book = await p.open(token, url);
-    const made: { id: Id; title: string }[] = [];
+    const made: { id: Id; title: string; tabs: number }[] = [];
     for (const tab of book.tabs.slice(0, 10)) {
       const { formulas, values } = await p.read(token, book.fileId, tab);
+      const cells = settleFormulas(formulas, values);
       const link: SheetLink = {
         provider: p.id,
         fileId: book.fileId,
@@ -104,6 +145,7 @@ export class Connectors {
         linkedBy: userId,
         syncedAt: new Date().toISOString(),
         error: null,
+        note: cut(cells, p),
       };
       const page = await this.store.createResource(userId, {
         spaceId: input.spaceId,
@@ -111,11 +153,11 @@ export class Connectors {
         visibility: input.visibility ?? 'space',
         kind: 'sheet',
         title: book.tabs.length > 1 ? `${book.title} · ${tab}` : book.title,
-        body: JSON.stringify({ rows: fit(settleFormulas(formulas, values)), freeze: 1 }),
+        body: JSON.stringify({ rows: fit(cells), freeze: 1 }),
         source: { name: book.title, type: p.name },
       });
       await this.store.replaceLinkedSheet(page.id, null, link);
-      made.push({ id: page.id, title: page.title });
+      made.push({ id: page.id, title: page.title, tabs: book.tabs.length });
     }
     return made;
   }
@@ -128,18 +170,47 @@ export class Connectors {
     if (!link) return;
     const p = this.providers.find((x) => x.id === link.provider);
     if (!p?.ready) return;
+    if (!(await this.store.connection(link.linkedBy, p.id))) {
+      const error = await this.stopped(link.linkedBy, p);
+      if (link.error !== error)
+        await this.store.replaceLinkedSheet(resourceId, null, { ...link, error });
+      return;
+    }
     try {
       const token = await this.token(link.linkedBy, p);
       const { formulas, values } = await p.read(token, link.fileId, link.tab);
       if (this.pending.has(resourceId)) return;
-      await this.store.replaceLinkedSheet(resourceId, fit(settleFormulas(formulas, values)), {
+      const cells = settleFormulas(formulas, values);
+      await this.store.replaceLinkedSheet(resourceId, fit(cells), {
         ...link,
         syncedAt: new Date().toISOString(),
         error: null,
+        note: cut(cells, p),
       });
     } catch (error) {
-      await this.store.replaceLinkedSheet(resourceId, null, { ...link, error: explain(error, p) });
+      await this.store.replaceLinkedSheet(resourceId, null, {
+        ...link,
+        error: await this.diagnose(error, link, p),
+      });
     }
+  }
+  /**
+   * Why a linked sheet could not be read or written, in words its readers can act on: a tab
+   * renamed or deleted at the source, a spreadsheet no longer shared, or the service's own answer.
+   */
+  private async diagnose(error: unknown, link: SheetLink, p: Provider) {
+    if (error instanceof Error && error.message === 'signed-out') return explain(error, p);
+    const who = (await this.store.user(link.linkedBy))?.name ?? 'Whoever linked it';
+    try {
+      const book = await p.open(await this.token(link.linkedBy, p), link.url);
+      if (!book.tabs.includes(link.tab))
+        return `The tab "${link.tab}" is no longer in ${book.title}: it was renamed or deleted in ${p.name}. Link the spreadsheet again to pick up its tabs.`;
+    } catch (again) {
+      const status = (again as Error & { status?: number }).status;
+      if (status === 403 || status === 404)
+        return `${who} can no longer open this spreadsheet in ${p.name}. It may have been deleted, moved or unshared.`;
+    }
+    return explain(error, p);
   }
   private async pullAll() {
     for (const id of (await this.store.linkedSheets()).slice(0, 50)) await this.pull(id);
@@ -178,7 +249,7 @@ export class Connectors {
       this.pending.delete(resourceId);
       await this.store.replaceLinkedSheet(resourceId, null, {
         ...link,
-        error: `Changes here did not reach ${p?.name ?? 'the original'}: ${explain(error, p)}`,
+        error: `Changes here did not reach ${p?.name ?? 'the original'}: ${p ? await this.diagnose(error, link, p) : explain(error, p)}`,
       });
     }
   }
@@ -191,6 +262,13 @@ export class Connectors {
   }
 }
 
+/** When the original is bigger than a sheet here holds, says how much of it shows. */
+const cut = (rows: string[][], p: Provider) => {
+  const tall = rows.length;
+  const wide = Math.max(0, ...rows.map((r) => r.length));
+  if (tall <= MAX_ROWS && wide <= MAX_COLS) return null;
+  return `Shows the first ${Math.min(tall, MAX_ROWS)} rows and ${Math.min(wide, MAX_COLS)} columns of ${tall} by ${wide}. The rest stays in ${p.name}.`;
+};
 const fit = (rows: string[][]) =>
   rows.slice(0, MAX_ROWS).map((r) => r.slice(0, MAX_COLS).map((c) => c.slice(0, 2000)));
 const explain = (error: unknown, p: Provider | undefined) => {

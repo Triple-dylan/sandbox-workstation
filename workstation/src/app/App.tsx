@@ -16,6 +16,7 @@ import { markSeen, markVisit } from './saved.ts';
 import { PasteText, Settings, Shortcuts } from './Dialogs.tsx';
 import { clearLink, linkToken } from './Join.tsx';
 import { bringIn } from '../features/import/bringIn.ts';
+import { linkedSays, takeAfterConnect } from '../features/connectors/connect.ts';
 import { isPage } from '../../shared/types.ts';
 import {
   WorkspaceContext,
@@ -253,19 +254,6 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
     clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(undefined), action ? 8000 : 4200);
   }, []);
-  // Back from signing in to Google or Microsoft to link a spreadsheet.
-  useEffect(() => {
-    const q = new URLSearchParams(location.search);
-    const done = q.get('connected');
-    const failed = q.get('connect-error');
-    if (!done && !failed) return;
-    history.replaceState(null, '', location.pathname);
-    notify(
-      failed
-        ? `Not connected: ${failed}`
-        : `${done === 'google' ? 'Google Sheets' : 'Excel'} is connected. Paste a link under Pages, + → Linked.`,
-    );
-  }, [notify]);
   const run = useCallback<Workspace['run']>(
     async (work) => {
       try {
@@ -280,6 +268,40 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
     },
     [notify, refresh],
   );
+  // Back from signing in to Google or Microsoft: finish what the sign-in interrupted.
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const done = q.get('connected');
+    const failed = q.get('connect-error');
+    if (!done && !failed) return;
+    history.replaceState(null, '', location.pathname);
+    const after = takeAfterConnect(done ?? '');
+    if (failed || !done) return notify(`Not connected: ${failed}`);
+    const name = done === 'google' ? 'Google Sheets' : 'Excel';
+    const show = (spaceId: string, pageId: string) =>
+      setUi({ spaceId, panes: [{ type: 'page', id: pageId }], active: 0 });
+    if (after?.then === 'link')
+      void run(() =>
+        api<{ id: string; title: string; tabs?: number }[]>('/sheets/link', {
+          body: {
+            spaceId: after.spaceId,
+            url: after.url,
+            visibility: after.mine ? 'private' : 'space',
+          },
+        }),
+      ).then((made) => {
+        if (!made?.length) return;
+        show(after.spaceId, made[0].id);
+        notify(`${name} is connected. ${linkedSays(made)}`);
+      });
+    else if (after?.then === 'open') {
+      const page = s.resources.find((r) => r.id === after.pageId);
+      if (page) show(page.spaceId, page.id);
+      notify(`${name} is connected again. Its sheets sync from now on.`);
+    } else notify(`${name} is connected. Paste a link under Pages, + → Linked.`);
+    // Once, on the way back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const open = useCallback<Workspace['open']>(
     (target, beside = false) =>
