@@ -97,10 +97,10 @@ test('a document: [[links]] open the page they name, and its fields are edited i
   await until(async () => (await page.locator('.pane-title input').inputValue()) === 'Lucas Dahl');
 
   const fields = page.locator('.doc-fields');
-  await fields.getByLabel('status').waitFor();
-  assert.equal(await fields.getByLabel('type').inputValue(), 'person');
-  await fields.getByLabel('status').fill('away');
-  await fields.getByLabel('status').press('Enter');
+  await fields.getByLabel('status', { exact: true }).waitFor();
+  assert.equal(await fields.getByLabel('type', { exact: true }).inputValue(), 'person');
+  await fields.getByLabel('status', { exact: true }).fill('away');
+  await fields.getByLabel('status', { exact: true }).press('Enter');
   await page.locator('.tiptap').click();
   await until(async () => (await app.store.resource(lucas.id))!.fields?.[1]?.[1] === 'away');
   assert.deepEqual((await app.store.resource(lucas.id))!.fields, [
