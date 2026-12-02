@@ -12,6 +12,7 @@ import {
   REACTIONS,
   SHAPES,
   STICKY_COLORS,
+  followsGitHub,
   isPage,
 } from '../shared/types.ts';
 import type {
@@ -1570,6 +1571,7 @@ export class Store {
     actorId: Id,
     resourceId: Id,
     change: (resource: Resource) => ResourcePatch,
+    from?: 'github',
   ) {
     const folder = await this.sql.transaction(async (tx) => {
       const row = await tx.get(
@@ -1580,6 +1582,13 @@ export class Store {
       if (!resource || !(await this.canReadResource(actorId, resource, tx)))
         throw new AccessError('Not available.');
       const patch = change(resource);
+      // An issue or pull request is written on GitHub; here it only follows it.
+      if (
+        followsGitHub(resource) &&
+        from !== 'github' &&
+        (patch.body !== undefined || patch.title !== undefined)
+      )
+        throw new InputError('This page follows GitHub. Change it on GitHub and it updates here.');
       if (resource.kind === 'folder') {
         const title = (patch.title ?? '').trim().slice(0, 80);
         if (!title || resource.role) throw new InputError('Folders can only be renamed.');
@@ -1840,6 +1849,10 @@ export class Store {
         );
     });
     this.changed();
+  }
+  /** An issue or pull request page brought up to date from GitHub, as a new version of it. */
+  async replaceFromGitHub(actorId: Id, resourceId: Id, title: string, body: string) {
+    return this.writeResource(actorId, resourceId, () => ({ title, body }), 'github');
   }
   /** What a shared browser page has open. Saved quietly: browsing is not a new version of the page. */
   async setBrowserBody(resourceId: Id, body: BrowserBody) {

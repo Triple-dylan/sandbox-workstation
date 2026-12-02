@@ -70,6 +70,10 @@ export const createHash = () => {
 export const createHmac = () => {
   throw new Error('Webhooks do not run in the in-page preview.');
 };
+// GitHub signs in as its app; the in-page preview has no GitHub app.
+export const createSign = () => {
+  throw new Error('GitHub does not run in the in-page preview.');
+};
 export const mkdirSync = () => {};
 export const readFileSync = () => {
   throw new Error('No files in the in-page build.');

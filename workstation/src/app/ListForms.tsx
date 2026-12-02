@@ -9,7 +9,7 @@ import { inviteFrom } from './invite.ts';
 import { Choice } from './Choice.tsx';
 import { talkTo } from './agentChat.ts';
 import { showOnce, type NewToken } from '../features/agents/SeatPage.tsx';
-import { connect, linkedSays } from '../features/connectors/connect.ts';
+import { addGitHub, connect, linkedSays } from '../features/connectors/connect.ts';
 
 /**
  * Everything made from the list is made in the list, in the section where it will appear: one
@@ -109,7 +109,7 @@ const KIND_SAYS: Record<string, string> = {
   deck: 'Deck · slides to present',
   canvas: 'Canvas · a board to lay things out',
   browser: 'Browser · the web, shared with your team',
-  link: 'Linked sheet · from Google Sheets or Excel',
+  link: 'Linked · a Google Sheet, an Excel workbook, or a GitHub issue or pull request',
   file: 'From a file · .xlsx, .csv, .docx, .pptx and more',
 };
 
@@ -119,7 +119,9 @@ const linkProvider = (url: string) =>
     ? 'google'
     : /(onedrive\.live\.com|1drv\.ms|sharepoint\.com|office\.com)/.test(url)
       ? 'microsoft'
-      : null;
+      : /^https:\/\/(www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(issues|pull)\/\d+/i.test(url)
+        ? 'github'
+        : null;
 
 export function NewPage() {
   const { s, ui, space, setUi, run, open, chooseFiles, notify } = useWorkspace();
@@ -132,7 +134,23 @@ export function NewPage() {
   const [hover, setHover] = useState<string | null>(null);
   const close = () => setUi({ creating: false });
   const provider = s.connectors?.find((c) => c.id === linkProvider(url.trim()));
+  // GitHub is the workspace's: added once by its owner, then anyone here brings items in.
+  const github = kind === 'link' && linkProvider(url.trim()) === 'github';
+  const githubHere = s.github?.spaces[space.id];
   const create = async () => {
+    if (github) {
+      const made = await run(() =>
+        api<{ id: string; title: string; existing: boolean }>('/github/items', {
+          body: { spaceId: space.id, url: url.trim(), visibility: mine ? 'private' : 'space' },
+        }),
+      );
+      if (made) {
+        close();
+        open({ type: 'page', id: made.id });
+        if (made.existing) notify(`${made.title} was already here.`);
+      }
+      return;
+    }
     if (kind === 'link') {
       const made = await run(() =>
         api<{ id: string; title: string; tabs?: number }[]>('/sheets/link', {
@@ -169,7 +187,10 @@ export function NewPage() {
       onClose={close}
       onSubmit={() => void create()}
       submit={kind === 'link' ? 'Link' : 'Create'}
-      ready={kind !== 'link' || (!!provider?.ready && !!provider.account)}
+      ready={
+        kind !== 'link' ||
+        (github ? !!s.github?.ready && !!githubHere : !!provider?.ready && !!provider.account)
+      }
       foot={<Who mine={mine} setMine={setMine} label="Who can open it" />}
     >
       {kind === 'link' ? (
@@ -177,8 +198,8 @@ export function NewPage() {
           className="list-new-name"
           autoFocus
           value={url}
-          placeholder="Paste a Google Sheets or Excel link"
-          aria-label="Spreadsheet link"
+          placeholder="Paste a Google Sheets, Excel or GitHub link"
+          aria-label="Link"
           onChange={(e) => setUrl(e.target.value)}
         />
       ) : (
@@ -195,9 +216,30 @@ export function NewPage() {
       {kind === 'link' && (
         <p className="list-new-note">
           {!url.trim() ? (
-            'It stays in sync both ways. Every tab becomes a sheet here.'
+            'A spreadsheet stays in sync both ways; an issue or pull request follows GitHub.'
+          ) : github ? (
+            !s.github?.ready ? (
+              'GitHub is not set up on this server yet.'
+            ) : githubHere ? (
+              `Through the ${githubHere.account} GitHub app. It follows GitHub as it changes.`
+            ) : space.ownerId === s.me.id ? (
+              <>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() =>
+                    addGitHub(space.id, { then: 'link', spaceId: space.id, url: url.trim(), mine })
+                  }
+                >
+                  Add GitHub to {space.name}
+                </button>{' '}
+                on the repositories you choose. You come back to it.
+              </>
+            ) : (
+              `GitHub isn't added to ${space.name} yet. Its owner can add it in Settings.`
+            )
           ) : !provider ? (
-            'That is not a Google Sheets or OneDrive Excel link.'
+            'That is not a Google Sheets, Excel or GitHub issue or pull request link.'
           ) : !provider.ready ? (
             `${provider.name} is not set up on this server yet.`
           ) : needsSignIn ? (
@@ -242,7 +284,7 @@ export function NewPage() {
           type="button"
           role="radio"
           aria-checked={kind === 'link'}
-          aria-label="Linked from Google Sheets or Excel"
+          aria-label="Linked from Google Sheets, Excel or GitHub"
           onMouseEnter={() => setHover('link')}
           onFocus={() => setHover('link')}
           onClick={() => setKind('link')}
