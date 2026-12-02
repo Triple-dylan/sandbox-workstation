@@ -82,6 +82,9 @@ export const SIGN_IN = 'sign_in';
 /** How recently it must have called to count as connected now. */
 const LIVE_MS = 10 * 60_000;
 
+/** Whether a seat is reachable now, as shown to the people it works with. */
+export type SeatPresence = { state: 'connected' | 'idle' | 'never' | 'off'; seenAt: string | null };
+
 /**
  * Whether a seat can sign in and when it last did, for its owner's Test connection check.
  * state, in the order it is decided: retired; no-tokens (nothing it could sign in with);
@@ -135,6 +138,30 @@ export class Seats {
   }
   private all(sql: string, ...args: Value[]) {
     return this.store.sql.all(sql, ...args) as Promise<Row[]>;
+  }
+
+  /**
+   * Whether each of these seats is reachable, for the people who share a workspace with it: signed
+   * in within the last ten minutes, idle since then, never signed in, or with no live token.
+   * Only the state and when it was last seen, never which token or what it did.
+   */
+  async presence(agentIds: Id[]): Promise<Record<Id, SeatPresence>> {
+    const out: Record<Id, SeatPresence> = {};
+    if (!agentIds.length) return out;
+    for (const id of agentIds) out[id] = { state: 'off', seenAt: null };
+    const rows = await this.all(
+      `select agent_id, max(last_used_at) as seen from agent_tokens
+       where revoked = 0 and agent_id in (${agentIds.map(() => '?').join(', ')}) group by agent_id`,
+      ...agentIds,
+    );
+    for (const r of rows) {
+      const seen = r.seen ? String(r.seen) : null;
+      out[String(r.agent_id)] = {
+        state: !seen ? 'never' : Date.now() - Date.parse(seen) < LIVE_MS ? 'connected' : 'idle',
+        seenAt: seen,
+      };
+    }
+    return out;
   }
 
   /** The seat, if this person owns it. */
@@ -488,7 +515,7 @@ export class Seats {
   async agentForToken(token: string | undefined | null) {
     if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
     const row = await this.get(
-      'select id, agent_id, label, revoked from agent_tokens where token_hash = ?',
+      'select id, agent_id, label, revoked, last_used_at from agent_tokens where token_hash = ?',
       hash(token),
     );
     if (!row) return null;
@@ -508,6 +535,9 @@ export class Seats {
       now(),
       row.id,
     );
+    // Back after a while (or for the first time): the people it works with see it connected.
+    if (!row.last_used_at || Date.now() - Date.parse(String(row.last_used_at)) >= LIVE_MS)
+      this.store.changed();
     return agent;
   }
 }
