@@ -4,6 +4,7 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
 ## 2026-12-02
 
+- **Connectors show up where the work is.** Dylan: "make sure that we do have native features built in when connectors are active so there is seamless interaction ... The user experience is really important here." He reviewed the connector experience plan and chose to build, in order, the shared base with Sheets and Excel finished, outside agents shown as teammates, then GitHub issues and pull requests as live pages. *Assumed* for the base: connecting starts where it is needed (the Linked form, a sheet's own status) and returns there with the action finished; Settings lists every connection with what it is used for; disconnecting keeps linked sheets as their last copy, saying who disconnected, rather than emptying them.
 - **A shared-workspace cap, as a setting.** Dylan decided a free hosted site needs a cap on shared workspaces and that the number is set later (2026-11-27), then asked for it to be built (2026-12-02). *Assumed:* the cap is how many workspaces one person owns at once, set with `WORKSPACES_PER_PERSON`. Unset, 0 or not a whole number, there is no cap, so self-hosted copies and today's Railway site behave as before until a number is set. Joining others' workspaces is never capped. Deleting one of yours, or handing it over, frees a place; a workspace handed to you counts for you even if it takes you over the cap, since refusing a handover would strand the old owner. Where `WORKSPACE_CREATORS` is also set, both apply.
 
 ## 2026-12-01

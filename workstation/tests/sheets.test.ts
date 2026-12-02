@@ -216,7 +216,7 @@ test('connectors: link a Google Sheet, edits go out, its changes come in, and on
 
   let snap = await (await get('/snapshot')).json();
   assert.deepEqual(snap.connectors, [
-    { id: 'google', name: 'Google Sheets', ready: true, account: null },
+    { id: 'google', name: 'Google Sheets', ready: true, account: null, linked: 0, failing: 0 },
   ]);
   const space = snap.spaces.find((s: any) => s.kind === 'personal').id;
   const url = 'https://docs.google.com/spreadsheets/d/book1/edit';
@@ -301,8 +301,53 @@ test('connectors: link a Google Sheet, edits go out, its changes come in, and on
   assert.deepEqual(body.widths, { 0: 200 });
   assert.equal(body.freeze, 1);
 
-  // Disconnecting forgets the sign-in.
+  // Settings shows what the sign-in is used for.
+  snap = await (await get('/snapshot')).json();
+  assert.equal(snap.connectors[0].linked, 2);
+  assert.equal(snap.connectors[0].failing, 0);
+
+  // Disconnecting forgets the sign-in; its sheets keep their last copy and say why they stopped.
+  const before = readSheet((await page()).body).rows;
   await fetch(`${base}/api/connections/google`, { method: 'DELETE', headers: { ...h, cookie } });
   snap = await (await get('/snapshot')).json();
   assert.equal(snap.connectors[0].account, null);
+  assert.equal(snap.connectors[0].failing, 2);
+  assert.match(readSheet((await page()).body).link!.error!, /Priya disconnected Google Sheets/);
+  assert.deepEqual(readSheet((await page()).body).rows, before, 'its last copy stays');
+  await post(`/resources/${made[0].id}/sync`, {});
+  assert.match(
+    readSheet((await page()).body).link!.error!,
+    /disconnected/,
+    'syncing again says the same, not "connect first"',
+  );
+
+  // Connecting again picks its sheets up at once.
+  fake.book.Budget[1][1] = '3600';
+  const again = await get('/connect/google');
+  const state2 = new URL(again.headers.get('location')!).searchParams.get('state')!;
+  await get(`/connect/google/callback?code=the-code&state=${state2}`);
+  for (let i = 0; i < 50 && readSheet((await page()).body).link!.error; i++)
+    await new Promise((r) => setTimeout(r, 20));
+  assert.equal(readSheet((await page()).body).link!.error, null);
+  assert.equal(readSheet((await page()).body).rows[1][1], '3600');
+  snap = await (await get('/snapshot')).json();
+  assert.equal(snap.connectors[0].failing, 0);
+});
+
+test('connectors: one not set up on this server says which settings it needs', async () => {
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+    env: {},
+  });
+  opened.push(app);
+  const info = await app.connectors.info('nobody');
+  assert.deepEqual(
+    info.map((c) => [c.id, c.ready, c.keys]),
+    [
+      ['google', false, ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']],
+      ['microsoft', false, ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET']],
+    ],
+  );
 });
