@@ -49,9 +49,13 @@ async function join(name: string, startWorkspace: string): Promise<Page> {
 
 const row = (page: Page, name: string) =>
   page.locator('.sidebar .list-row', { hasText: name }).first();
-const until = async (check: () => Promise<boolean>, what = 'in time') => {
+const until = async (
+  check: () => Promise<boolean>,
+  what = 'in time',
+  more?: () => Promise<unknown>,
+) => {
   for (let i = 0; i < 80 && !(await check()); i++) await new Promise((r) => setTimeout(r, 100));
-  if (!(await check())) assert.fail(what);
+  if (!(await check())) assert.fail(`${what}${more ? `: ${JSON.stringify(await more())}` : ''}`);
 };
 const fromList = async (page: Page, name: string) => {
   if (await page.locator('.shell.list-hidden').count()) await page.locator('.space-rail').hover();
@@ -123,5 +127,13 @@ test('a project page: initiatives for the space, tasks moved across the board, g
   const across = page.getByRole('region', { name: 'Goals on other pages' });
   await across.getByText('Order seeds').waitFor();
   await across.getByRole('button', { name: 'Seed list' }).click();
-  await until(async () => (await page.locator('.pane').count()) === 2, 'opened beside');
+  // Two pages side by side, or as two tabs where the window has room for one column.
+  const open = async () => [
+    ...(await page
+      .locator('.pane-title input')
+      .evaluateAll((inputs) => inputs.map((i) => (i as HTMLInputElement).value))),
+    ...(await page.locator('.pane-tab [role="tab"]').allInnerTexts()).map((t) => t.trim()),
+  ];
+  await until(async () => (await open()).includes('Seed list'), 'the seed list opens', open);
+  assert.ok((await open()).includes('Spring'), 'beside the project, not in its place');
 });
