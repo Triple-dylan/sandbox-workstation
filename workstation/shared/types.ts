@@ -239,6 +239,19 @@ export type GitHubLive = {
   syncedAt: string | null;
   error: string | null;
 };
+/** A GitHub link pasted in a chat, as its card shows it. */
+export type GitHubPeek = {
+  url: string;
+  kind: 'issue' | 'pull';
+  repo: string;
+  number: number;
+  title: string;
+  state: 'open' | 'closed' | 'merged' | 'draft';
+  checks: { passed: number; failed: number; running: number } | null;
+  author: string;
+  /** The page in this workspace that already follows it, when this person can open it. */
+  pageId: Id | null;
+};
 /** A page brought in from GitHub: an issue or a pull request, kept in step with it. */
 export const followsGitHub = (r: Pick<Resource, 'source'>) =>
   r.source?.name === 'GitHub' && (r.source.type === 'issue' || r.source.type === 'pull request');
