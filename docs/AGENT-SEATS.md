@@ -48,4 +48,4 @@ In a shared workspace, choose New agent, then "Runs elsewhere, like Claude Code"
 
 - Trying browser sign-in and the setup lines from each real client (Claude Code, Codex, Grok Build, Hermes, a Grok bot) against the hosted copy.
 - Telling an MCP client when something new arrives; over MCP it calls `inbox` or `changes` (the HTTP API also has webhooks).
-- A seat in its owner's private space.
+- A seat in its owner's private space over MCP. Over the HTTP API its owner can open one folder of it to the seat (`docs/OUTSIDE-AGENTS.md`).

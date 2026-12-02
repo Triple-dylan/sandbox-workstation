@@ -14,7 +14,13 @@ import type { Id, User } from '../../../shared/types.ts';
  */
 
 type SeatToken = { id: Id; label: string; createdAt: string; lastUsedAt: string | null };
-type Seat = { agent: User; spaceIds: Id[]; tokens: SeatToken[]; directEdits: boolean };
+type Seat = {
+  agent: User;
+  spaceIds: Id[];
+  tokens: SeatToken[];
+  directEdits: boolean;
+  privateFolder: { id: Id; title: string } | null;
+};
 export type NewToken = { id: Id; label: string; token: string };
 
 /** A token is shown once, when it is made. The form that makes a seat leaves its first one here. */
@@ -104,6 +110,10 @@ export function SeatPage({ who }: { who: User }) {
   const spaces = s.spaces.filter((x) => x.kind === 'project');
   const joined = spaces.filter((x) => seat?.spaceIds.includes(x.id));
   const open = spaces.filter((x) => !seat?.spaceIds.includes(x.id));
+  const home = s.spaces.find((x) => x.kind === 'personal');
+  const privateFolders = home
+    ? s.resources.filter((r) => r.spaceId === home.id && r.kind === 'folder' && !r.archived)
+    : [];
   return (
     <div className="agent-page seat-page">
       {header}
@@ -265,6 +275,38 @@ export function SeatPage({ who }: { who: User }) {
                 {seat.directEdits
                   ? 'It changes pages it can open as a person would, and everyone sees it was the one who did. Its own private pages it always edits.'
                   : 'Its edits wait in the page’s discussion until someone in the workspace accepts them. Its own private pages it always edits.'}
+              </p>
+            </>
+          )}
+
+          {seat && !who.retired && (
+            <>
+              <h3>Your private space</h3>
+              <Choice
+                label="Folder in your private space"
+                value={(seat.privateFolder?.id ?? '') as Id}
+                options={[
+                  ['' as Id, 'None: it stays out'],
+                  ...privateFolders.map((f) => [f.id, f.title] as const),
+                ]}
+                onChange={(folderId) =>
+                  void act(() =>
+                    api(`/seats/${who.id}/private-folder`, { body: { folderId } }),
+                  ).then(
+                    (ok) =>
+                      ok &&
+                      notify(
+                        folderId
+                          ? `${who.name} can now read and change the pages in that folder.`
+                          : `${who.name} is out of your private space.`,
+                      ),
+                  )
+                }
+              />
+              <p className="muted">
+                {seat.privateFolder
+                  ? `It reads and changes the pages in “${seat.privateFolder.title}” and the folders inside it, as you, so they stay your private pages. Nothing else in your private space is open to it. Use this for a sync, like a folder of Markdown files kept in git.`
+                  : 'It stays out of your private space. Open one folder to it to let it keep the pages there, like a sync of a folder of Markdown files kept in git.'}
               </p>
             </>
           )}
