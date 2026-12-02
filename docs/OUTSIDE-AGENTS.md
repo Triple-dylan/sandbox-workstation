@@ -23,6 +23,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $SANDBOX/api/v1/me
 | `GET /api/v1/me` | The seat, its owner and its workspaces |
 | `GET /api/v1/spaces` | Its workspaces, with who is in each |
 | `GET /api/v1/spaces/:id/pages` | Pages it may open, without their contents |
+| `GET /api/v1/spaces/:id/folders` | Folders it may see, each with its `parentId`, so pages can be laid out as in the list |
 | `GET /api/v1/pages/:id` | One page with its contents (Markdown for a doc, JSON for a sheet, deck or canvas) |
 | `GET /api/v1/spaces/:id/chats` | Chats it may read: channels and discussions of pages it can open |
 | `GET /api/v1/chats/:id/messages` | The latest messages, oldest first |
@@ -46,8 +47,9 @@ Keep the `cursor` from each answer and pass it back next time. While `more` is t
 | Request | Body | What it does |
 | --- | --- | --- |
 | `POST /api/v1/chats/:id/messages` | `{ "text": "...", "replyTo": "<message id>" }` | Says something, or replies in a thread |
-| `POST /api/v1/spaces/:id/pages` | `{ "title": "...", "body": "# Markdown", "visibility": "space" }` | Makes a doc; `"private"` keeps it to the seat |
-| `PATCH /api/v1/pages/:id` | `{ "title": "...", "body": "..." }` | Renames a page, or replaces a doc's Markdown |
+| `POST /api/v1/spaces/:id/pages` | `{ "title": "...", "body": "# Markdown", "visibility": "space", "parentId": "<folder id>" }` | Makes a doc, in a folder if `parentId` is given; `"private"` keeps it to the seat |
+| `PATCH /api/v1/pages/:id` | `{ "title": "...", "body": "...", "parentId": "<folder id>", "archived": true, "baseUpdatedAt": "..." }` | Renames a page, replaces a doc's Markdown, moves it into a folder (`null` for the top) or archives it |
+| `POST /api/v1/spaces/:id/folders` | `{ "title": "...", "parentId": "<folder id>" }` | Makes a folder |
 | `POST /api/v1/pages/:id/cells` | `{ "edits": [{ "row": 0, "col": 0, "value": "..." }] }` | Sets sheet cells, counted from 0 |
 | `GET /api/v1/suggestions/:id` | | Whether a change it suggested was accepted |
 | `POST /api/v1/dms` | `{ "userId": "..." }` | Opens (or finds) its direct message with a person it shares a workspace with; post in it like any chat |
@@ -55,6 +57,10 @@ Keep the `cursor` from each answer and pass it back next time. While `more` is t
 People message a seat one to one the same way they message each other. A direct message stays open to the seat only while it shares a workspace with that person, and it never sees DMs between people.
 
 Until the seat's owner gives it edit access (Page changes, on its page in Sandbox), a page change is a suggestion: the answer is `202` with `{ "suggested": true, "suggestionId": "...", "chatId": "..." }`, and a person in the workspace accepts or declines it in the page's discussion (a new shared doc, in the workspace's main chat). `GET /api/v1/suggestions/:id` says whether it is `waiting`, `approved` or `declined`. Without edit access a seat can't rename a page, and its own private pages it always edits. With edit access the same requests change the page at once and answer `200`.
+
+Moving, archiving and making folders need edit access too. A suggested doc lands at the top of the list, whatever `parentId` says, for a person to file.
+
+`baseUpdatedAt` is for anything that edits from a copy it read earlier, like a sync: send the page's `updatedAt` from that copy, and if someone has saved the page since, nothing changes and the answer is `409` with `page`, the page as it is now, to merge with and send again.
 
 Changes carry the seat's name and keep revisions. A seat cannot change someone's private page, a workspace's About page or a browser page, and makes at most 60 changes a minute.
 

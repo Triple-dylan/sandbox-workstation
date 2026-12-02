@@ -51,6 +51,10 @@ export class AccessError extends Error {
 export class InputError extends Error {
   status = 400;
 }
+/** A change made from a copy that is out of date: someone saved the page since. */
+export class StaleError extends Error {
+  status = 409;
+}
 
 const now = () => new Date().toISOString();
 const hash = (token: string) => createHash('sha256').update(token).digest('base64url');
@@ -1480,8 +1484,21 @@ export class Store {
     this.changed({ type: 'resource', resource, actorId });
     return resource;
   }
-  async updateResource(actorId: Id, resourceId: Id, patch: ResourcePatch) {
-    return this.writeResource(actorId, resourceId, () => patch);
+  /**
+   * `ifUpdatedAt`: change it only if it is still as it was at that moment, so a change made from an
+   * older copy never overwrites one saved since (StaleError otherwise).
+   */
+  async updateResource(
+    actorId: Id,
+    resourceId: Id,
+    patch: ResourcePatch,
+    options: { ifUpdatedAt?: string } = {},
+  ) {
+    return this.writeResource(actorId, resourceId, (resource) => {
+      if (options.ifUpdatedAt && resource.updatedAt !== options.ifUpdatedAt)
+        throw new StaleError('This page changed since that copy was read. Read it again.');
+      return patch;
+    });
   }
   /**
    * Changes a page in one transaction. `change` is given the page as it is at that moment (on
