@@ -136,8 +136,11 @@ export function GraphPreview({
   const { s, space, user, open, run, setUi } = useWorkspace();
   const [width, setWidth] = useState(savedWidth);
   const body = useRef<HTMLDivElement>(null);
-  // A different page starts at its top.
-  useEffect(() => body.current?.scrollTo({ top: 0 }), [page.id]);
+  // A different page starts at its top. In braces: newer browsers return a promise from
+  // scrollTo, which React would take for a cleanup and call when the page changes.
+  useEffect(() => {
+    body.current?.scrollTo({ top: 0 });
+  }, [page.id]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest?.(
