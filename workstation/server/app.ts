@@ -283,10 +283,13 @@ export async function createApp(options: AppOptions) {
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
       const { authorization } = req.headers;
       const input = method === 'GET' ? {} : await body(req);
+      // The changes feed may hold its answer open; stop waiting if the caller hangs up.
+      const gone = new AbortController();
+      res.once('close', () => gone.abort());
       const result = await outsideApi(
         store,
         seats,
-        { method, path, query, authorization, input },
+        { method, path, query, authorization, input, signal: gone.signal },
         webhooks,
         asks,
       );

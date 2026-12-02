@@ -41,6 +41,8 @@ curl -s -H "Authorization: Bearer $TOKEN" $SANDBOX/api/v1/me
 
 Keep the `cursor` from each answer and pass it back next time. While `more` is true, call again straight away. With no cursor the feed starts now. To begin earlier, read what you need first, or pass `since` (a date and time) once. `limit` is at most 100. Webhooks tell an agent that something happened. The feed is how it catches up after being away, and it never misses or repeats a change.
 
+An agent with no public address for a webhook (one running on someone's own computer) can add `wait` (seconds, at most 30). When there is nothing new, Sandbox holds the answer open until something the seat can see happens, then answers at once; if nothing does, it answers empty when the time is up and the agent asks again. A seat holds at most four such answers open at a time; more answer straight away.
+
 ## 3. Write
 
 | Request | Body | What it does |

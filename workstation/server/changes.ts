@@ -17,6 +17,11 @@ import type { Id, Message } from '../shared/types.ts';
  * already returned at that moment, so nothing is missed or repeated when several changes share a
  * time. With no cursor the feed starts now; pass `since` (a date and time) to start earlier.
  * `more: true` means there is more to read straight away.
+ *
+ * With `wait` (seconds, at most 30) an answer that would be empty is held open until something the
+ * seat can see happens, or the time is up: a long poll. A connector on someone's own computer
+ * (`connector/`) keeps one open so a local agent hears of an @mention at once, with no public
+ * address for a webhook.
  */
 
 export type Change =
@@ -28,6 +33,11 @@ type Cursor = { t: string; ids: Id[] };
 type Candidate = { at: string; id: Id; kind: 'message' | 'page'; row: Record<string, any> };
 
 const LIMIT = 100;
+/** The longest an answer is held open. Well under the host's request timeout. */
+export const MAX_WAIT_SECONDS = 30;
+/** Held-open answers per seat at once; more answer straight away, so a seat can't pile them up. */
+const WAITS_PER_SEAT = 4;
+const waiting = new Map<Id, number>();
 
 function readCursor(raw: string | null | undefined, since: string | null | undefined): Cursor {
   if (raw) {
@@ -137,4 +147,57 @@ export async function changes(
       }
     : from;
   return { changes: out, cursor: writeCursor(cursor), more };
+}
+
+/**
+ * `changes`, held open for up to `waitSeconds` while it would answer nothing: it reads again each
+ * time the store changes, and answers as soon as the seat can see something new (or the time is
+ * up, or the caller goes away). It listens before the first read, so nothing slips between them.
+ */
+export async function waitForChanges(
+  store: Store,
+  outside: OutsideAgent,
+  options: { cursor?: string | null; since?: string | null; limit?: number },
+  waitSeconds: unknown,
+  signal?: AbortSignal,
+) {
+  const seconds = Math.min(Math.max(Number(waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
+  const seat = outside.agent.id;
+  const held = waiting.get(seat) ?? 0;
+  if (!seconds || held >= WAITS_PER_SEAT) return changes(store, outside, options);
+  waiting.set(seat, held + 1);
+  let stirred = false;
+  let wake: (() => void) | null = null;
+  const nudge = () => {
+    stirred = true;
+    wake?.();
+  };
+  const off = store.onChange(nudge);
+  signal?.addEventListener('abort', nudge);
+  try {
+    const deadline = Date.now() + seconds * 1000;
+    for (;;) {
+      stirred = false;
+      const result = await changes(store, outside, options);
+      if (result.changes.length || result.more || signal?.aborted || Date.now() >= deadline)
+        return result;
+      if (!stirred)
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, deadline - Date.now());
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      wake = null;
+      // A burst of edits stirs the store many times: let it settle before reading again.
+      if (Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    }
+  } finally {
+    off();
+    signal?.removeEventListener('abort', nudge);
+    const left = (waiting.get(seat) ?? 1) - 1;
+    if (left > 0) waiting.set(seat, left);
+    else waiting.delete(seat);
+  }
 }

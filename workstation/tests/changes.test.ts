@@ -121,3 +121,52 @@ test('changes: small pages page through everything without gaps, even at the sam
   assert.equal((await get('/changes?cursor=not-ours')).status, 400);
   assert.equal((await get('/changes?since=whenever')).status, 400);
 });
+
+test('changes: with wait, an empty answer is held until something it can see happens', async () => {
+  const { store, maya, sam, general, elsewhere, get, tick } = await setup();
+  const start = await get('/changes');
+  await tick();
+
+  // Nothing new: held open, and answered as soon as Maya says something.
+  const t0 = Date.now();
+  const pending = get(`/changes?cursor=${start.body.cursor}&wait=10`);
+  await new Promise((r) => setTimeout(r, 150));
+  // Something it can't see stirs the store but doesn't end the wait.
+  await store.postMessage(sam.id, { conversationId: elsewhere.id, text: 'not yours' });
+  await new Promise((r) => setTimeout(r, 150));
+  const hello = await store.postMessage(maya.id, { conversationId: general.id, text: 'Morning' });
+  const answer = await pending;
+  assert.equal(answer.status, 200);
+  assert.deepEqual(
+    answer.body.changes.map((c: any) => c.message?.id),
+    [hello.id],
+  );
+  assert.ok(Date.now() - t0 >= 250, 'it waited');
+  assert.ok(Date.now() - t0 < 5000, 'and answered on the message, not at the end of the wait');
+
+  // With nothing at all, it answers empty once the time is up, cursor unchanged.
+  const quiet = Date.now();
+  const empty = await get(`/changes?cursor=${answer.body.cursor}&wait=1`);
+  assert.deepEqual(empty.body.changes, []);
+  assert.equal(empty.body.cursor, answer.body.cursor);
+  assert.ok(Date.now() - quiet >= 900);
+
+  // Something already waiting is answered straight away; a long wait is cut to 30 seconds.
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'Again' });
+  const fast = Date.now();
+  const ready = await get(`/changes?cursor=${answer.body.cursor}&wait=999`);
+  assert.equal(ready.body.changes.length, 1);
+  assert.ok(Date.now() - fast < 2000);
+});
+
+test('changes: a seat holds at most four answers open at once', async () => {
+  const { get } = await setup();
+  const start = await get('/changes');
+  const held = [1, 2, 3, 4].map(() => get(`/changes?cursor=${start.body.cursor}&wait=2`));
+  await new Promise((r) => setTimeout(r, 200));
+  const t0 = Date.now();
+  const fifth = await get(`/changes?cursor=${start.body.cursor}&wait=2`);
+  assert.deepEqual(fifth.body.changes, []);
+  assert.ok(Date.now() - t0 < 1000, 'the fifth answers at once');
+  await Promise.all(held);
+});
