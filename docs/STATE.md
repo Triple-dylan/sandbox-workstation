@@ -250,6 +250,7 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 ## Added 2026-12-02 (goals and initiatives)
 
 - Goals on pages and initiatives across a space, on the server: a goal can belong to a page (`resourceId`), say which initiative it serves (`initiativeId`) and stand at to do, doing or done (`status`; `done` stays in step). Page goals reach only people who can open the page, in the snapshot and in every change; the plan and the agents' plan are the goals with no page. Initiatives (`/api/initiatives`, `initiatives` table): made, changed, moved and removed by the space's people, in every member's snapshot. A purged or erased page takes its goals; a purged workspace its initiatives. Tested on the server (`tests/goals.test.ts`).
+- A page's goals along its top: the Goals button on any page (it shows how many are done, "1/3") opens them; each goal has where it stands (to do, doing, done), the initiative it serves when the space has any, an owner, an agent and a date, and can be moved or removed. A page with goals shows them when opened; the strip can be hidden. The plan on a canvas is unchanged. Browser test `tests/e2e/goals.test.ts` (runs on CI; no browser here).
 
 ## Known gaps
 
