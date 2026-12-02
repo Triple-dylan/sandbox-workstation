@@ -439,6 +439,11 @@ export type Snapshot = {
     name: string;
     ready: boolean;
     account: string | null;
+    /** Live sheets linked through this person's sign-in, and how many are not syncing. */
+    linked?: number;
+    failing?: number;
+    /** Not set up on this server: the settings it needs. */
+    keys?: string[];
   }[];
 };
 

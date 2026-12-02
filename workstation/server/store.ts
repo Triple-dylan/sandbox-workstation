@@ -1895,6 +1895,19 @@ export class Store {
       )
     ).map((r) => String(r.id));
   }
+  /** The live linked sheets that read and write through this person's sign-ins. */
+  async linkedSheetsBy(userId: Id) {
+    const rows = await this.sql.all(
+      `select id, body from resources where kind = 'sheet' and deleted = 0 and body like ? order by id limit 500`,
+      `%"linkedBy":"${userId}"%`,
+    );
+    const out: { id: Id; link: SheetLink }[] = [];
+    for (const r of rows) {
+      const link = readSheet(String(r.body)).link;
+      if (link?.linkedBy === userId) out.push({ id: String(r.id), link });
+    }
+    return out;
+  }
   // ---------- connections to Google and Microsoft ----------
   async connection(userId: Id, provider: string) {
     const row = await this.sql.get(

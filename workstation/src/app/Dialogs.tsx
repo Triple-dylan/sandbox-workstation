@@ -4,6 +4,7 @@ import { Copy, Link2, X } from 'lucide-react';
 import { api } from '../data/client.ts';
 import { useWorkspace } from './workspace.tsx';
 import { DeleteMyData } from './DeleteMyData.tsx';
+import { Connections } from '../features/connectors/Connections.tsx';
 
 /**
  * Every popup shares this frame: a title with a close button, the content, and at most one primary
@@ -74,7 +75,7 @@ export function Shortcuts() {
 const accents = [null, 20, 110, 160, 210, 265, 330];
 
 export function Settings() {
-  const { ui, setUi, s, run } = useWorkspace();
+  const { ui, setUi, s } = useWorkspace();
   const prefs = ui.prefs;
   const set = (patch: Partial<typeof prefs>) => setUi({ prefs: { ...prefs, ...patch } });
   const seg = <T extends string>(
@@ -170,28 +171,7 @@ export function Settings() {
       )}
       <DeviceLink />
       <Backups />
-      {s.connectors?.map((c) => (
-        <div className="setting" key={c.id}>
-          <span>{c.name}</span>
-          {!c.ready ? (
-            <small className="muted">Not set up on this server yet</small>
-          ) : c.account ? (
-            <span className="setting-pair">
-              <small className="muted truncate">{c.account}</small>
-              <button
-                className="plain"
-                onClick={() => void run(() => api(`/connections/${c.id}`, { method: 'DELETE' }))}
-              >
-                Disconnect
-              </button>
-            </span>
-          ) : (
-            <a className="plain" href={`/api/connect/${c.id}`}>
-              Connect
-            </a>
-          )}
-        </div>
-      ))}
+      <Connections />
       <div className="setting">
         <span>Shortcuts</span>
         <button className="plain" onClick={() => setUi({ dialog: 'shortcuts' })}>

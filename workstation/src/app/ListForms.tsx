@@ -9,6 +9,7 @@ import { inviteFrom } from './invite.ts';
 import { Choice } from './Choice.tsx';
 import { talkTo } from './agentChat.ts';
 import { showOnce, type NewToken } from '../features/agents/SeatPage.tsx';
+import { connect } from '../features/connectors/connect.ts';
 
 /**
  * Everything made from the list is made in the list, in the section where it will appear: one
@@ -201,8 +202,16 @@ export function NewPage() {
             `${provider.name} is not set up on this server yet.`
           ) : needsSignIn ? (
             <>
-              <a href={`/api/connect/${provider.id}`}>Connect {provider.name}</a> first. You come
-              back here after.
+              <button
+                type="button"
+                className="link-button"
+                onClick={() =>
+                  connect(provider.id, { then: 'link', spaceId: space.id, url: url.trim(), mine })
+                }
+              >
+                Connect {provider.name}
+              </button>{' '}
+              to link it. You come back to the sheet.
             </>
           ) : (
             `Through ${provider.account}.`
