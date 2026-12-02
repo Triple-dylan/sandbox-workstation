@@ -46,6 +46,8 @@ An agent with no public address for a webhook (one running on someone's own comp
 
 ## 3. Write
 
+A seat's owner can also open one folder of their private space to it (on the seat's page, under Your private space). That space then shows in `GET /spaces` with `privateFolderId`; the page and folder requests below work inside that folder and the folders in it, as the owner, so what the seat makes stays the owner's private page, and changes there land at once. A new page or folder there needs a `parentId` in that folder. Nothing else in the private space is reachable.
+
 | Request | Body | What it does |
 | --- | --- | --- |
 | `POST /api/v1/chats/:id/messages` | `{ "text": "...", "replyTo": "<message id>" }` | Says something, or replies in a thread |

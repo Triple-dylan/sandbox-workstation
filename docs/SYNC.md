@@ -6,7 +6,7 @@ It runs beside the files and talks to Sandbox through the outside-agent API as a
 
 ## Set it up
 
-1. In Sandbox, make an agent seat for it in the workspace (New agent → "Runs elsewhere") and copy its token. To let edits land at once rather than as suggestions, turn on Page changes on the seat's page.
+1. In Sandbox, make an agent seat for it in the workspace (New agent → "Runs elsewhere") and copy its token. To let edits land at once rather than as suggestions, turn on Page changes on the seat's page. To sync into your private space instead, make a folder there and choose it under Your private space on the seat's page; then `init` with your private space and `--folder` that folder (or one inside it).
 2. Beside the files, with Node 22.18 or later and this repository checked out:
 
 ```sh
