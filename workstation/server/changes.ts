@@ -163,6 +163,9 @@ export async function waitForChanges(
 ) {
   const seconds = Math.min(Math.max(Number(waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
   const seat = outside.agent.id;
+  // With no cursor the feed starts now: fix that moment once, so reading again while waiting
+  // doesn't move it past what happened in between.
+  if (!options.cursor && !options.since) options = { ...options, since: new Date().toISOString() };
   const held = waiting.get(seat) ?? 0;
   if (!seconds || held >= WAITS_PER_SEAT) return changes(store, outside, options);
   waiting.set(seat, held + 1);
