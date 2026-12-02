@@ -30,6 +30,9 @@ import { PageGoals, goalCount } from '../features/plan/PageGoals.tsx';
 const DocPage = lazy(() => import('./DocPage.tsx').then((m) => ({ default: m.DocPage })));
 const SheetPage = lazy(() => import('./SheetPage.tsx').then((m) => ({ default: m.SheetPage })));
 const DeckPage = lazy(() => import('./DeckPage.tsx').then((m) => ({ default: m.DeckPage })));
+const ProjectPage = lazy(() =>
+  import('./ProjectPage.tsx').then((m) => ({ default: m.ProjectPage })),
+);
 const CanvasPage = lazy(() => import('./CanvasPage.tsx').then((m) => ({ default: m.CanvasPage })));
 const GraphPage = lazy(() => import('./GraphPage.tsx').then((m) => ({ default: m.GraphPage })));
 const AssetPage = lazy(() => import('./AssetPage.tsx').then((m) => ({ default: m.AssetPage })));
@@ -250,7 +253,7 @@ export function Pane({
   };
   const locked = page?.role === 'orientation';
   const goals = page ? goalCount(s.goals, page.id) : '';
-  const showGoals = !!page && (goalsShown ?? !!goals);
+  const showGoals = !!page && page.kind !== 'project' && (goalsShown ?? !!goals);
   // A one-to-one chat with a workspace agent: the agent is who you are talking to.
   const chatAgent =
     chat?.kind === 'dm'
@@ -458,7 +461,7 @@ export function Pane({
               <MessagesSquare size={14} /> <span>{said || 'Talk'}</span>
             </button>
           )}
-          {page && (
+          {page && page.kind !== 'project' && (
             <button
               aria-label="Goals for this page"
               aria-pressed={showGoals}
@@ -517,6 +520,7 @@ export function Pane({
           {page?.kind === 'asset' && <AssetPage key={page.id} page={page} />}
           {page?.kind === 'browser' && <BrowserPage key={page.id} page={page} />}
           {page?.kind === 'canvas' && <CanvasPage key={page.id} page={page} active={active} />}
+          {page?.kind === 'project' && <ProjectPage key={page.id} page={page} />}
           {chat && <ChatPage key={chat.id} chat={chat} />}
           {target.type === 'graph' && <GraphPage />}
           {who && <WhoPage key={who.id} who={who} />}

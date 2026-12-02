@@ -7538,3 +7538,207 @@ select:focus-visible {
   border-top: 0;
   padding-top: 4px;
 }
+
+/* A project page: what it is for, the space's initiatives, a task board and the goals on other
+   pages. Sections are set apart by headings and space, not boxes. */
+.project-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.project-inner {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 12px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+.project-about {
+  width: 100%;
+  border: 0;
+  background: none;
+  outline: none;
+  resize: none;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.project-page h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+.project-page h2 small,
+.project-page h3 small {
+  font-weight: 400;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.project-page h3 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 0 0 6px;
+}
+.initiatives ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.initiative {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.initiative-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.initiative-title {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 14px;
+  font-weight: 500;
+}
+.initiative.is-done .initiative-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.initiative.is-paused .initiative-title {
+  color: var(--ink-2);
+}
+.initiative-count {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.initiative-detail {
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  padding: 0;
+}
+.initiative .plan-meta {
+  margin-left: 0;
+}
+.board-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.board-col {
+  min-height: 80px;
+  border-radius: 8px;
+  transition: background 0.12s;
+}
+.board-col.can-drop:hover {
+  background: var(--wash);
+}
+.board-col ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.task {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  cursor: grab;
+}
+.task-title {
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 13.5px;
+  padding: 0;
+}
+.task.done .task-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.task .plan-meta {
+  margin-left: 0;
+  flex-wrap: wrap;
+}
+.task-moves {
+  display: flex;
+  margin-left: auto;
+}
+.task .plan-meta .task-moves button:last-child {
+  margin-left: 0;
+}
+.board-col .plan-add {
+  border-top: 0;
+}
+.across ul {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.across li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.across li.done .across-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.across-title {
+  flex: 1;
+  min-width: 0;
+}
+.across-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.across-page:hover {
+  background: var(--wash);
+}
+.across small {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.goal-status {
+  font-size: 11px;
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: var(--wash);
+  color: var(--ink-2);
+}
+.goal-status.is-doing {
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (max-width: 760px) {
+  .board-cols {
+    grid-template-columns: 1fr;
+  }
+}
