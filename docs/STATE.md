@@ -249,7 +249,7 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 
 ## Added 2026-12-02 (agent templates)
 
-- **New agent offers ready-made agents.** Under the name and purpose, "Start from" lists Blank and six templates (`shared/agentTemplates.ts`): Oracle · Researcher, Bard · Editor, Navigator · Analyst, Captain · Project manager, Chronicler · Note taker, Loremaster · Librarian. Picking one fills the name and purpose (anything typed over stays), and a line says which skills and approval level come with it. `POST /api/agents` takes `template`; the agent gets the template's instructions (unless some were given), approval level, tile form and starter skills, made in the agent's space (the workspace for a shared agent, your private space for yours) or reused when a skill of the same name is there. Not offered for agents that run elsewhere yet. Tested in `tests/agent-templates.test.ts` and `tests/e2e/agent-templates.test.ts`.
+- **New agent offers ready-made agents.** Under the name and purpose, "Start from" lists Blank and six templates (`shared/agentTemplates.ts`): Researcher, Editor, Analyst, Project manager, Note taker, and Loremaster (shown with "Librarian" under it). Picking one fills the name and purpose (anything typed over stays), and a line says which skills and approval level come with it. `POST /api/agents` takes `template`; the agent gets the template's instructions (unless some were given), approval level, tile form and starter skills, made in the agent's space (the workspace for a shared agent, your private space for yours) or reused when a skill of the same name is there. Not offered for agents that run elsewhere yet. Tested in `tests/agent-templates.test.ts` and `tests/e2e/agent-templates.test.ts`.
 
 ## Known gaps
 

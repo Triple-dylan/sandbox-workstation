@@ -55,21 +55,21 @@ const until = async (check: () => Promise<boolean>, what = 'in time') => {
   if (!(await check())) assert.fail(what);
 };
 
-test('a new agent: picking Oracle fills the form, and Create gives it the template', async () => {
+test('a new agent: picking Researcher fills the form, and Create gives it the template', async () => {
   const page = await join('Rosa', 'Garden');
   if (await page.locator('.shell.list-hidden').count()) await page.locator('.space-rail').hover();
   await page.getByRole('button', { name: 'New agent' }).click();
   const form = page.getByRole('form', { name: 'New agent' });
   const start = form.getByRole('radiogroup', { name: 'Start from' });
-  await start.getByRole('radio', { name: /Oracle/ }).click();
-  assert.equal(await form.getByLabel('Name').inputValue(), 'Oracle');
+  await start.getByRole('radio', { name: /^Researcher/ }).click();
+  assert.equal(await form.getByLabel('Name').inputValue(), 'Researcher');
   assert.match(await form.getByLabel("What it's for").inputValue(), /sources/);
   await form.locator('.list-new-says', { hasText: 'Research brief' }).waitFor();
   // A name typed over stays when another template is picked.
-  await form.getByLabel('Name').fill('Pythia');
-  await start.getByRole('radio', { name: /Bard/ }).click();
-  assert.equal(await form.getByLabel('Name').inputValue(), 'Pythia');
-  await start.getByRole('radio', { name: /Oracle/ }).click();
+  await form.getByLabel('Name').fill('Scout');
+  await start.getByRole('radio', { name: /^Editor/ }).click();
+  assert.equal(await form.getByLabel('Name').inputValue(), 'Scout');
+  await start.getByRole('radio', { name: /^Researcher/ }).click();
   await form.getByRole('button', { name: 'Create' }).click();
   const rosa = (await app.store.profiles()).find((p) => p.name === 'Rosa')!;
   let garden = '';
@@ -77,7 +77,7 @@ test('a new agent: picking Oracle fills the form, and Create gives it the templa
     if ((await app.store.space(id))?.name === 'Garden') garden = id;
   let made: Awaited<ReturnType<typeof app.store.projectAgents>>[number] | undefined;
   await until(async () => {
-    made = (await app.store.projectAgents(garden)).find((u) => u.name === 'Pythia');
+    made = (await app.store.projectAgents(garden)).find((u) => u.name === 'Scout');
     return !!made;
   }, 'the agent is made');
   const skills = await app.store.skillsOf(made!.id);
