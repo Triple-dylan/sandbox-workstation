@@ -97,13 +97,14 @@ test('library: add a file and a link, find them, and preview one beside the list
 
   // Shelves split files from links.
   await page.getByRole('radio', { name: 'Links' }).click();
-  assert.equal(await list.getByText('Planting plan', { exact: true }).count(), 0);
+  await list.getByText('Planting plan', { exact: true }).waitFor({ state: 'detached' });
   await page.getByRole('radio', { name: 'All' }).click();
 
   // Searching finds the passage, and choosing the hit shows that page.
   await page.getByLabel('Search the library').fill('frost');
   await list.getByText(/last frost/).waitFor();
-  assert.equal(await list.getByText('Style guide', { exact: true }).count(), 0);
+  // The list waits for the search, so only the matching page stays.
+  await list.getByText('Style guide', { exact: true }).waitFor({ state: 'detached' });
   await list.getByRole('button', { name: /Planting plan/ }).click();
   await page.getByRole('complementary', { name: 'Preview: Planting plan' }).waitFor();
 });
