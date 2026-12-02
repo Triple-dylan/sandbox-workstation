@@ -16,6 +16,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY workstation/server ./server
 COPY workstation/shared ./shared
+# The local connector, served as a package at /connect/sandbox-connect.tgz (server/connect.ts).
+COPY workstation/connector ./connector
 # `npm run db:copy` moves the SQLite file into Postgres from a shell on the service (docs/WEBAPP.md).
 COPY workstation/scripts/db-copy.ts ./scripts/db-copy.ts
 RUN mkdir -p /data

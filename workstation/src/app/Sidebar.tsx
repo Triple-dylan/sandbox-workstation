@@ -18,6 +18,7 @@ import { sameTarget, useWorkspace, type Target } from './workspace.tsx';
 import { DRAG, atWork, waitingOn } from './scope.ts';
 import { seenAt } from './saved.ts';
 import { agentChat, talkTo } from './agentChat.ts';
+import { seatSays } from '../features/agents/presence.ts';
 import {
   JoinWorkspace,
   NewAgent,
@@ -102,6 +103,7 @@ export function Sidebar() {
       return page ? `in ${page.title}` : 'working';
     }
     if (agentState(a.id, s.jobs) === 'waiting') return 'needs a yes';
+    if (a.role === 'outside') return seatSays(s, a.id);
     const watched = s.watches
       .filter((w) => w.agentId === a.id)
       .map((w) => resource(w.resourceId)?.title)

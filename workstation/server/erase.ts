@@ -126,6 +126,7 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
       // Tokens for its agents that run elsewhere.
       [`delete from agent_tokens where agent_id in ${each}`, agentList],
       [`delete from seat_edit_access where agent_id in ${each}`, agentList],
+      [`delete from seat_private_folders where agent_id in ${each}`, agentList],
       [`update goals set owner_id = null where owner_id = ?`, userId],
       [`update goals set agent_id = null where agent_id in ${each}`, agentList],
       [`delete from agent_usage where scope = 'person' and key = ?`, userId],

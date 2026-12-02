@@ -423,6 +423,11 @@ export type Snapshot = {
   mayStartWorkspace?: boolean;
   /** When they may not, why: the server's own words, such as the shared-workspace cap. */
   startWorkspaceNote?: string;
+  /** Agents that run elsewhere, seen here: whether each is connected now, and when it last was. */
+  seatPresence?: Record<
+    Id,
+    { state: 'connected' | 'idle' | 'never' | 'off'; seenAt: string | null }
+  >;
   /** Places spreadsheets can be linked from, and whether this person has signed in to each. */
   connectors?: {
     id: 'google' | 'microsoft';
