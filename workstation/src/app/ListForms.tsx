@@ -9,7 +9,7 @@ import { inviteFrom } from './invite.ts';
 import { Choice } from './Choice.tsx';
 import { talkTo } from './agentChat.ts';
 import { showOnce, type NewToken } from '../features/agents/SeatPage.tsx';
-import { connect } from '../features/connectors/connect.ts';
+import { connect, linkedSays } from '../features/connectors/connect.ts';
 
 /**
  * Everything made from the list is made in the list, in the section where it will appear: one
@@ -135,14 +135,14 @@ export function NewPage() {
   const create = async () => {
     if (kind === 'link') {
       const made = await run(() =>
-        api<{ id: string; title: string }[]>('/sheets/link', {
+        api<{ id: string; title: string; tabs?: number }[]>('/sheets/link', {
           body: { spaceId: space.id, url: url.trim(), visibility: mine ? 'private' : 'space' },
         }),
       );
       if (made?.length) {
         close();
         open({ type: 'page', id: made[0].id });
-        if (made.length > 1) notify(`Linked ${made.length} tabs as ${made.length} sheets.`);
+        if (made.length > 1 || (made[0].tabs ?? 1) > 1) notify(linkedSays(made));
       }
       return;
     }

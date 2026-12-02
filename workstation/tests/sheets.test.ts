@@ -351,3 +351,66 @@ test('connectors: one not set up on this server says which settings it needs', a
     ],
   );
 });
+
+test('connectors: a renamed tab, an unshared spreadsheet and a big one each say so on the sheet', async () => {
+  const fake = fakeSheets();
+  fake.book.Notes = Array.from({ length: 620 }, (_, i) => [`row ${i + 1}`]);
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+    providers: [fake.provider],
+  });
+  opened.push(app);
+  await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  const h = { 'content-type': 'application/json', 'x-workstation': '1' };
+  const join = await fetch(`${base}/api/join`, {
+    method: 'POST',
+    headers: h,
+    body: JSON.stringify({ name: 'Priya' }),
+  });
+  const cookie = join.headers.get('set-cookie')!.split(';')[0];
+  const get = (path: string) =>
+    fetch(`${base}/api${path}`, { headers: { cookie }, redirect: 'manual' });
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}/api${path}`, {
+      method: 'POST',
+      headers: { ...h, cookie },
+      body: JSON.stringify(body),
+    });
+  const snap = await (await get('/snapshot')).json();
+  const space = snap.spaces.find((s: any) => s.kind === 'personal').id;
+  const out = await get('/connect/google');
+  const state = new URL(out.headers.get('location')!).searchParams.get('state')!;
+  await get(`/connect/google/callback?code=the-code&state=${state}`);
+  const made = await (
+    await post('/sheets/link', {
+      spaceId: space,
+      url: 'https://docs.google.com/spreadsheets/d/book1/edit',
+    })
+  ).json();
+  assert.equal(made[0].tabs, 2, 'linking says how many tabs the spreadsheet has');
+  const link = async (id: string) => readSheet((await app.store.resource(id))!.body).link!;
+
+  // Bigger than a sheet here holds: it says how much shows.
+  assert.match((await link(made[1].id)).note!, /first 500 rows and 1 columns of 620 by 1/);
+  assert.equal((await link(made[0].id)).note, null);
+
+  // The tab was renamed in Google Sheets.
+  fake.book.Plans = fake.book.Notes;
+  delete fake.book.Notes;
+  await post(`/resources/${made[1].id}/sync`, {});
+  assert.match((await link(made[1].id)).error!, /tab "Notes" is no longer in Launch budget/);
+
+  // The spreadsheet was unshared.
+  const gone = () => Object.assign(new Error('nope'), { status: 404 });
+  fake.provider.read = async () => {
+    throw gone();
+  };
+  fake.provider.open = async () => {
+    throw gone();
+  };
+  await post(`/resources/${made[0].id}/sync`, {});
+  assert.match((await link(made[0].id)).error!, /Priya can no longer open this spreadsheet/);
+});
