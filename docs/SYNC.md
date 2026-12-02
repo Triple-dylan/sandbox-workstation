@@ -27,6 +27,13 @@ To have GitHub do it with nobody's computer on, copy `workstation/sync/github-ac
 
 Paths the sync should leave alone (a README, generated indexes) go in `"ignore"` in `.sandbox/sync.json`, relative to the folder, like `["README.md", "generated/"]`.
 
+For a knowledge base with its own rules (Mimir's Well links by file name and wants a header on every note), two more settings shape the files made from new Sandbox pages:
+
+- `"names": "slug"` names them `gift-ideas.md` rather than `Gift Ideas.md`, never reusing a name that a file anywhere in the folder has (`gift-ideas-2.md`). Existing files keep their names; a title change renames the heading, not the file, so links by name keep working. Directories for new Sandbox folders still take the folder's title.
+- `"header"` is the front matter they start with, like `"title: {title}\ntype: note\nupdated: {date}\nprivacy: private"`; `{title}` and `{date}` are filled in.
+
+`init` keeps these, the ignore list and the address when it runs again. A repo can commit a `.sandbox/sync.json` with only those and have its first CI run call `init` to fill in the rest. Without `--space`, `init` takes the folder of your private space opened to the seat.
+
 ## What maps to what
 
 - A Sandbox folder is a directory; a doc is a `.md` file named after its title. Sheets, decks and canvases stay in Sandbox.

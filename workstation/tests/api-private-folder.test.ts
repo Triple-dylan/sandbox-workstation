@@ -1,13 +1,15 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.ts';
 import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
-import { syncOnce, writeConfig } from '../sync/sync.ts';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { readConfig, syncOnce, writeConfig } from '../sync/sync.ts';
 
 const opened: Awaited<ReturnType<typeof createApp>>[] = [];
 const dirs: string[] = [];
@@ -166,4 +168,38 @@ test('private folder: a Markdown folder syncs into it both ways', async () => {
   assert.equal(made.parentId, well.id);
   assert.equal(made.ownerId, dylan.id);
   assert.equal(made.body, 'See [[now]].');
+});
+
+test('private folder: init with no workspace named picks the folder opened to the seat', async () => {
+  const { url, seats, dylan, home, well, seat, token } = await setup();
+  const dir = await mkdtemp(join(tmpdir(), 'private-init-'));
+  dirs.push(dir);
+  const cli = (...args: string[]) =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        join(import.meta.dirname, '../sync/cli.ts'),
+        ...args,
+      ],
+      { env: { ...process.env, SANDBOX_TOKEN: token.token } },
+    );
+  await assert.rejects(cli('init', dir, '--url', url), /Give --space/);
+  await seats.setPrivateFolder(dylan.id, seat.agent.id, well.id);
+  // Settings already in the file (no workspace yet, as a repo can commit them) are kept.
+  await mkdir(join(dir, '.sandbox'), { recursive: true });
+  await writeFile(
+    join(dir, '.sandbox', 'sync.json'),
+    JSON.stringify({ url, ignore: ['index.md'], names: 'slug', header: 'title: {title}' }),
+  );
+  await cli('init', dir);
+  assert.deepEqual(await readConfig(dir), {
+    url,
+    spaceId: home,
+    folderId: well.id,
+    visibility: 'space',
+    ignore: ['index.md'],
+    names: 'slug',
+    header: 'title: {title}',
+  });
 });
