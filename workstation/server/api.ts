@@ -1,5 +1,5 @@
 import { each, keep } from './async.ts';
-import { AccessError, InputError, StaleError, type Store } from './store.ts';
+import { AccessError, cleanMeta, InputError, StaleError, type Store } from './store.ts';
 import type { PrivateFolder, Seats } from './seats.ts';
 import type { Webhooks } from './webhooks.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
@@ -51,6 +51,10 @@ export type PageInfo = {
   visibility: Resource['visibility'];
   parentId: Id | null;
   pinned: boolean;
+  /** What other pages link to it by, as [[name]]; null when it has none. */
+  name: string | null;
+  /** Named fields, like a Markdown file's front matter: [name, value] pairs, in order. */
+  fields: [string, string][];
   updatedAt: string;
   updatedBy: Who | null;
 };
@@ -205,6 +209,8 @@ export class OutsideAgent {
       visibility: r.visibility,
       parentId: r.parentId,
       pinned: !!r.pinned,
+      name: r.name ?? null,
+      fields: r.fields ?? [],
       updatedAt: r.updatedAt,
       updatedBy: who(await this.store.user(r.updatedBy)),
     };
@@ -465,7 +471,14 @@ export class OutsideAgent {
    */
   async createDoc(
     spaceId: Id,
-    input: { title?: unknown; body?: unknown; visibility?: unknown; parentId?: unknown },
+    input: {
+      title?: unknown;
+      body?: unknown;
+      visibility?: unknown;
+      parentId?: unknown;
+      name?: unknown;
+      fields?: unknown;
+    },
   ) {
     await this.pageSpace(spaceId);
     const title = typeof input.title === 'string' ? input.title : '';
@@ -481,6 +494,7 @@ export class OutsideAgent {
         body,
         parentId,
       });
+      await this.setMeta(this.home!.ownerId, page.id, input);
       return this.page(page.id);
     }
     // A suggested doc lands at the top of the list; a person files it where they like.
@@ -498,7 +512,17 @@ export class OutsideAgent {
       visibility,
       parentId,
     });
+    await this.setMeta(this.agent.id, page.id, input);
     return this.page(page.id);
+  }
+  /** A new doc's link name and fields, when it was sent any. */
+  private async setMeta(actor: Id, pageId: Id, input: { name?: unknown; fields?: unknown }) {
+    if (input.name === undefined && input.fields === undefined) return;
+    const meta = cleanMeta(input.name, input.fields);
+    await this.store.updateResource(actor, pageId, {
+      name: meta.name ?? null,
+      fields: meta.fields ?? null,
+    });
   }
   /** A folder it can see in that workspace, by id; null for none. */
   private async folderFor(spaceId: Id, raw: unknown) {
@@ -547,6 +571,8 @@ export class OutsideAgent {
       parentId?: unknown;
       archived?: unknown;
       baseUpdatedAt?: unknown;
+      name?: unknown;
+      fields?: unknown;
     },
   ) {
     const page = await this.writablePage(pageId);
@@ -557,7 +583,19 @@ export class OutsideAgent {
     // Moving into a folder (null: to the top) and archiving need edit access, as renaming does.
     const move = input.parentId !== undefined;
     const archive = input.archived === true;
-    if (title === undefined && body === undefined && !move && !archive)
+    // A link name or fields replace what the page had; checked before anything is saved.
+    const meta =
+      input.name !== undefined || input.fields !== undefined
+        ? cleanMeta(
+            input.name !== undefined ? input.name : page.name,
+            input.fields !== undefined ? input.fields : page.fields,
+          )
+        : null;
+    const metaChanged =
+      !!meta &&
+      ((meta.name ?? null) !== (page.name ?? null) ||
+        JSON.stringify(meta.fields ?? []) !== JSON.stringify(page.fields ?? []));
+    if (title === undefined && body === undefined && !move && !archive && !meta)
       throw new InputError('Nothing to change.');
     // Sent by a sync working from an earlier copy: change nothing if the page moved on since.
     const base = typeof input.baseUpdatedAt === 'string' ? input.baseUpdatedAt : undefined;
@@ -567,6 +605,8 @@ export class OutsideAgent {
     const may = actor !== this.agent.id || this.mayEdit(page);
     if (!may && (move || archive))
       throw new AccessError(NO_EDIT_ACCESS + ' Moving or archiving a page needs it.');
+    if (!may && metaChanged)
+      throw new AccessError(NO_EDIT_ACCESS + ' Changing its name or fields needs it.');
     if (!may) {
       if (title !== undefined && title !== page.title)
         throw new AccessError(NO_EDIT_ACCESS + ' Renaming needs it; send only body to suggest.');
@@ -582,6 +622,8 @@ export class OutsideAgent {
         resourceId: page.id,
       });
     }
+    if (title === undefined && body === undefined && !move && !archive && !metaChanged)
+      return this.page(page.id);
     const parentId = move ? await this.folderFor(page.spaceId, input.parentId) : undefined;
     await this.store.updateResource(
       actor,
@@ -591,6 +633,7 @@ export class OutsideAgent {
         ...(body !== undefined ? { body } : {}),
         ...(parentId !== undefined ? { parentId } : {}),
         ...(archive ? { archived: true } : {}),
+        ...(metaChanged ? { name: meta!.name ?? null, fields: meta!.fields ?? null } : {}),
       },
       { ifUpdatedAt: base },
     );

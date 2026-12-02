@@ -19,7 +19,7 @@ const USAGE = `Usage:
   sandbox-sync run [dir] [--watch <seconds>] [--git]
 
 Without --space, init uses the folder of your private space opened to the seat, if there is one.
-Run again, init keeps the address (when --url is left out), ignore list, names and header already
+Run again, init keeps the address (when --url is left out), ignore list, names, header and fields already
 in .sandbox/sync.json.
 
 --git: the folder is in a git repo; each run pulls, syncs, commits and pushes.
@@ -82,6 +82,7 @@ async function init(dir: string, flags: Record<string, string | true>) {
     ignore: Array.isArray(before.ignore) ? before.ignore : [],
     ...(before.names ? { names: before.names } : {}),
     ...(before.header ? { header: before.header } : {}),
+    ...(before.fields ? { fields: true } : {}),
   });
   console.log(
     `Set up: ${dir} ↔ ${space.name}${folderId ? ' (one folder)' : ''}. Run "sandbox-sync run" to sync.`,

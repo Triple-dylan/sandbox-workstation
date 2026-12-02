@@ -208,6 +208,13 @@ export type Resource = {
   grants?: Id[];
   /** Orientation doc maintained by the project agent. */
   role?: 'orientation' | 'resources';
+  /**
+   * The name other pages link to it by, as `[[name]]`: a synced Markdown file's name without
+   * `.md`. Its title and `aliases` field work too.
+   */
+  name?: string;
+  /** Named fields shown above a doc, like a Markdown file's front matter: `[name, value]`, in order. */
+  fields?: [string, string][];
   updatedAt: string;
   updatedBy: Id;
 };

@@ -42,6 +42,86 @@ export function formatFile(front: string, title: string | null, body: string) {
   return parts.join('');
 }
 
+export type Fields = [string, string][];
+const FIELD_LINE = /^([A-Za-z_][\w-]{0,39})[ \t]*:[ \t]*(.*?)[ \t]*$/;
+
+/**
+ * Front matter as fields, `[name, value]` in order, when every line in it is a plain
+ * `name: value` (as Mimir's Well and most notes apps write it). Values are kept as written, so
+ * `[a, b]` stays `[a, b]`. Null for front matter with anything else in it (nested values, lists
+ * over several lines, comments), which then stays in the file only.
+ */
+export function frontFields(front: string): Fields | null {
+  if (!front) return [];
+  const lines = front.replace(/\n$/, '').split('\n').slice(1, -1);
+  const fields: Fields = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const m = FIELD_LINE.exec(line);
+    if (!m || fields.some(([k]) => k === m[1])) return null;
+    fields.push([m[1], m[2]]);
+  }
+  return fields;
+}
+
+/** The front matter with these fields: lines whose value is unchanged stay exactly as they were. */
+export function withFields(front: string, fields: Fields) {
+  const wanted = new Map(fields);
+  const lines = front ? front.replace(/\n$/, '').split('\n').slice(1, -1) : [];
+  const out: string[] = [];
+  const done = new Set<string>();
+  for (const line of lines) {
+    const m = FIELD_LINE.exec(line);
+    if (!m) {
+      if (!line.trim()) out.push(line);
+      continue;
+    }
+    if (!wanted.has(m[1])) continue;
+    const value = wanted.get(m[1])!;
+    out.push(value === m[2] ? line : `${m[1]}: ${value}`);
+    done.add(m[1]);
+  }
+  for (const [key, value] of fields) if (!done.has(key)) out.push(`${key}: ${value}`);
+  if (!out.some((l) => l.trim())) return '';
+  return `---\n${out.join('\n')}\n---\n`;
+}
+
+/**
+ * Fields changed on both sides since `base`, merged name by name: a side that changed a name alone
+ * wins, and where both changed the same name differently, `theirs` (Sandbox) wins. `clash` lists those.
+ */
+export function mergeFields(base: Fields, mine: Fields, theirs: Fields) {
+  const b = new Map(base);
+  const m = new Map(mine);
+  const t = new Map(theirs);
+  const merged: Fields = [];
+  const clash: string[] = [];
+  const keys = [...m.keys(), ...[...t.keys()].filter((k) => !m.has(k))];
+  for (const key of keys) {
+    const [bv, mv, tv] = [b.get(key), m.get(key), t.get(key)];
+    let v: string | undefined;
+    if (mv === tv) v = mv;
+    else if (mv === bv) v = tv;
+    else if (tv === bv) v = mv;
+    else {
+      v = tv;
+      clash.push(key);
+    }
+    if (v !== undefined) merged.push([key, v]);
+  }
+  return { merged, clash };
+}
+
+/** The file's text with its front matter swapped for `front` ('' for none); the rest as it was. */
+export function replaceFront(text: string, front: string) {
+  const all = text.replace(/\r\n?/g, '\n');
+  const fm = /^---\n[\s\S]*?\n---[ \t]*(\n|$)/.exec(all);
+  const rest = fm ? all.slice(fm[0].length) : all;
+  return front ? front.replace(/\n*$/, '\n') + rest : rest.replace(/^\n+/, '');
+}
+
+export const sameFields = (a: Fields, b: Fields) => JSON.stringify(a) === JSON.stringify(b);
+
 /** A file or folder name for a title: readable, safe on every system, never empty. */
 export function nameFor(title: string) {
   const name = title

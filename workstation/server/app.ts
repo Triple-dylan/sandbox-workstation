@@ -940,6 +940,8 @@ export async function createApp(options: AppOptions) {
             ...('parentId' in input ? { parentId: str('parentId') || null } : {}),
             ...(typeof input.archived === 'boolean' ? { archived: input.archived } : {}),
             ...(typeof input.pinned === 'boolean' ? { pinned: input.pinned } : {}),
+            ...('name' in input ? { name: str('name') || null } : {}),
+            ...('fields' in input ? { fields: input.fields as [string, string][] | null } : {}),
             ...(input.visibility === 'private' || input.visibility === 'space'
               ? { visibility: input.visibility }
               : {}),

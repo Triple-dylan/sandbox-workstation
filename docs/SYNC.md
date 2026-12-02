@@ -31,6 +31,7 @@ For a knowledge base with its own rules (Mimir's Well links by file name and wan
 
 - `"names": "slug"` names them `gift-ideas.md` rather than `Gift Ideas.md`, never reusing a name that a file anywhere in the folder has (`gift-ideas-2.md`). Existing files keep their names; a title change renames the heading, not the file, so links by name keep working. Directories for new Sandbox folders still take the folder's title.
 - `"header"` is the front matter they start with, like `"title: {title}\ntype: note\nupdated: {date}\nprivacy: private"`; `{title}` and `{date}` are filled in.
+- `"fields": true` keeps each file's front matter as the page's fields in Sandbox, editable on either side, and each file's name (without `.md`) as the name other pages link to it by with `[[name]]`. Fields go both ways name by name: a field changed on one side wins, and where both sides changed the same field, Sandbox's value is kept and the run says so. Only plain `name: value` lines count; a header with nested values or lists over several lines stays in the file only. Lines whose value didn't change are left exactly as written. Changing fields needs edit access; without it the run says so once.
 
 `init` keeps these, the ignore list and the address when it runs again. A repo can commit a `.sandbox/sync.json` with only those and have its first CI run call `init` to fill in the rest. Without `--space`, `init` takes the folder of your private space opened to the seat.
 
@@ -38,7 +39,7 @@ For a knowledge base with its own rules (Mimir's Well links by file name and wan
 
 - A Sandbox folder is a directory; a doc is a `.md` file named after its title. Sheets, decks and canvases stay in Sandbox.
 - A file's first `# Heading` is the page's title, so renaming either side renames the other. A file without one is titled by its name when it first goes up.
-- Front matter (the YAML between `---` lines at the top) stays in the file and is never shown in Sandbox.
+- Front matter (the YAML between `---` lines at the top) stays in the file, and is shown in Sandbox only with `"fields": true`.
 - Obsidian-style `[[links]]` stay as they are. Sandbox's editor saves them with escaped brackets (`\[\[link\]\]`); the sync puts them back when it writes the file. Other Markdown may come back in the editor's own style (`-` bullets, say) after a page is edited in Sandbox.
 - New files become docs, in a folder made for their directory. New pages become files.
 - Moving a file to another directory moves the page; moving a page moves the file. Renaming a folder in Sandbox renames the directory.
