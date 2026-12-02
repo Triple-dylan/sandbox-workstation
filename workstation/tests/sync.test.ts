@@ -299,3 +299,20 @@ test('sync: with no folder chosen, the whole workspace is mirrored', async () =>
   assert.equal(loose.parentId, null);
   assert.equal(loose.body, 'No heading here.');
 });
+
+test('sync: Obsidian [[links]] survive a save in the editor, which escapes their brackets', async () => {
+  const { sync, file, put, store, dylan, pagesIn, root } = await setup();
+  await put('Dylan.md', '# Dylan\n\nSee [[mimir]] and [[my-quant|My Quant]].\n');
+  assert.deepEqual((await sync()).created, ['Dylan.md']);
+  const [page] = await pagesIn(root.id);
+  // What the editor saves when someone types a word after the links.
+  await store.updateResource(dylan.id, page.id, {
+    body: 'See \\[\\[mimir\\]\\] and \\[\\[my-quant|My Quant\\]\\]. Agents too.',
+  });
+  assert.deepEqual((await sync()).pulled, ['Dylan.md']);
+  assert.equal(
+    await file('Dylan.md'),
+    '# Dylan\n\nSee [[mimir]] and [[my-quant|My Quant]]. Agents too.\n',
+  );
+  assert.equal(describe(await sync()), 'Already in step.');
+});
