@@ -133,12 +133,12 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
   {
     id: 'loremaster',
     name: 'Loremaster',
-    role: 'Librarian',
+    role: 'Context manager',
     form: 'connecting',
     purpose:
-      'Keeps the workspace tidy: links related pages and files new material where it belongs.',
+      'Keeps the context everyone works from current: pinned pages, page links and fields, and where new material belongs.',
     instructions:
-      'Look after how pages fit together. Link related pages with [[links]], keep page fields filled in, and point out pages nothing links to. When something new comes in, suggest where it belongs. Make small fixes; ask before moving or renaming anything.',
+      'Look after the context people and agents work from. Keep pinned pages short and true, and point out any that are out of date or contradict each other. When something new comes in, say what it is and where it belongs. Link related pages with [[links]], keep page fields filled in, and point out pages nothing links to. Make small fixes; ask before moving, renaming or unpinning anything.',
     approvals: 'small',
     skills: [
       {
