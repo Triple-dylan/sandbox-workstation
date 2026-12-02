@@ -100,7 +100,7 @@ test('a page gets goals: added from its Goals button, with where each stands and
     'tied to the initiative',
   );
   // The Goals button counts what is done.
-  await page.getByRole('button', { name: 'Complete Tomatoes in by May' }).click();
+  await page.getByRole('checkbox', { name: 'Complete Tomatoes in by May' }).click();
   await until(async () => (await app.store.goalsOn(doc.id))[0].done, 'done');
   await page.getByRole('button', { name: 'Goals for this page' }).getByText('1/1').waitFor();
 });
