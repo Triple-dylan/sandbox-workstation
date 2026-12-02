@@ -278,7 +278,8 @@ export function StartOrJoin({
       )}
       {!may && (
         <p className="welcome-note">
-          Starting workspaces is limited here. Ask someone for an invite link.
+          {s.startWorkspaceNote ??
+            'Starting workspaces is limited here. Ask someone for an invite link.'}
         </p>
       )}
       {error && (
