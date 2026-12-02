@@ -270,3 +270,15 @@ test('working agents orbit the page they are on, chats orbit the centre, one orb
   const all = orbitersOf([act('elsewhere', null, 'working', 's2')], [], has, 'root', null);
   assert.deepEqual([...all.keys()], ['s2']);
 });
+
+test("connections: GitHub's new-app form comes filled in with this site's callback and read-only access", async () => {
+  const { githubAppForm } = await import('../src/features/connectors/connect.ts');
+  const link = new URL(githubAppForm('https://sandbox.example'));
+  assert.equal(`${link.origin}${link.pathname}`, 'https://github.com/settings/apps/new');
+  const q = link.searchParams;
+  assert.equal(q.get('callback_urls[]'), 'https://sandbox.example/api/github/callback');
+  assert.equal(q.get('request_oauth_on_install'), 'true');
+  assert.equal(q.get('webhook_active'), 'false');
+  for (const p of ['issues', 'pull_requests', 'checks', 'metadata']) assert.equal(q.get(p), 'read');
+  assert.equal(q.get('contents'), null);
+});
