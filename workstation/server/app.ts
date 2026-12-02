@@ -440,8 +440,12 @@ export async function createApp(options: AppOptions) {
     }
     if (path === '/api/snapshot' && method === 'GET') {
       const block = await startWorkspaceBlock(me.id);
+      const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
       return send(res, 200, {
-        ...(await store.snapshot(me.id, [...presence.values()], runtimeInfo)),
+        ...snap,
+        seatPresence: await seats.presence(
+          snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
+        ),
         signIn: mode,
         mayStartWorkspace: !block,
         ...(block ? { startWorkspaceNote: block } : {}),
