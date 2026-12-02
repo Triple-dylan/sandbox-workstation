@@ -16,7 +16,7 @@ import {
   purgeDeletedWorkspaces,
 } from './purge.ts';
 import { databaseAnswers, storageFor } from './storage.ts';
-import { AccessError, InputError, Store } from './store.ts';
+import { AccessError, InputError, Store, workspaceCapNote } from './store.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
 import { Collab } from './collab.ts';
@@ -148,10 +148,21 @@ export async function createApp(options: AppOptions) {
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  const mayStartWorkspace = async (userId: Id) => {
-    if (!creators.length) return true;
-    const email = (await store.emailOf(userId))?.toLowerCase();
-    return !!email && creators.some((c) => (c.startsWith('@') ? email.endsWith(c) : email === c));
+  // The shared-workspace cap: the most workspaces one person may own at once. Unset, 0 or not a
+  // whole number, there is no cap. Joining others' workspaces is never limited by it.
+  const workspaceCap = Number(env.WORKSPACES_PER_PERSON?.trim() || 0);
+  const maxOwned = Number.isInteger(workspaceCap) && workspaceCap > 0 ? workspaceCap : 0;
+  /** Why this person may not start a workspace now, or null when they may. */
+  const startWorkspaceBlock = async (userId: Id) => {
+    if (creators.length) {
+      const email = (await store.emailOf(userId))?.toLowerCase();
+      const listed =
+        !!email && creators.some((c) => (c.startsWith('@') ? email.endsWith(c) : email === c));
+      if (!listed) return 'Starting workspaces is limited on this workstation. Ask for an invite.';
+    }
+    if (maxOwned && (await store.workspacesOwnedBy(userId)) >= maxOwned)
+      return workspaceCapNote(maxOwned);
+    return null;
   };
   // Who may download the whole database: the people who run this copy, by email. Unset, nobody.
   // Nightly copies of the database (server/backup.ts); on Postgres, only where a folder is set.
@@ -283,10 +294,13 @@ export async function createApp(options: AppOptions) {
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
       const { authorization } = req.headers;
       const input = method === 'GET' ? {} : await body(req);
+      // The changes feed may hold its answer open; stop waiting if the caller hangs up.
+      const gone = new AbortController();
+      res.once('close', () => gone.abort());
       const result = await outsideApi(
         store,
         seats,
-        { method, path, query, authorization, input },
+        { method, path, query, authorization, input, signal: gone.signal },
         webhooks,
         asks,
       );
@@ -427,13 +441,16 @@ export async function createApp(options: AppOptions) {
           : await takeBackup(backupSource(), backups);
       return send(res, 200, { name: fresh.name, takenAt: fresh.takenAt, bytes: fresh.bytes });
     }
-    if (path === '/api/snapshot' && method === 'GET')
+    if (path === '/api/snapshot' && method === 'GET') {
+      const block = await startWorkspaceBlock(me.id);
       return send(res, 200, {
         ...(await store.snapshot(me.id, [...presence.values()], runtimeInfo)),
         signIn: mode,
-        mayStartWorkspace: await mayStartWorkspace(me.id),
+        mayStartWorkspace: !block,
+        ...(block ? { startWorkspaceNote: block } : {}),
         connectors: await connectors.info(me.id),
       });
+    }
     if (segments0(path) === 'connect' && method === 'GET') {
       const [, , , provider, step] = path.split('/');
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
@@ -539,11 +556,9 @@ export async function createApp(options: AppOptions) {
     if (path === '/api/signin-links' && method === 'POST')
       return send(res, 200, await store.signInLink(me.id));
     if (path === '/api/projects' && method === 'POST') {
-      if (!(await mayStartWorkspace(me.id)))
-        throw new AccessError(
-          'Starting workspaces is limited on this workstation. Ask for an invite.',
-        );
-      return send(res, 200, await store.createProject(me.id, str('name')));
+      const block = await startWorkspaceBlock(me.id);
+      if (block) throw new AccessError(block);
+      return send(res, 200, await store.createProject(me.id, str('name'), { maxOwned }));
     }
     if (segments[0] === 'projects' && segments[2] === 'members' && method === 'POST') {
       await store.addMember(me.id, segments[1], str('userId'));

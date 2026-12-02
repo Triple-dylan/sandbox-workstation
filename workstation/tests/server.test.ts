@@ -1574,6 +1574,88 @@ test('hosted by invitation: invite links, sign-in links, and nobody visible outs
   assert.ok((await maya('/api/snapshot')).data.users.some((u: any) => u.name === 'Sam'));
 });
 
+/** A signed-in client on a fresh server with these settings, for the shared-workspace cap. */
+async function capServer(env: NodeJS.ProcessEnv) {
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+    env: { SIGN_IN: 'invite', ACCESS_CODE: 'first-in', ...env },
+  });
+  opened.push(app);
+  await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  const client = async (name: string) => {
+    let jar = '';
+    const call = async (path: string, body?: unknown, method?: string) => {
+      const res = await fetch(base + path, {
+        method: method ?? (body === undefined ? 'GET' : 'POST'),
+        headers: { 'content-type': 'application/json', 'x-workstation': '1', cookie: jar },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const set = res.headers.get('set-cookie');
+      if (set) jar = set.split(';')[0];
+      return { status: res.status, data: (await res.json().catch(() => ({}))) as any };
+    };
+    assert.equal((await call('/api/join', { name, code: 'first-in' })).status, 200);
+    return call;
+  };
+  return { app, client };
+}
+
+test('shared-workspace cap: each person owns at most WORKSPACES_PER_PERSON workspaces, and can still join others', async () => {
+  const { app, client } = await capServer({ WORKSPACES_PER_PERSON: '2' });
+  const dylan = await client('Dylan');
+  const first = (await dylan('/api/projects', { name: 'One' })).data;
+  assert.equal((await dylan('/api/snapshot')).data.mayStartWorkspace, true);
+  assert.equal((await dylan('/api/projects', { name: 'Two' })).status, 200);
+  // At the cap: the app is told why, and starting a third is refused with the same words.
+  const atCap = (await dylan('/api/snapshot')).data;
+  assert.equal(atCap.mayStartWorkspace, false);
+  assert.match(atCap.startWorkspaceNote, /2 workspaces on this server/);
+  const third = await dylan('/api/projects', { name: 'Three' });
+  assert.equal(third.status, 403);
+  assert.equal(third.data.error, atCap.startWorkspaceNote);
+  // Joining someone else's workspace is never capped, and adds nothing to your count.
+  const sam = await client('Sam');
+  const samSpace = (await sam('/api/projects', { name: 'Sam space' })).data;
+  const invite = (await sam('/api/invites', { spaceId: samSpace.id })).data;
+  assert.equal((await dylan('/api/invites/accept', { token: invite.token })).status, 200);
+  const joined = (await dylan('/api/snapshot')).data;
+  assert.ok(joined.spaces.some((s: any) => s.id === samSpace.id));
+  assert.equal(joined.mayStartWorkspace, false);
+  // Deleting one of yours frees a place.
+  assert.equal(
+    (await dylan(`/api/projects/${first.id}`, { confirm: 'One' }, 'DELETE')).status,
+    200,
+  );
+  const freed = (await dylan('/api/snapshot')).data;
+  assert.equal(freed.mayStartWorkspace, true);
+  assert.equal(freed.startWorkspaceNote, undefined);
+  // Two quick starts for the last place: only one gets through.
+  const both = await Promise.all([
+    dylan('/api/projects', { name: 'Quick A' }),
+    dylan('/api/projects', { name: 'Quick B' }),
+  ]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 403]);
+  assert.equal(await app.store.workspacesOwnedBy(freed.me.id), 2);
+});
+
+test('shared-workspace cap: unset, zero or not a whole number means no cap', async () => {
+  for (const value of [undefined, '', '0', 'three', '1.5', '-1']) {
+    const { client } = await capServer({ WORKSPACES_PER_PERSON: value });
+    const dylan = await client('Dylan');
+    for (const name of ['A', 'B', 'C'])
+      assert.equal((await dylan('/api/projects', { name })).status, 200, `${value}: ${name}`);
+    assert.equal((await dylan('/api/snapshot')).data.mayStartWorkspace, true);
+  }
+  // One is singular in the note.
+  const { client } = await capServer({ WORKSPACES_PER_PERSON: '1' });
+  const pat = await client('Pat');
+  assert.equal((await pat('/api/projects', { name: 'Only' })).status, 200);
+  assert.match((await pat('/api/snapshot')).data.startWorkspaceNote, /one workspace on this/);
+});
+
 test('agent guardrails: daily allowances per person and per space, and a per-minute rate', async () => {
   const model: AgentRuntime = {
     id: 'fake-model',

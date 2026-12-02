@@ -56,6 +56,10 @@ export class StaleError extends Error {
   status = 409;
 }
 
+/** What someone at the shared-workspace cap is told (WORKSPACES_PER_PERSON). */
+export const workspaceCapNote = (cap: number) =>
+  `Each person can own ${cap === 1 ? 'one workspace' : `${cap} workspaces`} on this server. Delete one of yours or hand it over to start another. You can still join others with an invite link.`;
+
 const now = () => new Date().toISOString();
 const hash = (token: string) => createHash('sha256').update(token).digest('base64url');
 const later = (ms: number) => new Date(Date.now() + ms).toISOString();
@@ -849,12 +853,34 @@ export class Store {
 
   // ---------- spaces ----------
 
-  async createProject(actorId: Id, rawName: string) {
+  /** How many shared workspaces someone owns now; deleted ones don't count, handed-over ones count for the new owner. */
+  async workspacesOwnedBy(userId: Id) {
+    return Number(
+      (await this.sql.get(
+        `select count(*) n from spaces where kind = 'project' and owner_id = ? and deleted_at is null`,
+        userId,
+      ))!.n,
+    );
+  }
+
+  /** `maxOwned` is the shared-workspace cap: checked again inside the write so two quick starts can't pass it. */
+  async createProject(actorId: Id, rawName: string, options: { maxOwned?: number } = {}) {
     const name = rawName.trim().slice(0, 60);
     if (!name) throw new InputError('A project name is required.');
     const spaceId = id();
     const hello = id();
     await this.sql.transaction(async (tx) => {
+      const cap = options.maxOwned;
+      if (cap) {
+        await lockKey(tx, `workspaces-owned:${actorId}`);
+        const owned = Number(
+          (await tx.get(
+            `select count(*) n from spaces where kind = 'project' and owner_id = ? and deleted_at is null`,
+            actorId,
+          ))!.n,
+        );
+        if (owned >= cap) throw new AccessError(workspaceCapNote(cap));
+      }
       await tx.run(
         'insert into spaces (id, kind, name, owner_id, created_at) values (?, ?, ?, ?, ?)',
         spaceId,

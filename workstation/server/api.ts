@@ -3,7 +3,7 @@ import { AccessError, InputError, StaleError, type Store } from './store.ts';
 import type { Seats } from './seats.ts';
 import type { Webhooks } from './webhooks.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
-import { changes } from './changes.ts';
+import { waitForChanges } from './changes.ts';
 import { suggestChange, suggestionPlace } from './suggest.ts';
 import { colName } from '../shared/formula.ts';
 import { isPage } from '../shared/types.ts';
@@ -670,6 +670,8 @@ export async function outsideApi(
     query: URLSearchParams;
     authorization: string | string[] | undefined;
     input?: Record<string, unknown>;
+    /** Aborted when the caller goes away, so a held-open answer stops waiting. */
+    signal?: AbortSignal;
   },
   webhooks?: Webhooks,
   asks?: SeatAsks,
@@ -700,11 +702,17 @@ export async function outsideApi(
     if (a === 'dms' && !b) return ok(outside.dms());
     if (a === 'changes' && !b)
       return ok(
-        changes(store, outside, {
-          cursor: query.get('cursor'),
-          since: query.get('since'),
-          limit: Number(query.get('limit')),
-        }),
+        waitForChanges(
+          store,
+          outside,
+          {
+            cursor: query.get('cursor'),
+            since: query.get('since'),
+            limit: Number(query.get('limit')),
+          },
+          query.get('wait'),
+          request.signal,
+        ),
       );
     if (a === 'chats' && b && c === 'agents') return ok(outside.askable(b, asks));
     if (a === 'asks' && !b && asks) return ok(asks.allowance(agent.id));
