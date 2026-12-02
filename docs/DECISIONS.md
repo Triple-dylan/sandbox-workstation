@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-02
+
+- **A shared-workspace cap, as a setting.** Dylan decided a free hosted site needs a cap on shared workspaces and that the number is set later (2026-11-27), then asked for it to be built (2026-12-02). *Assumed:* the cap is how many workspaces one person owns at once, set with `WORKSPACES_PER_PERSON`. Unset, 0 or not a whole number, there is no cap, so self-hosted copies and today's Railway site behave as before until a number is set. Joining others' workspaces is never capped. Deleting one of yours, or handing it over, frees a place; a workspace handed to you counts for you even if it takes you over the cap, since refusing a handover would strand the old owner. Where `WORKSPACE_CREATORS` is also set, both apply.
+
 ## 2026-12-01
 
 - **Outside agents get edit access, off by default.** Dylan: "Edit access but there needs to be settings around this and not set to auto as default perhaps." *Assumed:* the setting is per seat, on its page, for its owner: "Suggests them for someone to accept" (the default) or "Makes them itself". Off, an edit through the API or MCP becomes the same suggestion card Sandbox's own agents make, in the page's discussion (a new shared page in the workspace's main chat), and renaming is refused; the API answers 202 with the suggestion's id. A seat's own private pages it always edits. This replaces the API's earlier direct-by-default writes.
