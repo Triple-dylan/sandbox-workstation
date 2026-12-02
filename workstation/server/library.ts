@@ -4,7 +4,8 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { isIP } from 'node:net';
 import { isPrivateAddress } from './browser/guard.ts';
 import { InputError, type Store } from './store.ts';
-import { isPage, type BrowserBody, type Id, type Resource } from '../shared/types.ts';
+import { inLibrary } from '../shared/library.ts';
+import { type BrowserBody, type Id, type Resource } from '../shared/types.ts';
 import { sheetText } from '../shared/formula.ts';
 import { Retriever, type Passage } from './agents/retrieve.ts';
 import type { VectorIndex } from './agents/embed.ts';
@@ -234,10 +235,6 @@ export async function libraryOf(store: Store, actorId: Id, spaceId: Id): Promise
     .filter((r) => inLibrary(r))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
-
-/** Whether a page belongs in the library: added to it, pinned for every agent, or brought in. */
-export const inLibrary = (r: Resource) =>
-  isPage(r.kind) && !r.role && !r.archived && (!!r.library || !!r.pinned || !!r.source);
 
 /** A saved link: its page made, with the address it came from and what it said. */
 export async function saveLink(

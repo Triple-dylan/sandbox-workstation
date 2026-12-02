@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AccessError, InputError, type Store } from './store.ts';
-import { inLibrary } from './library.ts';
+import { inLibrary } from '../shared/library.ts';
 import type { Seats } from './seats.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
 import { OAuth } from './oauth.ts';
