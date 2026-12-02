@@ -73,24 +73,24 @@ test('library: add a file and a link, find them, and preview one beside the list
     buffer: Buffer.from('# Planting plan\n\nTomatoes go in after the last frost.'),
   });
   const list = page.locator('.library-list');
-  await list.getByText('Planting plan').waitFor();
+  await list.getByText('Planting plan', { exact: true }).waitFor();
 
   await page.getByLabel('Link to save').fill(site);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await list.getByText('Style guide').waitFor();
+  await list.getByText('Style guide', { exact: true }).waitFor();
   // A saved link opens in the preview, with its text.
   const preview = page.getByRole('complementary', { name: 'Preview: Style guide' });
   await preview.getByText('Write in sentence case.').waitFor();
 
   // Shelves split files from links.
   await page.getByRole('radio', { name: 'Links' }).click();
-  assert.equal(await list.getByText('Planting plan').count(), 0);
+  assert.equal(await list.getByText('Planting plan', { exact: true }).count(), 0);
   await page.getByRole('radio', { name: 'All' }).click();
 
   // Searching finds the passage, and choosing the hit shows that page.
   await page.getByLabel('Search the library').fill('frost');
   await list.getByText(/last frost/).waitFor();
-  assert.equal(await list.getByText('Style guide').count(), 0);
+  assert.equal(await list.getByText('Style guide', { exact: true }).count(), 0);
   await list.getByRole('button', { name: /Planting plan/ }).click();
   await page.getByRole('complementary', { name: 'Preview: Planting plan' }).waitFor();
 });
