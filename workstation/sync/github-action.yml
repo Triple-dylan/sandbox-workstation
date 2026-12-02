@@ -1,0 +1,46 @@
+# Keeps a repo of Markdown (like Mimir's Well) in step with Sandbox, both ways.
+#
+# Copy this file into the repo as .github/workflows/sandbox-sync.yml, run `init` there once and
+# commit .sandbox/sync.json (docs/SYNC.md in sandbox-workstation), and add the agent seat's token
+# as the repository secret SANDBOX_TOKEN (Settings → Secrets and variables → Actions).
+#
+# It runs every 15 minutes, after every push to main, and on demand (Actions → Run workflow).
+# Changes from Sandbox arrive as commits by "Sandbox sync". A run that meets a conflict commits the
+# file with its markers and goes red, so you hear about it.
+name: Sync with Sandbox
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sandbox-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Get the sync tool
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse \
+            https://github.com/Triple-dylan/sandbox-workstation.git "$RUNNER_TEMP/sandbox"
+          git -C "$RUNNER_TEMP/sandbox" sparse-checkout set workstation/sync
+      - name: Sync
+        env:
+          SANDBOX_TOKEN: ${{ secrets.SANDBOX_TOKEN }}
+        run: |
+          git config user.name "Sandbox sync"
+          git config user.email "sandbox-sync@users.noreply.github.com"
+          git branch --set-upstream-to=origin/main main
+          node --disable-warning=ExperimentalWarning "$RUNNER_TEMP/sandbox/workstation/sync/cli.ts" run . --git

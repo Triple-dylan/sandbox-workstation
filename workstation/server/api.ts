@@ -1,9 +1,9 @@
 import { each, keep } from './async.ts';
-import { AccessError, InputError, type Store } from './store.ts';
-import type { Seats } from './seats.ts';
+import { AccessError, InputError, StaleError, type Store } from './store.ts';
+import type { PrivateFolder, Seats } from './seats.ts';
 import type { Webhooks } from './webhooks.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
-import { changes } from './changes.ts';
+import { waitForChanges } from './changes.ts';
 import { suggestChange, suggestionPlace } from './suggest.ts';
 import { colName } from '../shared/formula.ts';
 import { isPage } from '../shared/types.ts';
@@ -18,6 +18,11 @@ import type { Conversation, Id, Message, Resource, User } from '../shared/types.
  * brought it into, what they share and pages opened to it by name. Never its owner's private pages
  * and nothing in spaces it has not joined. `OutsideAgent` holds those reads so the MCP server can
  * offer the same ones as tools.
+ *
+ * One exception, set by its owner: a folder of the owner's private space opened to the seat
+ * (Seats.privateFolder). There it reads and changes the docs in that folder and the folders inside
+ * it, as its owner, so what it makes stays the owner's private page. Nothing else in that space
+ * (chats, other pages, other folders) is reachable, and only these page and folder routes take it.
  */
 
 const PAGE_LIMIT = 100;
@@ -49,6 +54,7 @@ export type PageInfo = {
   updatedAt: string;
   updatedBy: Who | null;
 };
+export type FolderInfo = { id: Id; spaceId: Id; title: string; parentId: Id | null };
 export type ChatInfo = {
   id: Id;
   spaceId: Id | null;
@@ -78,10 +84,54 @@ export class OutsideAgent {
    * its owner turns this on for it on its page (Seats.directEdits).
    */
   readonly direct: boolean;
-  constructor(store: Store, agent: User, options: { direct?: boolean } = {}) {
+  /** The folder of its owner's private space opened to it, if any. */
+  private home: PrivateFolder | null;
+  constructor(
+    store: Store,
+    agent: User,
+    options: { direct?: boolean; privateFolder?: PrivateFolder | null } = {},
+  ) {
     this.store = store;
     this.agent = agent;
     this.direct = options.direct === true;
+    this.home = options.privateFolder ?? null;
+  }
+
+  private isHome(spaceId: Id | null) {
+    return !!this.home && spaceId === this.home.spaceId;
+  }
+  /** Whether this item of its owner's private space is the folder opened to it or inside it. */
+  private async inHome(r: Resource) {
+    if (!this.home || r.spaceId !== this.home.spaceId) return false;
+    let at: Resource | null = r;
+    for (let depth = 0; at && depth < 100; depth++) {
+      if (at.id === this.home.folderId) return true;
+      at = at.parentId ? await this.store.resource(at.parentId) : null;
+    }
+    return false;
+  }
+  /** Everything in the folder opened to it: the folder, what is inside it, and so on down. */
+  private async homeItems() {
+    const home = this.home!;
+    const all = await this.store.readableResources(home.ownerId, home.spaceId);
+    const inside = new Set([home.folderId]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const r of all)
+        if (!inside.has(r.id) && r.parentId && inside.has(r.parentId)) {
+          inside.add(r.id);
+          grew = true;
+        }
+    }
+    return all.filter((r) => inside.has(r.id));
+  }
+  /** Who a change to this page is made as: its owner in the private folder, else itself. */
+  private async actorFor(page: Resource) {
+    return (await this.inHome(page)) ? this.home!.ownerId : this.agent.id;
+  }
+  /** A workspace it has joined, or its owner's private space when a folder there is opened to it. */
+  private async pageSpace(spaceId: Id) {
+    if (!this.isHome(spaceId)) await this.space(spaceId);
   }
 
   private async rows<T>(sql: string, ...args: (string | number)[]) {
@@ -108,6 +158,17 @@ export class OutsideAgent {
           .map(({ id, name, kind }) => ({ id, name, kind })),
       });
     }
+    if (this.home) {
+      const owner = await this.store.user(this.home.ownerId);
+      const space = await this.store.space(this.home.spaceId);
+      out.push({
+        id: this.home.spaceId,
+        name: space?.name ?? 'Private',
+        members: owner ? [{ id: owner.id, name: owner.name, kind: owner.kind }] : [],
+        /** Only this folder of the owner's private space is open to it. */
+        privateFolderId: this.home.folderId,
+      });
+    }
     return out;
   }
   /** A shared workspace it is in, not deleted. Everything it reads lives in one. */
@@ -126,11 +187,12 @@ export class OutsideAgent {
 
   /** Pages it may open in one workspace, without their contents. */
   async pages(spaceId: Id): Promise<PageInfo[]> {
-    await this.space(spaceId);
+    await this.pageSpace(spaceId);
     return each(
-      (await this.store.readableResources(this.agent.id, spaceId)).filter(
-        (r) => isPage(r.kind) && !r.archived,
-      ),
+      (this.isHome(spaceId)
+        ? await this.homeItems()
+        : await this.store.readableResources(this.agent.id, spaceId)
+      ).filter((r) => isPage(r.kind) && !r.archived),
       (r) => this.pageInfo(r),
     );
   }
@@ -147,6 +209,17 @@ export class OutsideAgent {
       updatedBy: who(await this.store.user(r.updatedBy)),
     };
   }
+  /** Folders it may see in one workspace, so pages can be laid out as they are in the list. */
+  async folders(spaceId: Id): Promise<FolderInfo[]> {
+    await this.pageSpace(spaceId);
+    return (
+      this.isHome(spaceId)
+        ? await this.homeItems()
+        : await this.store.readableResources(this.agent.id, spaceId)
+    )
+      .filter((r) => r.kind === 'folder')
+      .map((r) => ({ id: r.id, spaceId: r.spaceId, title: r.title, parentId: r.parentId }));
+  }
   /** One page with its contents: Markdown for a doc, JSON for a sheet, deck or canvas. */
   async page(pageId: Id) {
     const page = await this.readablePage(pageId);
@@ -154,9 +227,12 @@ export class OutsideAgent {
   }
   protected async readablePage(pageId: Id) {
     const page = await this.store.resource(pageId);
+    if (!page || !isPage(page.kind)) throw new AccessError('Not available.');
+    if (this.isHome(page.spaceId)) {
+      if (!(await this.inHome(page))) throw new AccessError('Not available.');
+      return page;
+    }
     if (
-      !page ||
-      !isPage(page.kind) ||
       !(await this.inSpace(page.spaceId)) ||
       !(await this.store.canReadResource(this.agent.id, page))
     )
@@ -387,11 +463,27 @@ export class OutsideAgent {
    * Without edit access a shared one is suggested in the workspace's main chat instead; a private
    * one, which only it can see, is made either way.
    */
-  async createDoc(spaceId: Id, input: { title?: unknown; body?: unknown; visibility?: unknown }) {
-    await this.space(spaceId);
+  async createDoc(
+    spaceId: Id,
+    input: { title?: unknown; body?: unknown; visibility?: unknown; parentId?: unknown },
+  ) {
+    await this.pageSpace(spaceId);
     const title = typeof input.title === 'string' ? input.title : '';
     const body = typeof input.body === 'string' ? input.body : '';
     const visibility = input.visibility === 'private' ? 'private' : 'space';
+    const parentId = await this.folderFor(spaceId, input.parentId);
+    // In its owner's private folder it writes as its owner, so the doc is the owner's own.
+    if (this.isHome(spaceId)) {
+      const page = await this.store.createResource(this.home!.ownerId, {
+        spaceId,
+        kind: 'doc',
+        title,
+        body,
+        parentId,
+      });
+      return this.page(page.id);
+    }
+    // A suggested doc lands at the top of the list; a person files it where they like.
     if (!this.direct && visibility === 'space')
       return this.suggest(null, spaceId, {
         kind: 'create-doc',
@@ -404,21 +496,78 @@ export class OutsideAgent {
       title,
       body,
       visibility,
+      parentId,
     });
     return this.page(page.id);
+  }
+  /** A folder it can see in that workspace, by id; null for none. */
+  private async folderFor(spaceId: Id, raw: unknown) {
+    const none = raw === undefined || raw === null || raw === '';
+    if (this.isHome(spaceId)) {
+      const folder = !none && typeof raw === 'string' ? await this.store.resource(raw) : null;
+      if (!folder || folder.kind !== 'folder' || !(await this.inHome(folder)))
+        throw new InputError(
+          "In its owner's private space it works only in the folder opened to it, or one inside it.",
+        );
+      return folder.id;
+    }
+    if (none) return null;
+    const folder = typeof raw === 'string' ? await this.store.resource(raw) : null;
+    if (
+      !folder ||
+      folder.kind !== 'folder' ||
+      folder.spaceId !== spaceId ||
+      !(await this.store.canReadResource(this.agent.id, folder))
+    )
+      throw new InputError('Unknown folder.');
+    return folder.id;
+  }
+  /** Makes a folder, inside another or at the top. Needs edit access, as moving pages does. */
+  async createFolder(spaceId: Id, input: { title?: unknown; parentId?: unknown }) {
+    await this.pageSpace(spaceId);
+    const home = this.isHome(spaceId);
+    if (!this.direct && !home) throw new AccessError(NO_EDIT_ACCESS + ' Making folders needs it.');
+    const parentId = await this.folderFor(spaceId, input.parentId);
+    const folder = await this.store.createFolder(home ? this.home!.ownerId : this.agent.id, {
+      spaceId,
+      title: typeof input.title === 'string' ? input.title : '',
+      parentId,
+    });
+    return { id: folder.id, spaceId, title: folder.title, parentId: folder.parentId };
   }
   /**
    * Renames a page, or replaces a doc's Markdown. People editing it see the new text at once.
    * Without edit access new text is suggested in the page's discussion, and renaming is refused.
    */
-  async editPage(pageId: Id, input: { title?: unknown; body?: unknown }) {
+  async editPage(
+    pageId: Id,
+    input: {
+      title?: unknown;
+      body?: unknown;
+      parentId?: unknown;
+      archived?: unknown;
+      baseUpdatedAt?: unknown;
+    },
+  ) {
     const page = await this.writablePage(pageId);
     const body = typeof input.body === 'string' ? input.body : undefined;
     if (body !== undefined && page.kind !== 'doc')
       throw new InputError('Only a doc takes new text here; change a sheet with its cells.');
     const title = typeof input.title === 'string' ? input.title : undefined;
-    if (title === undefined && body === undefined) throw new InputError('Nothing to change.');
-    if (!this.mayEdit(page)) {
+    // Moving into a folder (null: to the top) and archiving need edit access, as renaming does.
+    const move = input.parentId !== undefined;
+    const archive = input.archived === true;
+    if (title === undefined && body === undefined && !move && !archive)
+      throw new InputError('Nothing to change.');
+    // Sent by a sync working from an earlier copy: change nothing if the page moved on since.
+    const base = typeof input.baseUpdatedAt === 'string' ? input.baseUpdatedAt : undefined;
+    if (base && page.updatedAt !== base)
+      throw new StaleError('This page changed since that copy was read. Read it again.');
+    const actor = await this.actorFor(page);
+    const may = actor !== this.agent.id || this.mayEdit(page);
+    if (!may && (move || archive))
+      throw new AccessError(NO_EDIT_ACCESS + ' Moving or archiving a page needs it.');
+    if (!may) {
       if (title !== undefined && title !== page.title)
         throw new AccessError(NO_EDIT_ACCESS + ' Renaming needs it; send only body to suggest.');
       if (body === undefined || body === page.body) throw new InputError('Nothing to change.');
@@ -433,10 +582,19 @@ export class OutsideAgent {
         resourceId: page.id,
       });
     }
-    await this.store.updateResource(this.agent.id, page.id, {
-      ...(title !== undefined ? { title } : {}),
-      ...(body !== undefined ? { body } : {}),
-    });
+    const parentId = move ? await this.folderFor(page.spaceId, input.parentId) : undefined;
+    await this.store.updateResource(
+      actor,
+      page.id,
+      {
+        ...(title !== undefined ? { title } : {}),
+        ...(body !== undefined ? { body } : {}),
+        ...(parentId !== undefined ? { parentId } : {}),
+        ...(archive ? { archived: true } : {}),
+      },
+      { ifUpdatedAt: base },
+    );
+    if (archive) return { id: page.id, archived: true };
     return this.page(page.id);
   }
   /**
@@ -452,7 +610,8 @@ export class OutsideAgent {
       col: Number(e?.col),
       value: String(e?.value ?? ''),
     }));
-    if (!this.mayEdit(page)) {
+    const actor = await this.actorFor(page);
+    if (actor === this.agent.id && !this.mayEdit(page)) {
       if (
         !edits.length ||
         edits.some((e) => !(e.row >= 0 && e.col >= 0 && Number.isInteger(e.row + e.col)))
@@ -467,7 +626,7 @@ export class OutsideAgent {
         resourceId: page.id,
       });
     }
-    await this.store.setCells(this.agent.id, page.id, edits);
+    await this.store.setCells(actor, page.id, edits);
     return this.page(page.id);
   }
   /** Whether a change to this page lands at once: with edit access, or on its own private page. */
@@ -603,13 +762,18 @@ export async function outsideApi(
     query: URLSearchParams;
     authorization: string | string[] | undefined;
     input?: Record<string, unknown>;
+    /** Aborted when the caller goes away, so a held-open answer stops waiting. */
+    signal?: AbortSignal;
   },
   webhooks?: Webhooks,
   asks?: SeatAsks,
 ): Promise<{ status: number; data: unknown }> {
   const agent = await seats.agentForToken(bearer(request.authorization));
   if (!agent) return { status: 401, data: { error: 'Use a live agent seat token.' } };
-  const outside = new OutsideAgent(store, agent, { direct: await seats.directEdits(agent.id) });
+  const outside = new OutsideAgent(store, agent, {
+    direct: await seats.directEdits(agent.id),
+    privateFolder: await seats.privateFolder(agent.id),
+  });
   const { method, query } = request;
   const [, , version, a, b, c] = request.path.split('/');
   if (version !== 'v1') return { status: 404, data: { error: 'Not found.' } };
@@ -624,6 +788,7 @@ export async function outsideApi(
     if (a === 'me' && !b) return ok(outside.me());
     if (a === 'spaces' && !b) return ok(outside.spaces());
     if (a === 'spaces' && b && c === 'pages') return ok(outside.pages(b));
+    if (a === 'spaces' && b && c === 'folders') return ok(outside.folders(b));
     if (a === 'spaces' && b && c === 'chats') return ok(outside.chats(b));
     if (a === 'pages' && b && !c) return ok(outside.page(b));
     if (a === 'suggestions' && b && !c) return ok(outside.suggestion(b));
@@ -632,11 +797,17 @@ export async function outsideApi(
     if (a === 'dms' && !b) return ok(outside.dms());
     if (a === 'changes' && !b)
       return ok(
-        changes(store, outside, {
-          cursor: query.get('cursor'),
-          since: query.get('since'),
-          limit: Number(query.get('limit')),
-        }),
+        waitForChanges(
+          store,
+          outside,
+          {
+            cursor: query.get('cursor'),
+            since: query.get('since'),
+            limit: Number(query.get('limit')),
+          },
+          query.get('wait'),
+          request.signal,
+        ),
       );
     if (a === 'chats' && b && c === 'agents') return ok(outside.askable(b, asks));
     if (a === 'asks' && !b && asks) return ok(asks.allowance(agent.id));
@@ -657,8 +828,18 @@ export async function outsideApi(
     }
   if (method === 'POST' && a === 'spaces' && b && c === 'pages')
     return ok(outside.createDoc(b, input));
+  if (method === 'POST' && a === 'spaces' && b && c === 'folders')
+    return ok(outside.createFolder(b, input));
   if (method === 'POST' && a === 'dms' && !b) return ok(outside.openDm(input));
-  if (method === 'PATCH' && a === 'pages' && b && !c) return ok(outside.editPage(b, input));
+  if (method === 'PATCH' && a === 'pages' && b && !c)
+    try {
+      return await ok(outside.editPage(b, input));
+    } catch (error) {
+      // A stale copy: send the page as it is now, so the sync can merge and try again.
+      if (error instanceof StaleError)
+        return { status: 409, data: { error: error.message, page: await outside.page(b) } };
+      throw error;
+    }
   if (method === 'POST' && a === 'pages' && b && c === 'cells')
     return ok(outside.setCells(b, input));
   if (webhooks && a === 'webhooks' && method === 'POST' && !b)
