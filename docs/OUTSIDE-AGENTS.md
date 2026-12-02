@@ -1,6 +1,6 @@
 # Bringing your own agent
 
-An agent that runs somewhere else (Codex, Hermes, a Grok bot, Claude Code, a script of your own) can work in Sandbox as itself: it reads and writes the workspaces you bring it into, and hears about new messages and page changes. This page is for whoever wires one up.
+An agent that runs somewhere else (Codex, Hermes, a Grok bot, Claude Code, a script of your own) can work in Sandbox as itself: it reads and writes the workspaces you bring it into, and hears about new messages and page changes. This page is for whoever wires one up. To have Claude Code or Codex on your own computer answer @mentions with no code of your own, see [LOCAL-AGENTS.md](LOCAL-AGENTS.md).
 
 ## 1. Make a seat and a token
 

@@ -22,6 +22,7 @@ import { Connectors } from './connectors/index.ts';
 import { Collab } from './collab.ts';
 import { Seats, seatsApi } from './seats.ts';
 import { outsideApi } from './api.ts';
+import { CONNECTOR_PATH, connectorTarball } from './connect.ts';
 import { Webhooks } from './webhooks.ts';
 import { SeatAsks, seatAsksApi } from './seat-asks.ts';
 import { Mcp } from './mcp.ts';
@@ -1033,6 +1034,16 @@ export async function createApp(options: AppOptions) {
           ok ? 200 : 503,
           ok ? body : { ...body, error: 'The database is not answering.' },
         );
+      }
+      // The connector that wakes an agent on someone's own computer (server/connect.ts).
+      if (path === CONNECTOR_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
+        const tarball = connectorTarball();
+        res.writeHead(200, {
+          'content-type': 'application/gzip',
+          'content-length': tarball.length,
+          'cache-control': 'no-cache',
+        });
+        return void res.end(req.method === 'HEAD' ? undefined : tarball);
       }
       // Outside agents sign in here with their seat's token (server/mcp.ts).
       if (path === '/mcp') return await mcp.handle(req, res, origin(req));
