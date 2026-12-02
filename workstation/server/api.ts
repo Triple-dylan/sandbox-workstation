@@ -1,5 +1,5 @@
 import { each, keep } from './async.ts';
-import { AccessError, InputError, type Store } from './store.ts';
+import { AccessError, InputError, StaleError, type Store } from './store.ts';
 import type { Seats } from './seats.ts';
 import type { Webhooks } from './webhooks.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
@@ -49,6 +49,7 @@ export type PageInfo = {
   updatedAt: string;
   updatedBy: Who | null;
 };
+export type FolderInfo = { id: Id; spaceId: Id; title: string; parentId: Id | null };
 export type ChatInfo = {
   id: Id;
   spaceId: Id | null;
@@ -146,6 +147,13 @@ export class OutsideAgent {
       updatedAt: r.updatedAt,
       updatedBy: who(await this.store.user(r.updatedBy)),
     };
+  }
+  /** Folders it may see in one workspace, so pages can be laid out as they are in the list. */
+  async folders(spaceId: Id): Promise<FolderInfo[]> {
+    await this.space(spaceId);
+    return (await this.store.readableResources(this.agent.id, spaceId))
+      .filter((r) => r.kind === 'folder')
+      .map((r) => ({ id: r.id, spaceId: r.spaceId, title: r.title, parentId: r.parentId }));
   }
   /** One page with its contents: Markdown for a doc, JSON for a sheet, deck or canvas. */
   async page(pageId: Id) {
@@ -387,11 +395,16 @@ export class OutsideAgent {
    * Without edit access a shared one is suggested in the workspace's main chat instead; a private
    * one, which only it can see, is made either way.
    */
-  async createDoc(spaceId: Id, input: { title?: unknown; body?: unknown; visibility?: unknown }) {
+  async createDoc(
+    spaceId: Id,
+    input: { title?: unknown; body?: unknown; visibility?: unknown; parentId?: unknown },
+  ) {
     await this.space(spaceId);
     const title = typeof input.title === 'string' ? input.title : '';
     const body = typeof input.body === 'string' ? input.body : '';
     const visibility = input.visibility === 'private' ? 'private' : 'space';
+    const parentId = await this.folderFor(spaceId, input.parentId);
+    // A suggested doc lands at the top of the list; a person files it where they like.
     if (!this.direct && visibility === 'space')
       return this.suggest(null, spaceId, {
         kind: 'create-doc',
@@ -404,20 +417,65 @@ export class OutsideAgent {
       title,
       body,
       visibility,
+      parentId,
     });
     return this.page(page.id);
+  }
+  /** A folder it can see in that workspace, by id; null for none. */
+  private async folderFor(spaceId: Id, raw: unknown) {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const folder = typeof raw === 'string' ? await this.store.resource(raw) : null;
+    if (
+      !folder ||
+      folder.kind !== 'folder' ||
+      folder.spaceId !== spaceId ||
+      !(await this.store.canReadResource(this.agent.id, folder))
+    )
+      throw new InputError('Unknown folder.');
+    return folder.id;
+  }
+  /** Makes a folder, inside another or at the top. Needs edit access, as moving pages does. */
+  async createFolder(spaceId: Id, input: { title?: unknown; parentId?: unknown }) {
+    await this.space(spaceId);
+    if (!this.direct) throw new AccessError(NO_EDIT_ACCESS + ' Making folders needs it.');
+    const parentId = await this.folderFor(spaceId, input.parentId);
+    const folder = await this.store.createFolder(this.agent.id, {
+      spaceId,
+      title: typeof input.title === 'string' ? input.title : '',
+      parentId,
+    });
+    return { id: folder.id, spaceId, title: folder.title, parentId: folder.parentId };
   }
   /**
    * Renames a page, or replaces a doc's Markdown. People editing it see the new text at once.
    * Without edit access new text is suggested in the page's discussion, and renaming is refused.
    */
-  async editPage(pageId: Id, input: { title?: unknown; body?: unknown }) {
+  async editPage(
+    pageId: Id,
+    input: {
+      title?: unknown;
+      body?: unknown;
+      parentId?: unknown;
+      archived?: unknown;
+      baseUpdatedAt?: unknown;
+    },
+  ) {
     const page = await this.writablePage(pageId);
     const body = typeof input.body === 'string' ? input.body : undefined;
     if (body !== undefined && page.kind !== 'doc')
       throw new InputError('Only a doc takes new text here; change a sheet with its cells.');
     const title = typeof input.title === 'string' ? input.title : undefined;
-    if (title === undefined && body === undefined) throw new InputError('Nothing to change.');
+    // Moving into a folder (null: to the top) and archiving need edit access, as renaming does.
+    const move = input.parentId !== undefined;
+    const archive = input.archived === true;
+    if (title === undefined && body === undefined && !move && !archive)
+      throw new InputError('Nothing to change.');
+    // Sent by a sync working from an earlier copy: change nothing if the page moved on since.
+    const base = typeof input.baseUpdatedAt === 'string' ? input.baseUpdatedAt : undefined;
+    if (base && page.updatedAt !== base)
+      throw new StaleError('This page changed since that copy was read. Read it again.');
+    if (!this.mayEdit(page) && (move || archive))
+      throw new AccessError(NO_EDIT_ACCESS + ' Moving or archiving a page needs it.');
     if (!this.mayEdit(page)) {
       if (title !== undefined && title !== page.title)
         throw new AccessError(NO_EDIT_ACCESS + ' Renaming needs it; send only body to suggest.');
@@ -433,10 +491,19 @@ export class OutsideAgent {
         resourceId: page.id,
       });
     }
-    await this.store.updateResource(this.agent.id, page.id, {
-      ...(title !== undefined ? { title } : {}),
-      ...(body !== undefined ? { body } : {}),
-    });
+    const parentId = move ? await this.folderFor(page.spaceId, input.parentId) : undefined;
+    await this.store.updateResource(
+      this.agent.id,
+      page.id,
+      {
+        ...(title !== undefined ? { title } : {}),
+        ...(body !== undefined ? { body } : {}),
+        ...(parentId !== undefined ? { parentId } : {}),
+        ...(archive ? { archived: true } : {}),
+      },
+      { ifUpdatedAt: base },
+    );
+    if (archive) return { id: page.id, archived: true };
     return this.page(page.id);
   }
   /**
@@ -626,6 +693,7 @@ export async function outsideApi(
     if (a === 'me' && !b) return ok(outside.me());
     if (a === 'spaces' && !b) return ok(outside.spaces());
     if (a === 'spaces' && b && c === 'pages') return ok(outside.pages(b));
+    if (a === 'spaces' && b && c === 'folders') return ok(outside.folders(b));
     if (a === 'spaces' && b && c === 'chats') return ok(outside.chats(b));
     if (a === 'pages' && b && !c) return ok(outside.page(b));
     if (a === 'suggestions' && b && !c) return ok(outside.suggestion(b));
@@ -665,8 +733,18 @@ export async function outsideApi(
     }
   if (method === 'POST' && a === 'spaces' && b && c === 'pages')
     return ok(outside.createDoc(b, input));
+  if (method === 'POST' && a === 'spaces' && b && c === 'folders')
+    return ok(outside.createFolder(b, input));
   if (method === 'POST' && a === 'dms' && !b) return ok(outside.openDm(input));
-  if (method === 'PATCH' && a === 'pages' && b && !c) return ok(outside.editPage(b, input));
+  if (method === 'PATCH' && a === 'pages' && b && !c)
+    try {
+      return await ok(outside.editPage(b, input));
+    } catch (error) {
+      // A stale copy: send the page as it is now, so the sync can merge and try again.
+      if (error instanceof StaleError)
+        return { status: 409, data: { error: error.message, page: await outside.page(b) } };
+      throw error;
+    }
   if (method === 'POST' && a === 'pages' && b && c === 'cells')
     return ok(outside.setCells(b, input));
   if (webhooks && a === 'webhooks' && method === 'POST' && !b)
