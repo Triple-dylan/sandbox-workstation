@@ -15,5 +15,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "shared", "server", "tests", "evals"]
+  "include": ["src", "shared", "server", "sync", "tests", "evals"]
 }

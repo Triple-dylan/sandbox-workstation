@@ -37,7 +37,14 @@ export type Seat = {
    * accepts; its owner turns this on for it on its page.
    */
   directEdits: boolean;
+  /**
+   * The one folder of its owner's private space opened to it, if any: it reads and changes the
+   * pages in that folder (and folders inside it) as its owner would, and nothing else there.
+   */
+  privateFolder: { id: Id; title: string } | null;
 };
+/** Where a seat may work in its owner's private space: one folder and everything inside it. */
+export type PrivateFolder = { spaceId: Id; folderId: Id; ownerId: Id };
 
 type Row = Record<string, any>;
 const toToken = (r: Row): SeatToken => ({
@@ -181,7 +188,61 @@ export class Seats {
       spaceIds: await this.spacesOf(agentId),
       tokens: tokens.map(toToken),
       directEdits: await this.directEdits(agentId),
+      privateFolder: await this.privateFolderInfo(agentId),
     };
+  }
+
+  /**
+   * The folder of its owner's private space opened to this seat, if it still exists there.
+   * A seat never joins a private space; this is the only way in (docs/DECISIONS.md).
+   */
+  async privateFolder(agentId: Id): Promise<PrivateFolder | null> {
+    const row = await this.get(
+      'select space_id, folder_id from seat_private_folders where agent_id = ?',
+      agentId,
+    );
+    if (!row) return null;
+    const agent = await this.store.user(agentId);
+    if (!agent || agent.retired || agent.role !== 'outside' || !agent.ownerId) return null;
+    const home = await this.store.personalSpace(agent.ownerId);
+    const folder = await this.store.resource(row.folder_id);
+    if (!home || home !== row.space_id || folder?.kind !== 'folder' || folder.spaceId !== home)
+      return null;
+    return { spaceId: home, folderId: folder.id, ownerId: agent.ownerId };
+  }
+  private async privateFolderInfo(agentId: Id) {
+    const found = await this.privateFolder(agentId);
+    const folder = found && (await this.store.resource(found.folderId));
+    return folder ? { id: folder.id, title: folder.title } : null;
+  }
+  /**
+   * Its owner opens one folder of their private space to it, or closes it again (null). Inside it
+   * the seat changes pages at once, as its owner, whether or not it has edit access in workspaces:
+   * the folder is the owner's own, and opening it to the seat is that choice.
+   */
+  async setPrivateFolder(actorId: Id, agentId: Id, folderId: Id | null) {
+    const agent = await this.owned(actorId, agentId);
+    if (folderId === null) {
+      await this.store.sql.run('delete from seat_private_folders where agent_id = ?', agentId);
+    } else {
+      if (agent.retired) throw new InputError('This agent is retired.');
+      const home = await this.store.personalSpace(actorId);
+      const folder = await this.store.resource(folderId);
+      if (!home || folder?.kind !== 'folder' || folder.spaceId !== home)
+        throw new InputError('Choose a folder in your private space.');
+      await this.store.sql.run(
+        `insert into seat_private_folders (agent_id, space_id, folder_id, set_by, set_at) values (?, ?, ?, ?, ?)
+         on conflict (agent_id) do update set
+         space_id = excluded.space_id, folder_id = excluded.folder_id, set_by = excluded.set_by, set_at = excluded.set_at`,
+        agentId,
+        home,
+        folder.id,
+        actorId,
+        now(),
+      );
+    }
+    this.store.changed();
+    return this.seat(agentId);
   }
 
   /** Whether the seat edits pages itself rather than suggesting. Off until its owner turns it on. */
@@ -490,6 +551,8 @@ export async function seatsApi(
   if (agentId && part === 'activity' && method === 'GET') return seats.activity(me.id, agentId);
   if (agentId && part === 'edits' && method === 'POST')
     return seats.setDirectEdits(me.id, agentId, input.direct === true);
+  if (agentId && part === 'private-folder' && method === 'POST')
+    return seats.setPrivateFolder(me.id, agentId, str('folderId') || null);
   if (agentId && part === 'check' && method === 'POST')
     return seats.check(me.id, agentId, typeof input.token === 'string' ? input.token : undefined);
   return undefined;
