@@ -32,6 +32,7 @@ Paths the sync should leave alone (a README, generated indexes) go in `"ignore"`
 - A Sandbox folder is a directory; a doc is a `.md` file named after its title. Sheets, decks and canvases stay in Sandbox.
 - A file's first `# Heading` is the page's title, so renaming either side renames the other. A file without one is titled by its name when it first goes up.
 - Front matter (the YAML between `---` lines at the top) stays in the file and is never shown in Sandbox.
+- Obsidian-style `[[links]]` stay as they are. Sandbox's editor saves them with escaped brackets (`\[\[link\]\]`); the sync puts them back when it writes the file. Other Markdown may come back in the editor's own style (`-` bullets, say) after a page is edited in Sandbox.
 - New files become docs, in a folder made for their directory. New pages become files.
 - Moving a file to another directory moves the page; moving a page moves the file. Renaming a folder in Sandbox renames the directory.
 - Deleting a file archives the page (it stays in Sandbox's archive). A page deleted or archived in Sandbox removes the file, unless the file changed since, when it goes back up as a new doc.
