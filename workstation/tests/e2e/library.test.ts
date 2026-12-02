@@ -56,7 +56,7 @@ test('library: add a file and a link, find them, and preview one beside the list
     await browser.newContext({ viewport: { width: 1440, height: 900 } })
   ).newPage();
   page.setDefaultTimeout(8000);
-  page.on('pageerror', (error) => assert.fail(`page error: ${error.message}`));
+  page.on('pageerror', (error) => assert.fail(`page error: ${error.stack ?? error.message}`));
   await page.goto(base);
   await page.getByPlaceholder('Name').fill('Rosa');
   await page.getByRole('button', { name: 'Continue' }).click();
@@ -74,6 +74,11 @@ test('library: add a file and a link, find them, and preview one beside the list
   });
   const list = page.locator('.library-list');
   await list.getByText('Planting plan', { exact: true }).waitFor();
+  // One file added is shown beside the list straight away.
+  await page
+    .getByRole('complementary', { name: 'Preview: Planting plan' })
+    .getByText('Tomatoes go in after the last frost.')
+    .waitFor();
 
   await page.getByLabel('Link to save').fill(site);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
