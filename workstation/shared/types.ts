@@ -208,6 +208,13 @@ export type Resource = {
   grants?: Id[];
   /** Orientation doc maintained by the project agent. */
   role?: 'orientation' | 'resources';
+  /**
+   * The name other pages link to it by, as `[[name]]`: a synced Markdown file's name without
+   * `.md`. Its title and `aliases` field work too.
+   */
+  name?: string;
+  /** Named fields shown above a doc, like a Markdown file's front matter: `[name, value]`, in order. */
+  fields?: [string, string][];
   updatedAt: string;
   updatedBy: Id;
 };
@@ -447,6 +454,11 @@ export type Snapshot = {
   mayStartWorkspace?: boolean;
   /** When they may not, why: the server's own words, such as the shared-workspace cap. */
   startWorkspaceNote?: string;
+  /** Agents that run elsewhere, seen here: whether each is connected now, and when it last was. */
+  seatPresence?: Record<
+    Id,
+    { state: 'connected' | 'idle' | 'never' | 'off'; seenAt: string | null }
+  >;
   /** Places spreadsheets can be linked from, and whether this person has signed in to each. */
   connectors?: {
     id: 'google' | 'microsoft';

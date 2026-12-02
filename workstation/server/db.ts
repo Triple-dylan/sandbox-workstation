@@ -151,6 +151,10 @@ create table if not exists seat_ask_limits (
 create table if not exists seat_edit_access (
   agent_id text primary key, direct integer not null, set_by text not null, set_at text not null
 );
+create table if not exists seat_private_folders (
+  agent_id text primary key, space_id text not null, folder_id text not null,
+  set_by text not null, set_at text not null
+);
 create table if not exists seat_asks (
   message_id text primary key, seat_id text not null, agent_id text not null,
   conversation_id text not null, thread_id text not null, created_at text not null, answer_id text
@@ -192,6 +196,7 @@ export function openDb(path: string): Db {
     'alter table resources add column source text',
     'alter table resources add column archived integer not null default 0',
     'alter table resources add column pinned integer not null default 0',
+    'alter table resources add column meta text',
     'alter table messages add column resolved integer not null default 0',
     'alter table messages add column embed text',
     'alter table messages add column sources text',

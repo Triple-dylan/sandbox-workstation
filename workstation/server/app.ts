@@ -24,6 +24,7 @@ import type { GitHubApi } from './github/api.ts';
 import { Collab } from './collab.ts';
 import { Seats, seatsApi } from './seats.ts';
 import { outsideApi } from './api.ts';
+import { CONNECTOR_PATH, connectorTarball } from './connect.ts';
 import { Webhooks } from './webhooks.ts';
 import { SeatAsks, seatAsksApi } from './seat-asks.ts';
 import { Mcp } from './mcp.ts';
@@ -299,10 +300,13 @@ export async function createApp(options: AppOptions) {
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
       const { authorization } = req.headers;
       const input = method === 'GET' ? {} : await body(req);
+      // The changes feed may hold its answer open; stop waiting if the caller hangs up.
+      const gone = new AbortController();
+      res.once('close', () => gone.abort());
       const result = await outsideApi(
         store,
         seats,
-        { method, path, query, authorization, input },
+        { method, path, query, authorization, input, signal: gone.signal },
         webhooks,
         asks,
       );
@@ -448,6 +452,9 @@ export async function createApp(options: AppOptions) {
       const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
       return send(res, 200, {
         ...snap,
+        seatPresence: await seats.presence(
+          snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
+        ),
         signIn: mode,
         mayStartWorkspace: !block,
         ...(block ? { startWorkspaceNote: block } : {}),
@@ -994,6 +1001,8 @@ export async function createApp(options: AppOptions) {
             ...('parentId' in input ? { parentId: str('parentId') || null } : {}),
             ...(typeof input.archived === 'boolean' ? { archived: input.archived } : {}),
             ...(typeof input.pinned === 'boolean' ? { pinned: input.pinned } : {}),
+            ...('name' in input ? { name: str('name') || null } : {}),
+            ...('fields' in input ? { fields: input.fields as [string, string][] | null } : {}),
             ...(input.visibility === 'private' || input.visibility === 'space'
               ? { visibility: input.visibility }
               : {}),
@@ -1107,6 +1116,16 @@ export async function createApp(options: AppOptions) {
           ok ? 200 : 503,
           ok ? body : { ...body, error: 'The database is not answering.' },
         );
+      }
+      // The connector that wakes an agent on someone's own computer (server/connect.ts).
+      if (path === CONNECTOR_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
+        const tarball = connectorTarball();
+        res.writeHead(200, {
+          'content-type': 'application/gzip',
+          'content-length': tarball.length,
+          'cache-control': 'no-cache',
+        });
+        return void res.end(req.method === 'HEAD' ? undefined : tarball);
       }
       // Outside agents sign in here with their seat's token (server/mcp.ts).
       if (path === '/mcp') return await mcp.handle(req, res, origin(req));
