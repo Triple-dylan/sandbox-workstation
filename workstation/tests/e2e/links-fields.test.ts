@@ -52,9 +52,13 @@ async function join(name: string, startWorkspace?: string): Promise<Page> {
 const row = (page: Page, name: string) =>
   page.locator('.sidebar .list-row', { hasText: name }).first();
 /** Waits for something the page did to show, on the server or on screen. */
-const until = async (check: () => Promise<boolean>) => {
+const until = async (
+  check: () => Promise<boolean>,
+  what = 'in time',
+  more?: () => Promise<unknown>,
+) => {
   for (let i = 0; i < 80 && !(await check()); i++) await new Promise((r) => setTimeout(r, 100));
-  assert.ok(await check(), 'in time');
+  if (!(await check())) assert.fail(`${what}${more ? `: ${JSON.stringify(await more())}` : ''}`);
 };
 const fromList = async (page: Page, name: string) => {
   if (await page.locator('.shell.list-hidden').count()) await page.locator('.space-rail').hover();
@@ -109,10 +113,27 @@ test('a document: [[links]] open the page they name, and its fields are edited i
   ]);
 
   // A new field from the page's tools.
+  const shown = () =>
+    fields
+      .locator('.doc-field input')
+      .evaluateAll((inputs) => inputs.map((i) => (i as HTMLInputElement).value));
   await page.getByRole('button', { name: 'Field', exact: true }).click();
+  await until(
+    async () => (await fields.locator('.doc-field').count()) === 3,
+    'a new, empty field shows',
+    shown,
+  );
   const added = fields.locator('.doc-field').last();
   await added.getByLabel('Field name').fill('owner');
   await added.locator('dd input').fill('Rosa');
   await page.locator('.tiptap').click();
-  await until(async () => (await app.store.resource(lucas.id))!.fields?.length === 3);
+  await until(
+    async () => (await app.store.resource(lucas.id))!.fields?.length === 3,
+    'the new field is saved',
+    async () => ({
+      shown: await shown(),
+      saved: (await app.store.resource(lucas.id))!.fields,
+      said: await page.locator('.toast, [role="status"]').allInnerTexts(),
+    }),
+  );
 });
