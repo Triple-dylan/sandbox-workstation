@@ -11,6 +11,10 @@ export type PageInfo = {
   title: string;
   visibility: 'space' | 'private';
   parentId: string | null;
+  /** The name other pages link to it by; null when it has none. Older servers leave it out. */
+  name?: string | null;
+  /** Named fields, [name, value] in order. Older servers leave it out. */
+  fields?: [string, string][];
   updatedAt: string;
 };
 export type Page = PageInfo & { body: string };
@@ -116,6 +120,8 @@ export class SandboxClient {
       body: string;
       visibility: 'space' | 'private';
       parentId: string | null;
+      name?: string;
+      fields?: [string, string][];
     },
   ) {
     return this.call<Page | Suggested>('POST', `/spaces/${spaceId}/pages`, input);
@@ -129,6 +135,8 @@ export class SandboxClient {
       parentId?: string | null;
       archived?: true;
       baseUpdatedAt?: string;
+      name?: string | null;
+      fields?: [string, string][];
     },
   ) {
     return this.call<Page | Suggested | { id: string; archived: true }>(

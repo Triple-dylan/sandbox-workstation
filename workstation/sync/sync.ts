@@ -6,17 +6,23 @@ import {
   formatFile,
   freePath,
   freeSlugPath,
+  frontFields,
   headerFor,
+  mergeFields,
   moveFile,
   nameFor,
   normal,
   parseFile,
   readText,
   removeFile,
+  replaceFront,
+  sameFields,
   scan,
   slugFor,
   titleFromPath,
+  withFields,
   writeText,
+  type Fields,
 } from './files.ts';
 import { hasConflict, merge } from './merge.ts';
 
@@ -57,6 +63,11 @@ export type Config = {
    * filled in.
    */
   header?: string;
+  /**
+   * Keep each file's front matter as the page's fields in Sandbox, editable on either side, and
+   * its file name as the name other pages link to it by (`[[name]]`). Off unless set.
+   */
+  fields?: boolean;
 };
 
 type Entry = {
@@ -76,6 +87,12 @@ type Entry = {
   declined?: string;
   /** Where the file was before it was moved on disk, until the move reaches Sandbox. */
   movedFrom?: string;
+  /** The page's fields at the last sync (with `fields` on): the base for merging them. */
+  fields?: Fields;
+  /** The link name Sandbox has for it: the file's name without `.md`. */
+  name?: string;
+  /** Fields and name Sandbox refused, so they aren't sent again unchanged. */
+  fieldsHeld?: string;
 };
 type Pending = { suggestionId: string; body: string; declined?: boolean };
 type State = {
@@ -122,6 +139,7 @@ export async function readConfig(root: string): Promise<Config> {
     ignore: Array.isArray(config.ignore) ? config.ignore.map(String) : [],
     names: config.names === 'slug' ? 'slug' : 'title',
     header: typeof config.header === 'string' ? config.header : '',
+    ...(config.fields === true ? { fields: true } : {}),
   };
 }
 
@@ -628,6 +646,7 @@ export async function syncOnce(
       const parsed = parseFile(text);
       const title = parsed.title ?? titleFromPath(path);
       const parentId = await ensureFolder(dirOf(path));
+      const fields = config.fields ? frontFields(parsed.front) : null;
       let result;
       try {
         result = await client.createDoc(config.spaceId, {
@@ -635,6 +654,8 @@ export async function syncOnce(
           body: parsed.body,
           visibility: config.visibility,
           parentId,
+          ...(config.fields ? { name: stem(path) } : {}),
+          ...(fields ? { fields } : {}),
         });
       } catch (error) {
         if (!(error instanceof ApiError) || error.status >= 500) throw error;
@@ -653,6 +674,9 @@ export async function syncOnce(
           parentId: result.parentId,
           front: parsed.front,
           h1: parsed.title !== null,
+          ...(config.fields
+            ? { name: result.name ?? stem(path), fields: result.fields ?? [] }
+            : {}),
         };
         report.created.push(path);
       }
@@ -684,6 +708,65 @@ export async function syncOnce(
     await writeFrom(entry, page);
     report.pulled.push(path);
   }
+  await save();
+
+  // Fields and link names: front matter and Sandbox's fields merged name by name, and each page
+  // known by its file's name.
+  if (config.fields)
+    for (const [id, entry] of Object.entries(state.pages)) {
+      const info = remote.get(id);
+      const text = files.get(entry.path);
+      if (!info || text === undefined || entry.suggestion || hasConflict(text)) continue;
+      if (existsSync(join(root, conflictCopy(entry.path)))) continue;
+      const front = parseFile(text).front;
+      const mine = frontFields(front);
+      const theirs = info.fields ?? [];
+      const { merged, clash } = mine
+        ? mergeFields(entry.fields ?? [], mine, theirs)
+        : { merged: theirs, clash: [] };
+      if (clash.length)
+        report.notes.push(
+          `${entry.path}: ${clash.join(', ')} changed on both sides; Sandbox's kept.`,
+        );
+      if (mine && !sameFields(merged, mine)) {
+        const next = withFields(front, merged);
+        const updated = replaceFront(text, next);
+        await writeText(root, entry.path, updated);
+        files.set(entry.path, updated);
+        entry.front = next;
+        if (!report.pulled.includes(entry.path)) report.pulled.push(entry.path);
+      }
+      const name = stem(entry.path);
+      const send = !sameFields(merged, theirs) || name !== (info.name ?? '');
+      const held = JSON.stringify([name, merged]);
+      if (send && entry.fieldsHeld !== held) {
+        try {
+          const page = (await client.editPage(id, {
+            name,
+            fields: merged,
+            baseUpdatedAt: entry.updatedAt,
+          })) as Page;
+          entry.updatedAt = page.updatedAt;
+          delete entry.fieldsHeld;
+          if (!report.pushed.includes(entry.path)) report.pushed.push(entry.path);
+        } catch (error) {
+          if (!(error instanceof ApiError) || ![400, 403, 409, 429].includes(error.status))
+            throw error;
+          // Changed in Sandbox since: settled next run, from the page as it is then.
+          if (error.status === 409) continue;
+          // Over the seat's changes a minute even after waiting: the rest go next run.
+          if (error.status === 429) {
+            report.notes.push('Sandbox asked to slow down; the remaining fields go next run.');
+            break;
+          }
+          report.notes.push(`${entry.path}: ${error.message}`);
+          entry.fieldsHeld = held;
+          continue;
+        }
+      } else if (send) continue;
+      entry.fields = merged;
+      entry.name = name;
+    }
   await save();
   return report;
 }
