@@ -247,6 +247,10 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 
 - Agents are drawn as **Tiles** everywhere (list, rail, chat, page headers, canvases, graph, the agent page's look picker and the welcome screen): a 3×3 mark in the agent's own colour, its pattern set by its form. Idle, a slow glint passes over it; working, light runs round its edge; waiting for a yes, the middle tile blinks; after a failed job the tiles sag and turn grey. With reduced motion each state holds still and still reads differently. The orbs and the `thinking-orbs` package are gone. Patterns are tested (`tests/agent-tiles.test.ts`); looked at running in light and dark.
 
+## Added 2026-12-02 (agent templates)
+
+- **New agent offers ready-made agents.** Under the name and purpose, "Start from" lists Blank and six templates (`shared/agentTemplates.ts`): Oracle · Researcher, Bard · Editor, Navigator · Analyst, Captain · Project manager, Chronicler · Note taker, Loremaster · Librarian. Picking one fills the name and purpose (anything typed over stays), and a line says which skills and approval level come with it. `POST /api/agents` takes `template`; the agent gets the template's instructions (unless some were given), approval level, tile form and starter skills, made in the agent's space (the workspace for a shared agent, your private space for yours) or reused when a skill of the same name is there. Not offered for agents that run elsewhere yet. Tested in `tests/agent-templates.test.ts` and `tests/e2e/agent-templates.test.ts`.
+
 ## Known gaps
 
 - The preview is one person at a time; live multi-person use needs the local server. The example teammates are not live.

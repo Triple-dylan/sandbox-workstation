@@ -1,6 +1,7 @@
 import { cellEdits, colName } from '../shared/formula.ts';
 import { MAX_COLS, MAX_ROWS, readRange, readSheet } from '../shared/sheet.ts';
 import { readOp, runOp } from '../shared/sheetOps.ts';
+import { agentTemplate } from '../shared/agentTemplates.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { keep, some } from './async.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
@@ -1062,10 +1063,20 @@ export class Store {
   /**
    * Adds an agent to the roster. In a project it is shared with every member; otherwise it is
    * private to the person who made it and gets its own private conversation.
+   *
+   * Started from a template (shared/agentTemplates.ts), it also gets that template's instructions
+   * (unless some were given), approval level, look and starter skills, made in its space. A skill
+   * of the same name already there is given to it instead of a second copy.
    */
   async newAgent(
     actorId: Id,
-    input: { name: string; purpose?: string; instructions?: string; spaceId?: Id | null },
+    input: {
+      name: string;
+      purpose?: string;
+      instructions?: string;
+      spaceId?: Id | null;
+      template?: string | null;
+    },
   ) {
     const name = String(input.name ?? '')
       .trim()
@@ -1073,6 +1084,9 @@ export class Store {
     if (!name) throw new InputError('Give the agent a name.');
     const space = input.spaceId ? await this.requireMember(actorId, input.spaceId) : null;
     const personal = space?.kind === 'project' ? null : (await this.personalSpace(actorId))!;
+    const template = input.template ? agentTemplate(input.template) : undefined;
+    if (input.template && !template) throw new InputError('No such template.');
+    const owner = template ? await this.principal(actorId) : null;
     const agentId = await this.sql.transaction(async (tx) => {
       let agentId: Id;
       if (!personal) {
@@ -1086,9 +1100,45 @@ export class Store {
       await tx.run(
         'update users set purpose = ?, instructions = ? where id = ?',
         String(input.purpose ?? '').slice(0, 300),
-        String(input.instructions ?? '').slice(0, 4000),
+        String(input.instructions || template?.instructions || '').slice(0, 4000),
         agentId,
       );
+      if (template) {
+        const home = personal ?? space!.id;
+        const agent = await tx.get('select character from users where id = ?', agentId);
+        await tx.run(
+          'update users set approvals = ?, character = ? where id = ?',
+          template.approvals,
+          json({ ...parse<Character>(agent?.character), form: template.form }),
+          agentId,
+        );
+        for (const skill of template.skills) {
+          const existing = await tx.get(
+            'select id from skills where space_id = ? and lower(name) = lower(?) and deleted = 0 order by updated_at limit 1',
+            home,
+            skill.name,
+          );
+          let skillId = existing?.id as Id | undefined;
+          if (!skillId) {
+            skillId = id();
+            await tx.run(
+              'insert into skills (id, space_id, owner_id, name, description, body, updated_at) values (?, ?, ?, ?, ?, ?, ?)',
+              skillId,
+              home,
+              owner,
+              skill.name,
+              skill.description,
+              skill.body,
+              now(),
+            );
+          }
+          await tx.run(
+            'insert into agent_skills (agent_id, skill_id) values (?, ?) on conflict do nothing',
+            agentId,
+            skillId,
+          );
+        }
+      }
       return agentId;
     });
     this.changed();

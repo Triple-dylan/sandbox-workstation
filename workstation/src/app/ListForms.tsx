@@ -3,6 +3,7 @@ import { Copy, Link2, Lock, Plus, Upload, X } from 'lucide-react';
 import { api } from '../data/client.ts';
 import { Actor, Character } from '../features/agents/Character.tsx';
 import { AGENT_FORMS, PAGE_KINDS, type PageKind, type User } from '../../shared/types.ts';
+import { AGENT_TEMPLATES, agentTemplate } from '../../shared/agentTemplates.ts';
 import { KindIcon, kindName } from './util.tsx';
 import { useWorkspace } from './workspace.tsx';
 import { inviteFrom } from './invite.ts';
@@ -343,7 +344,10 @@ export function NewChannel() {
   );
 }
 
-/** A new agent: a name and what it is for. Its instructions, look and skills are on its page. */
+/**
+ * A new agent: a name and what it is for, or a ready-made one to start from (Oracle, Bard and the
+ * rest, shared/agentTemplates.ts). Its instructions, look and skills are on its page.
+ */
 export function NewAgent() {
   const ws = useWorkspace();
   const { s, space, setUi, run, open } = ws;
@@ -353,7 +357,21 @@ export function NewAgent() {
   // Elsewhere: an agent like Claude Code or Codex that runs on your machine and signs in here.
   const [where, setWhere] = useState<'here' | 'elsewhere'>('here');
   const outside = where === 'elsewhere' && space.kind === 'project';
-  const form = AGENT_FORMS[s.users.filter((u) => u.kind === 'agent').length % AGENT_FORMS.length];
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const template = outside ? undefined : agentTemplate(templateId);
+  const shown = agentTemplate(hover) ?? template;
+  const pick = (id: string | null) => {
+    const next = agentTemplate(id);
+    // The name and purpose follow the pick, unless they were typed over.
+    const before = agentTemplate(templateId);
+    if (!name.trim() || name === before?.name) setName(next?.name ?? '');
+    if (!purpose.trim() || purpose === before?.purpose) setPurpose(next?.purpose ?? '');
+    setTemplateId(next?.id ?? null);
+  };
+  const form =
+    template?.form ??
+    AGENT_FORMS[s.users.filter((u) => u.kind === 'agent').length % AGENT_FORMS.length];
   const preview = {
     id: 'preview',
     name,
@@ -384,6 +402,7 @@ export function NewAgent() {
           purpose,
           instructions: '',
           spaceId: mine ? null : space.id,
+          ...(template ? { template: template.id } : {}),
         },
       });
       await api(`/agents/${agent.id}`, { method: 'PATCH', body: { form } });
@@ -439,9 +458,47 @@ export function NewAgent() {
         aria-label="What it's for"
         onChange={(e) => setPurpose(e.target.value)}
       />
+      {!outside && (
+        <>
+          <div
+            className="list-new-templates"
+            role="radiogroup"
+            aria-label="Start from"
+            onMouseLeave={() => setHover(null)}
+          >
+            {[null, ...AGENT_TEMPLATES].map((t) => (
+              <button
+                type="button"
+                key={t?.id ?? 'blank'}
+                role="radio"
+                aria-checked={(t?.id ?? null) === (template?.id ?? null)}
+                onMouseEnter={() => setHover(t?.id ?? null)}
+                onFocus={() => setHover(t?.id ?? null)}
+                onClick={() => pick(t?.id ?? null)}
+              >
+                <b>{t?.name ?? 'Blank'}</b>
+                <span>{t?.role ?? 'Start empty'}</span>
+              </button>
+            ))}
+          </div>
+          {shown && (
+            <div className="list-new-says">
+              {shown.name} · {shown.role}. Comes with {shown.skills.map((k) => k.name).join(', ')},
+              and {APPROVAL_SAYS[shown.approvals]}.
+            </div>
+          )}
+        </>
+      )}
     </ListForm>
   );
 }
+
+/** How a template's approval level reads in the form. */
+const APPROVAL_SAYS = {
+  ask: 'asks before each change',
+  small: 'makes small fixes without asking',
+  plan: 'shows its plan first',
+} as const;
 
 /** The workspace's people, opened from its member count: who is here, a message, the invite link. */
 export function PeoplePanel({ onClose }: { onClose: () => void }) {
