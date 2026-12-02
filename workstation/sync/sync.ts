@@ -5,6 +5,8 @@ import { ApiError, isSuggested, SandboxClient, type Page, type PageInfo } from '
 import {
   formatFile,
   freePath,
+  freeSlugPath,
+  headerFor,
   moveFile,
   nameFor,
   normal,
@@ -12,6 +14,7 @@ import {
   readText,
   removeFile,
   scan,
+  slugFor,
   titleFromPath,
   writeText,
 } from './files.ts';
@@ -42,6 +45,18 @@ export type Config = {
   visibility: 'space' | 'private';
   /** Paths (files or folders, relative, with `/`) the sync leaves alone. */
   ignore?: string[];
+  /**
+   * How files made from new Sandbox pages are named: after the title ("Gift ideas.md", the
+   * default), or as a slug unique across the whole folder ("gift-ideas.md"), for knowledge bases
+   * that link by file name.
+   */
+  names?: 'title' | 'slug';
+  /**
+   * Front matter (the lines between `---`, without them) put on files made from new Sandbox
+   * pages, for knowledge bases that require a header. `{title}` and `{date}` (YYYY-MM-DD) are
+   * filled in.
+   */
+  header?: string;
 };
 
 type Entry = {
@@ -105,7 +120,18 @@ export async function readConfig(root: string): Promise<Config> {
     folderId: config.folderId ?? null,
     visibility: config.visibility === 'private' ? 'private' : 'space',
     ignore: Array.isArray(config.ignore) ? config.ignore.map(String) : [],
+    names: config.names === 'slug' ? 'slug' : 'title',
+    header: typeof config.header === 'string' ? config.header : '',
   };
+}
+
+/** What .sandbox/sync.json holds as it stands, even half filled in; null when there's none. */
+export async function readConfigFile(root: string): Promise<Partial<Config> | null> {
+  try {
+    return JSON.parse(await readFile(configPath(root), 'utf8')) as Partial<Config>;
+  } catch {
+    return null;
+  }
 }
 
 export async function writeConfig(root: string, config: Config) {
@@ -638,7 +664,11 @@ export async function syncOnce(
   for (const [id, info] of remote) {
     if (state.pages[id]) continue;
     const page = await fetchPage(id);
-    const path = freePath(dirs.get(info.parentId) ?? '', nameFor(page.title), taken);
+    const dir = dirs.get(info.parentId) ?? '';
+    const path =
+      config.names === 'slug'
+        ? freeSlugPath(dir, slugFor(page.title), taken)
+        : freePath(dir, nameFor(page.title), taken);
     const firstLine = normal(page.body).split('\n')[0]?.trim();
     const entry: Entry = {
       path,
@@ -646,7 +676,7 @@ export async function syncOnce(
       base: normal(page.body),
       updatedAt: page.updatedAt,
       parentId: page.parentId,
-      front: '',
+      front: headerFor(config.header ?? '', page.title),
       // A doc that already opens with its own title as a heading isn't given a second one.
       h1: firstLine !== `# ${page.title}`,
     };
