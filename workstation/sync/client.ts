@@ -73,8 +73,9 @@ export class SandboxClient {
       spaces: { id: string; name: string }[];
     }>('GET', '/me');
   }
+  /** privateFolderId: the one folder of its owner's private space opened to this seat. */
   spaces() {
-    return this.call<{ id: string; name: string }[]>('GET', '/spaces');
+    return this.call<{ id: string; name: string; privateFolderId?: string }[]>('GET', '/spaces');
   }
   folders(spaceId: string) {
     return this.call<Folder[]>('GET', `/spaces/${spaceId}/folders`);

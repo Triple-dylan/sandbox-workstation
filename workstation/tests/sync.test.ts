@@ -299,3 +299,39 @@ test('sync: with no folder chosen, the whole workspace is mirrored', async () =>
   assert.equal(loose.parentId, null);
   assert.equal(loose.body, 'No heading here.');
 });
+
+test('sync: new pages can come down as unique slugs with a header, for a knowledge base', async () => {
+  const { url, well, root, dir, sync, file, put, doc } = await setup();
+  await writeConfig(dir, {
+    url,
+    spaceId: well.id,
+    folderId: root.id,
+    visibility: 'space',
+    ignore: [],
+    names: 'slug',
+    header: 'title: {title}\ntype: note\nupdated: {date}\nprivacy: private',
+  });
+  await put('people/gift-ideas.md', '---\ntitle: Gift ideas\n---\n# Gift ideas\n\nSocks.\n');
+  await sync();
+  await doc('Gift Ideas', 'Books.');
+  await doc("Mimir's Well: how it works", 'Read [[index]].');
+  const report = await sync();
+  const today = new Date().toISOString().slice(0, 10);
+  // A slug another file already has, in any directory, gets a number.
+  assert.deepEqual(report.pulled.sort(), ['gift-ideas-2.md', 'mimirs-well-how-it-works.md']);
+  assert.equal(
+    await file('mimirs-well-how-it-works.md'),
+    `---\ntitle: "Mimir's Well: how it works"\ntype: note\nupdated: ${today}\nprivacy: private\n---\n# Mimir's Well: how it works\n\nRead [[index]].\n`,
+  );
+  assert.match(await file('gift-ideas-2.md'), /^---\ntitle: Gift Ideas\n/);
+  // The header stays in the file through edits from either side.
+  await put(
+    'gift-ideas-2.md',
+    (await file('gift-ideas-2.md')).replace('Books.', 'Books and socks.'),
+  );
+  assert.deepEqual((await sync()).pushed, ['gift-ideas-2.md']);
+  assert.match(
+    await file('gift-ideas-2.md'),
+    /^---\ntitle: Gift Ideas\n[\s\S]*Books and socks\.\n$/,
+  );
+});

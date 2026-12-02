@@ -66,6 +66,45 @@ export function freePath(dir: string, name: string, taken: Set<string>, ext = '.
   }
 }
 
+/** A file name as knowledge bases that link by name like it: "Mimir's Well" → "mimirs-well". */
+export function slugFor(title: string) {
+  const slug = title
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['\u2019]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+    .replace(/-+$/, '');
+  return slug || 'untitled';
+}
+
+/** A slug file name that no other file in the synced folder has, in any directory. */
+export function freeSlugPath(dir: string, slug: string, taken: Set<string>) {
+  const names = new Set([...taken].map((p) => posix.basename(p)));
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? `${slug}.md` : `${slug}-${n}.md`;
+    if (names.has(name)) continue;
+    const path = posix.join(dir, name);
+    taken.add(path.toLowerCase());
+    return path;
+  }
+}
+
+/** Front matter for a file made from a new page: the template with its title and today's date. */
+export function headerFor(template: string, title: string, date = new Date()) {
+  const lines = template.replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+  if (!lines) return '';
+  // A title YAML would misread (a colon, a quote, a leading dash) goes in quotes.
+  const safe =
+    /^[\w(][^:#"'\n]*$/.test(title) && !/\s$/.test(title) ? title : JSON.stringify(title);
+  const text = lines
+    .replaceAll('{title}', safe)
+    .replaceAll('{date}', date.toISOString().slice(0, 10));
+  return `---\n${text}\n---\n`;
+}
+
 const SKIP = new Set(['node_modules']);
 /** A copy of Sandbox's side of a conflict, left beside the file when git can't merge. */
 export const CONFLICT_COPY = /\.sandbox\.md$/i;
