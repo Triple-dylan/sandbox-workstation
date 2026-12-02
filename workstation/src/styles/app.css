@@ -1990,6 +1990,101 @@ body.resizing .pane {
   position: relative;
   min-width: 0;
 }
+/* [[links]] between pages: the text stays as written, the brackets step back. */
+.doc-text .wiki-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.doc-text .wiki-link:hover {
+  text-decoration-color: var(--ink);
+}
+.doc-text .wiki-link.missing {
+  color: var(--ink-3);
+  text-decoration-style: dotted;
+  cursor: text;
+}
+.doc-text .wiki-mark {
+  color: var(--ink-3);
+  font-size: 0.85em;
+}
+/* A page's fields: the header of a Markdown note, above its text. */
+.doc-fields {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) 1fr;
+  gap: 2px 14px;
+  margin: 0 0 18px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.doc-field {
+  display: contents;
+}
+.doc-fields dt,
+.doc-fields dd {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+}
+.doc-fields dt {
+  color: var(--ink-3);
+}
+.doc-fields dd {
+  color: var(--ink);
+  gap: 4px;
+}
+.doc-fields input {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-s);
+  padding: 2px 6px;
+  margin-left: -7px;
+}
+.doc-fields input:hover {
+  background: var(--wash);
+}
+.doc-fields input:focus {
+  background: var(--paper);
+  border-color: var(--line);
+  outline: none;
+}
+.doc-field-remove {
+  opacity: 0;
+  color: var(--ink-3);
+  padding: 4px;
+  border-radius: var(--r-s);
+}
+.doc-field:hover .doc-field-remove,
+.doc-field-remove:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .doc-field-remove {
+    opacity: 1;
+  }
+}
+.doc-field-add {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  padding: 4px 0;
+}
+.doc-field-add:hover {
+  color: var(--ink);
+}
 .doc-margin {
   position: relative;
   min-height: 100%;

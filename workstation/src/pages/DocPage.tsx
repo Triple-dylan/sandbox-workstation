@@ -20,6 +20,7 @@ import {
   Quote,
   Sparkles,
   Table as TableIcon,
+  Tags,
 } from 'lucide-react';
 import { EditorContent, Extension, useEditor } from '@tiptap/react';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
@@ -44,8 +45,11 @@ import { ago } from '../app/util.tsx';
 import { Actor, Character, nameStyle } from '../features/agents/Character.tsx';
 import { ApprovalCard, MessageView, agentsIn } from '../features/feed/Feed.tsx';
 import { PageFeed, usePageFeed } from './PageFeed.tsx';
+import { WikiLinks } from '../features/links/WikiLinks.ts';
+import { DocFields } from '../features/links/DocFields.tsx';
+import { linkResolver } from '../../shared/links.ts';
 import { useShareCursor, useTeamCursors } from '../features/presence/cursors.ts';
-import type { Id, Message, Resource } from '../../shared/types.ts';
+import { isPage, type Id, type Message, type Resource } from '../../shared/types.ts';
 
 type Revision = { id: string; authorId: string; body: string; createdAt: string };
 type Mark = { id: string; quote: string; active: boolean; plain: boolean };
@@ -173,8 +177,10 @@ export function DocPage({ page }: { page: Resource }) {
 }
 
 function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null }) {
-  const { s, ui, setUi, run, user, ask, notify } = useWorkspace();
+  const { s, ui, setUi, run, user, ask, notify, open: openTarget } = useWorkspace();
   const { feed, ensure } = usePageFeed(page);
+  const [addingField, setAddingField] = useState(false);
+  const doneAdding = useMemo(() => () => setAddingField(false), []);
   const locked = page.role === 'orientation';
   const [state, setState] = useState<'saved' | 'saving'>('saved');
   const [revisions, setRevisions] = useState<Revision[] | null>(null);
@@ -272,6 +278,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
       Markdown.configure({ html: false, tightLists: true, transformPastedText: true }),
       CommentMarks,
       TeamCarets,
+      WikiLinks,
     ],
     content: collab ? undefined : page.body,
     editable: !locked,
@@ -322,6 +329,23 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
     },
   });
   editorRef.current = editor;
+  // [[links]] point at pages in the same space, by their link name, aliases or title.
+  const resolveLink = useMemo(
+    () =>
+      linkResolver(
+        s.resources.filter((r) => r.spaceId === page.spaceId && isPage(r.kind) && !r.archived),
+      ),
+    [s.resources, page.spaceId, page.id],
+  );
+  const links = editor?.storage.wikiLinks as
+    { resolve: typeof resolveLink; open: (id: string, beside: boolean) => void } | undefined;
+  if (links) links.open = (id, beside) => openTarget({ type: 'page', id }, beside);
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !links) return;
+    links.resolve = resolveLink;
+    // Drawn again: a page made or renamed can turn a link on or off.
+    editor.view.dispatch(editor.state.tr.setMeta('wiki-links', true));
+  }, [editor, links, resolveLink]);
   // Save whatever is unsent when the page closes.
   useEffect(() => flush, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Teammates' carets, redrawn whenever one moves.
@@ -757,6 +781,14 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
         >
           <History size={13} /> History
         </button>
+        {!locked && (
+          <button
+            title="Named values shown above the text, like a Markdown file's header"
+            onClick={() => setAddingField(true)}
+          >
+            <Tags size={13} /> Field
+          </button>
+        )}
       </div>
       {revisions && (
         <ol className="revisions">
@@ -791,6 +823,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
         {lit && <div className="spot-band" style={lit} aria-hidden />}
         {previewBand && <div className="spot-band preview" style={previewBand} aria-hidden />}
         <div className="doc-text">
+          <DocFields page={page} locked={locked} adding={addingField} onAdded={doneAdding} />
           <EditorContent editor={editor} className="markdown reader-body" />
           {slash && offered.length > 0 && (
             <div

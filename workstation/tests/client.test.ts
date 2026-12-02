@@ -4,6 +4,7 @@ import { openDb } from '../server/db.ts';
 import { Store } from '../server/store.ts';
 import { sqliteSql } from '../server/sql/sqlite.ts';
 import { graphOf, noFilter, relationsOf } from '../src/features/graph/tree.ts';
+import { linkResolver, wikiLinks } from '../shared/links.ts';
 import { colName, evaluate, toNumber } from '../shared/formula.ts';
 import { scopeOf } from '../src/app/scope.ts';
 import { proposalText } from '../src/features/agents/proposal.ts';
@@ -114,6 +115,41 @@ test('graph: folders and pages only, filters narrow it, private pages show only 
   assert.ok(mine.nodes.every((n) => n.kind === 'root' || n.label === 'Budget sheet'));
   const future = new Date(Date.now() + 60_000).toISOString();
   assert.equal(graphOf(s, space, { ...noFilter, recent: true }, future).nodes.length, 1);
+});
+
+test('[[links]] point at pages by link name, alias or title, and draw graph lines', async () => {
+  const text = 'See [[mimir]], [[my-quant|My Quant]] and \\[\\[people/lucas#Work\\]\\].';
+  assert.deepEqual(
+    wikiLinks(text).map((l) => [l.target, l.text, text.slice(l.shownFrom, l.shownTo)]),
+    [
+      ['mimir', 'mimir', 'mimir'],
+      ['my-quant', 'My Quant', 'My Quant'],
+      ['people/lucas', 'people/lucas', 'people/lucas#Work'],
+    ],
+  );
+  const { store, dylan, project, snapshot } = await world();
+  const doc = (title: string, body = 'x') =>
+    store.createResource(dylan.id, { spaceId: project.id, kind: 'doc', title, body });
+  const lucas = await doc('Lucas Dahl');
+  await store.updateResource(dylan.id, lucas.id, { name: 'lucas' });
+  const quant = await doc('Quant desk');
+  await store.updateResource(dylan.id, quant.id, { fields: [['aliases', '[my-quant, MQ]']] });
+  const index = await doc(
+    'Index',
+    'Read [[people/lucas]] and [[My-Quant|the desk]] and [[nobody]].',
+  );
+  const resolve = linkResolver((await snapshot(dylan.id)).resources);
+  assert.equal(resolve('Lucas')?.id, lucas.id, 'by link name, any case');
+  assert.equal(resolve('mq')?.id, quant.id, 'by alias');
+  assert.equal(resolve('quant-desk')?.id, quant.id, 'by title written as a file name');
+  assert.equal(resolve('nobody'), undefined);
+  const s = await snapshot(dylan.id);
+  const relations = relationsOf(
+    s,
+    s.spaces.find((x) => x.id === project.id)!,
+  );
+  assert.ok(relations.some((r) => r.source === index.id && r.target === lucas.id));
+  assert.ok(relations.some((r) => r.source === index.id && r.target === quant.id));
 });
 
 test('the agent bar names what it will look at, from what is on screen', async () => {
