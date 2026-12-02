@@ -1,5 +1,5 @@
-import http from 'node:http';
-import https from 'node:https';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { isIP } from 'node:net';
 import { isPrivateAddress } from './browser/guard.ts';
@@ -79,8 +79,8 @@ export async function readLink(
 function get(url: URL, allowPrivate: boolean) {
   return new Promise<{ status: number; location?: string; type: string; body: string }>(
     (resolve, reject) => {
-      const lib = url.protocol === 'https:' ? https : http;
-      const request = lib.get(
+      const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+      const request = send(
         url,
         {
           headers: {
@@ -142,6 +142,7 @@ function get(url: URL, allowPrivate: boolean) {
             : new LinkError('The site could not be reached.'),
         ),
       );
+      request.end();
     },
   );
 }
