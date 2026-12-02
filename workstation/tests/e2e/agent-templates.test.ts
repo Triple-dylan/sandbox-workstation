@@ -85,3 +85,22 @@ test('a new agent: picking Oracle fills the form, and Create gives it the templa
   assert.equal(made!.approvals, 'ask');
   assert.equal(made!.character?.form, 'searching');
 });
+
+test('a new agent that runs elsewhere: picking Codex names it, and its setup line comes first', async () => {
+  const page = await join('Tomas', 'Workshop');
+  if (await page.locator('.shell.list-hidden').count()) await page.locator('.space-rail').hover();
+  await page.getByRole('button', { name: 'New agent' }).click();
+  const form = page.getByRole('form', { name: 'New agent' });
+  await form.getByRole('button', { name: /^Where it runs/ }).click();
+  await page.getByRole('menuitemradio', { name: /Runs elsewhere/ }).click();
+  await form
+    .getByRole('radiogroup', { name: 'Runs in' })
+    .getByRole('radio', { name: /Codex/ })
+    .click();
+  assert.equal(await form.getByLabel('Name').inputValue(), 'Codex');
+  await form.locator('.list-new-says', { hasText: 'wait for someone to accept' }).waitFor();
+  await form.getByRole('button', { name: 'Create and get a token' }).click();
+  const first = page.locator('.seat-line').first();
+  await first.waitFor();
+  assert.match(await first.innerText(), /^Codex/);
+});

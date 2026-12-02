@@ -162,3 +162,42 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
 
 export const agentTemplate = (id: string | null | undefined) =>
   AGENT_TEMPLATES.find((t) => t.id === id);
+
+/**
+ * Presets for an agent that runs elsewhere and signs in to Sandbox: picking one fills its name and
+ * purpose, and its seat page shows that tool's setup line first. They change no settings: a seat's
+ * edits wait for someone to accept them, it sees none of its owner's private space, and it has the
+ * usual daily allowance for asking Sandbox's agents, until its owner changes that on its page.
+ */
+export type OutsidePreset = { id: string; name: string; purpose: string };
+
+export const OUTSIDE_PRESETS: readonly OutsidePreset[] = [
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    purpose: 'Works in code on my computer, and reads and reports back here.',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    purpose: 'Works in code on my computer, and reads and reports back here.',
+  },
+  {
+    id: 'grok-build',
+    name: 'Grok Build',
+    purpose: 'Builds with Grok, and reads and reports back here.',
+  },
+  {
+    id: 'hermes',
+    name: 'Hermes',
+    purpose: 'My Hermes agent: reads what the workspace shares and helps where asked.',
+  },
+  {
+    id: 'grok-bot',
+    name: 'Grok bot',
+    purpose: 'A Grok bot on the xAI API that reads and posts here.',
+  },
+];
+
+export const outsidePreset = (id: string | null | undefined) =>
+  OUTSIDE_PRESETS.find((p) => p.id === id);

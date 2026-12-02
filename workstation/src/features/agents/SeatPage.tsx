@@ -31,10 +31,15 @@ export function showOnce(agentId: Id, token: NewToken) {
 
 const mcpUrl = () => `${location.origin}/mcp`;
 
-/** The lines to paste into each agent, with this Sandbox's address and the token filled in. */
-export function connectLines(token: string) {
+/**
+ * The lines to paste into each agent, with this Sandbox's address and the token filled in. Those
+ * for the tool the seat is named after (Claude Code, Codex, Hermes …) come first.
+ */
+export function connectLines(token: string, seatName = '') {
   const url = mcpUrl();
-  return [
+  const named = seatName.trim().toLowerCase();
+  const first = (line: { name: string }) => !!named && line.name.toLowerCase().includes(named);
+  const lines = [
     {
       name: 'Claude Code',
       text: `claude mcp add --transport http sandbox ${url} --header "Authorization: Bearer ${token}"`,
@@ -65,6 +70,7 @@ export function connectLines(token: string) {
       text: `# in the folder it should work in; leave it running\nSANDBOX_TOKEN=${token} npx -y ${location.origin}/connect/sandbox-connect.tgz ${agent} --sandbox ${location.origin}`,
     })),
   ];
+  return [...lines.filter(first), ...lines.filter((line) => !first(line))];
 }
 
 export function SeatPage({ who }: { who: User }) {
@@ -145,7 +151,7 @@ export function SeatPage({ who }: { who: User }) {
                   <Copy size={13} /> Copy
                 </button>
               </span>
-              {connectLines(shown.token).map((line) => (
+              {connectLines(shown.token, who.name).map((line) => (
                 <div key={line.name} className="seat-line">
                   <span>
                     {line.name}
