@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../../data/client.ts';
 import { useWorkspace } from '../../app/workspace.tsx';
-import { connect } from './connect.ts';
+import { addGitHub, connect } from './connect.ts';
 
 const sheets = (n: number) => `${n} linked sheet${n === 1 ? '' : 's'}`;
 
@@ -11,13 +11,83 @@ const sheets = (n: number) => `${n} linked sheet${n === 1 ? '' : 's'}`;
  */
 export function Connections() {
   const { s } = useWorkspace();
-  if (!s.connectors?.length) return null;
+  if (!s.connectors?.length && !s.github) return null;
   return (
     <div className="setting stack">
       <span>Connections</span>
-      {s.connectors.map((c) => (
+      {s.connectors?.map((c) => (
         <Connection key={c.id} c={c} />
       ))}
+      <GitHubConnection />
+    </div>
+  );
+}
+
+/**
+ * GitHub belongs to a workspace, not a person: its owner adds it on the repositories they choose,
+ * and then everyone there brings in issues and pull requests through it.
+ */
+function GitHubConnection() {
+  const { s, space, run } = useWorkspace();
+  const [asking, setAsking] = useState(false);
+  const gh = s.github;
+  if (!gh) return null;
+  const here = gh.spaces[space.id];
+  const owner = space.ownerId === s.me.id;
+  const items = here?.items ?? 0;
+  const use = items
+    ? `${items === 1 ? '1 page follows it' : `${items} pages follow it`}${here?.failing ? `, ${here.failing} not syncing` : ''}`
+    : null;
+  return (
+    <div className="connection">
+      <span className="connection-name">GitHub</span>
+      {!gh.ready ? (
+        <small className="muted">
+          Not set up on this server yet.
+          {gh.missing?.length ? ` Whoever runs it adds ${gh.missing.join(', ')}.` : ''}
+        </small>
+      ) : asking ? (
+        <span className="setting-pair">
+          <small className={items ? 'connection-warn' : 'muted'}>
+            {items
+              ? `${items === 1 ? 'Its page stops' : `Its ${items} pages stop`} following GitHub and keep their last copy.`
+              : `Remove GitHub from ${space.name}?`}
+          </small>
+          <button className="plain" onClick={() => setAsking(false)}>
+            Keep
+          </button>
+          <button
+            className="plain danger"
+            onClick={() =>
+              void run(() => api(`/github/spaces/${space.id}`, { method: 'DELETE' })).finally(() =>
+                setAsking(false),
+              )
+            }
+          >
+            Remove
+          </button>
+        </span>
+      ) : here ? (
+        <span className="setting-pair">
+          <small className="muted truncate" title={`Added to ${space.name} as ${here.account}`}>
+            {here.account} · {use ?? `added to ${space.name}`}
+          </small>
+          {owner ? (
+            <button className="plain" onClick={() => setAsking(true)}>
+              Remove
+            </button>
+          ) : null}
+        </span>
+      ) : owner ? (
+        <span className="setting-pair">
+          <small className="muted">Issues and pull requests as live pages in {space.name}</small>
+          <button className="plain" onClick={() => addGitHub(space.id)}>
+            Add
+          </button>
+        </span>
+      ) : (
+        <small className="muted">The owner of {space.name} can add it.</small>
+      )}
     </div>
   );
 }

@@ -246,12 +246,22 @@ export class SharedBrowsers {
         this.send(room, { t: 'frame', data });
         void cast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
       });
-      await cast.send('Page.startScreencast', {
-        format: 'jpeg',
-        quality: 70,
-        maxWidth: WIDTH,
-        maxHeight: HEIGHT,
-      });
+      // The tab can close between picking it and starting the stream (the
+      // browser service closes idle pages). Then there is nothing to show, so
+      // carry on without a stream instead of failing whoever opened the room.
+      const started = await cast
+        .send('Page.startScreencast', {
+          format: 'jpeg',
+          quality: 70,
+          maxWidth: WIDTH,
+          maxHeight: HEIGHT,
+        })
+        .then(() => true)
+        .catch(() => false);
+      if (!started && room.cast === cast) {
+        room.cast = null;
+        await cast.detach().catch(() => {});
+      }
     }
     this.state(room);
     void this.remember(room);

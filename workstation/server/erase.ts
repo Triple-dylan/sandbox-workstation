@@ -100,6 +100,7 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
       [`delete from grants where resource_id in ${each} or user_id in ${each}`, pageList, people],
       [`delete from passage_vectors where resource_id in ${each}`, pageList],
       [`delete from doc_states where resource_id in ${each}`, pageList],
+      [`delete from github_items where resource_id in ${each}`, pageList],
       [
         `delete from watches where resource_id in ${each} or agent_id in ${each} or set_by = ?`,
         pageList,

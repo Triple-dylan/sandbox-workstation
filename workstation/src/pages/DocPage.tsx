@@ -49,7 +49,8 @@ import { WikiLinks } from '../features/links/WikiLinks.ts';
 import { DocFields } from '../features/links/DocFields.tsx';
 import { linkResolver } from '../../shared/links.ts';
 import { useShareCursor, useTeamCursors } from '../features/presence/cursors.ts';
-import { isPage, type Id, type Message, type Resource } from '../../shared/types.ts';
+import { followsGitHub, isPage, type Id, type Message, type Resource } from '../../shared/types.ts';
+import { GitHubStatus } from '../features/connectors/GitHubStatus.tsx';
 
 type Revision = { id: string; authorId: string; body: string; createdAt: string };
 type Mark = { id: string; quote: string; active: boolean; plain: boolean };
@@ -168,7 +169,7 @@ const HIGHLIGHT = 'Highlighted';
  */
 export function DocPage({ page }: { page: Resource }) {
   // Everyone typing in the same document at once: their edits merge as they type.
-  const locked = page.role === 'orientation';
+  const locked = page.role === 'orientation' || followsGitHub(page);
   const collab = useCollab(page.id, !locked);
   if (!locked && !collab) return <div className="doc-loading" aria-busy="true" />;
   return (
@@ -181,7 +182,9 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
   const { feed, ensure } = usePageFeed(page);
   const [addingField, setAddingField] = useState(false);
   const doneAdding = useMemo(() => () => setAddingField(false), []);
-  const locked = page.role === 'orientation';
+  // Kept by the space's agent, or following an issue or pull request on GitHub.
+  const github = followsGitHub(page);
+  const locked = page.role === 'orientation' || github;
   const [state, setState] = useState<'saved' | 'saving'>('saved');
   const [revisions, setRevisions] = useState<Revision[] | null>(null);
   const [selection, setSelection] = useState<{ quote: string; top: number; left: number } | null>(
@@ -765,8 +768,15 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
             {tool('Redo', <Redo2 size={14} />, false, () => chain().redo().run())}
           </span>
         )}
+        {github ? <GitHubStatus page={page} /> : null}
         <span className="doc-meta">
-          {locked ? 'Kept current by the space’s agent' : state === 'saving' ? 'Saving…' : 'Saved'}
+          {github
+            ? 'Follows GitHub'
+            : locked
+              ? 'Kept current by the space’s agent'
+              : state === 'saving'
+                ? 'Saving…'
+                : 'Saved'}
           {by ? ` · ${by.name}, ${ago(page.updatedAt)}` : ''}
         </span>
         <button
