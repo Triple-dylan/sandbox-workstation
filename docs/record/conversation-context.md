@@ -524,3 +524,5 @@ On the agent dropdown: "Idk if the agent drop down makes a ton of sense. I think
 2026-12-02, on agents: "We also want to think about pre-built templates agents to pick from". On the template plan: "I like it, I think we could have more fun names for some of these agents - sci fi, medieval, or mystical feeling. Everything else looks good"
 
 2026-12-02, after seeing the template names mapped to roles: "Eh let's do normal names. Except loremaster".
+
+2026-12-02, on the templates: "Loremaster should be the context manager. Let's look at custom skills for all these and what we can do to further optimize".
