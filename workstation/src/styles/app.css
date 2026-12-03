@@ -271,7 +271,9 @@ button.danger {
   touch-action: none;
   user-select: none;
   pointer-events: none;
-  transition: opacity 0.25s;
+  transition:
+    opacity 0.25s,
+    gap 0.4s;
 }
 .graph-node > * {
   pointer-events: auto;
@@ -379,25 +381,39 @@ button.danger {
   position: absolute;
   pointer-events: none;
 }
-/* Agents at work circle the node they are working on; each keeps its place on the ring. */
+/* Agents at work circle the node they are working on, evenly spaced, turning together as one ring. */
 .graph-orbit {
+  --ring: 30px;
+  --plate: 36px;
+  --orbit-period: 18s;
   position: absolute;
   width: 0;
   height: 0;
   z-index: 6;
+  animation: graph-orbit-in 0.4s ease-out;
 }
-/* The path they travel: faint, so a node with work going on reads at a glance. */
-.graph-orbit::before {
-  content: '';
+/* One quiet track per node, however many agents travel it. */
+.graph-orbit-track {
   position: absolute;
   left: calc(var(--ring) * -1);
   top: calc(var(--ring) * -1);
   width: calc(var(--ring) * 2);
   height: calc(var(--ring) * 2);
   border-radius: 50%;
-  border: 1px dashed var(--ink-3);
-  opacity: 0.55;
+  border: 1px solid var(--ink-3);
+  opacity: 0.28;
   pointer-events: none;
+  transition:
+    width 0.5s,
+    height 0.5s,
+    left 0.5s,
+    top 0.5s;
+}
+.graph-orbit-spin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  animation: graph-orbit-spin var(--orbit-period) linear infinite;
 }
 .graph-orbit-arm {
   position: absolute;
@@ -405,7 +421,8 @@ button.danger {
   top: 0;
   transform-origin: 0 0;
   transform: rotate(calc(var(--turn) * 1turn));
-  animation: graph-orbit 14s linear infinite;
+  /* When an agent joins or leaves, the others glide to their new places. */
+  transition: transform 0.6s ease;
 }
 .graph-orbiter {
   position: absolute;
@@ -418,49 +435,79 @@ button.danger {
   cursor: pointer;
   display: grid;
   border-radius: 50%;
+  transition: left 0.5s;
+  animation: graph-orbit-in 0.4s ease-out;
 }
 .graph-orbiter:focus-visible {
   outline: 1.5px solid var(--ink);
   outline-offset: 2px;
 }
+/* Undo the arm's own angle, then the ring's turn, so every mark stays upright. */
 .graph-orbiter-upright {
   display: grid;
+  transform: rotate(calc(var(--turn) * -1turn));
+  transition: transform 0.6s ease;
+}
+.graph-orbiter-face {
+  display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: var(--plate);
+  height: var(--plate);
   border-radius: 50%;
   background: var(--paper);
-  box-shadow: var(--shadow);
-  transform: rotate(calc(var(--turn) * -1turn));
-  animation: graph-orbit-upright 14s linear infinite;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+  animation: graph-orbit-upright var(--orbit-period) linear infinite;
+  transition:
+    width 0.5s,
+    height 0.5s,
+    box-shadow 0.18s;
 }
-.graph-orbit.held .graph-orbit-arm,
-.graph-orbit.held .graph-orbiter-upright {
+.graph-orbiter:hover .graph-orbiter-face,
+.graph-orbiter:focus-visible .graph-orbiter-face {
+  box-shadow: var(--shadow);
+}
+.graph-orbit-more {
+  cursor: default;
+}
+.graph-orbit-more .graph-orbiter-face {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+/* Reading one agent stops the whole ring, so the spacing never drifts. */
+.graph-orbit.held .graph-orbit-spin,
+.graph-orbit.held .graph-orbiter-face {
   animation-play-state: paused;
 }
 .graph-doing {
   z-index: 9;
   width: 240px;
 }
-@keyframes graph-orbit {
+/* A node with agents around it moves its label below their track. */
+.graph-node.has-orbit {
+  gap: var(--orbit-gap);
+}
+@keyframes graph-orbit-in {
   from {
-    transform: rotate(calc(var(--turn) * 1turn));
+    opacity: 0;
   }
+}
+@keyframes graph-orbit-spin {
   to {
-    transform: rotate(calc((var(--turn) + 1) * 1turn));
+    transform: rotate(1turn);
   }
 }
 @keyframes graph-orbit-upright {
-  from {
-    transform: rotate(calc(var(--turn) * -1turn));
-  }
   to {
-    transform: rotate(calc((var(--turn) + 1) * -1turn));
+    transform: rotate(-1turn);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .graph-orbit-arm,
-  .graph-orbiter-upright {
+  .graph-orbit-spin,
+  .graph-orbiter-face,
+  .graph-orbit,
+  .graph-orbiter {
     animation: none;
   }
 }
@@ -905,6 +952,59 @@ button.danger {
 @keyframes tile-blink {
   50% {
     opacity: 0.15;
+  }
+}
+/* Alive (sign-in): no fixed pattern; light passes through all nine tiles alike, in the mark's own rhythm.
+   --phase orders the tiles; three periods and start offsets keep the marks out of step. */
+.agent-mark.alive .tile.on,
+.agent-mark.alive .tile.off {
+  --lo: 0.2;
+  --hi: 0.95;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tile-alive var(--period) ease-in-out infinite;
+  animation-delay: calc(var(--phase) * var(--gap) - var(--offset));
+}
+.agent-mark.motion-ripple {
+  --period: 4.8s;
+  --gap: 0.8s;
+  --offset: 0s;
+}
+.agent-mark.motion-ripple .tile {
+  --phase: var(--dist);
+}
+.agent-mark.motion-wave {
+  --period: 6.2s;
+  --gap: 0.6s;
+  --offset: 2.1s;
+}
+.agent-mark.motion-wave .tile {
+  --phase: calc(var(--row) + var(--col));
+}
+.agent-mark.motion-orbit {
+  --period: 7.4s;
+  --gap: 0.46s;
+  --offset: 4.3s;
+}
+.agent-mark.motion-orbit .tile {
+  --phase: var(--step);
+}
+.agent-mark.motion-orbit .tile.mid {
+  --phase: 9;
+}
+@keyframes tile-alive {
+  0%,
+  100% {
+    opacity: var(--lo);
+    transform: scale(1);
+  }
+  22% {
+    opacity: var(--hi);
+    transform: scale(1.08);
+  }
+  60% {
+    opacity: var(--lo);
+    transform: scale(1);
   }
 }
 /* Reduced motion: each state holds still, and still reads differently. */
@@ -1990,6 +2090,101 @@ body.resizing .pane {
 .doc-text {
   position: relative;
   min-width: 0;
+}
+/* [[links]] between pages: the text stays as written, the brackets step back. */
+.doc-text .wiki-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.doc-text .wiki-link:hover {
+  text-decoration-color: var(--ink);
+}
+.doc-text .wiki-link.missing {
+  color: var(--ink-3);
+  text-decoration-style: dotted;
+  cursor: text;
+}
+.doc-text .wiki-mark {
+  color: var(--ink-3);
+  font-size: 0.85em;
+}
+/* A page's fields: the header of a Markdown note, above its text. */
+.doc-fields {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) 1fr;
+  gap: 2px 14px;
+  margin: 0 0 18px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.doc-field {
+  display: contents;
+}
+.doc-fields dt,
+.doc-fields dd {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+}
+.doc-fields dt {
+  color: var(--ink-3);
+}
+.doc-fields dd {
+  color: var(--ink);
+  gap: 4px;
+}
+.doc-fields input {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-s);
+  padding: 2px 6px;
+  margin-left: -7px;
+}
+.doc-fields input:hover {
+  background: var(--wash);
+}
+.doc-fields input:focus {
+  background: var(--paper);
+  border-color: var(--line);
+  outline: none;
+}
+.doc-field-remove {
+  opacity: 0;
+  color: var(--ink-3);
+  padding: 4px;
+  border-radius: var(--r-s);
+}
+.doc-field:hover .doc-field-remove,
+.doc-field-remove:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .doc-field-remove {
+    opacity: 1;
+  }
+}
+.doc-field-add {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  padding: 4px 0;
+}
+.doc-field-add:hover {
+  color: var(--ink);
 }
 .doc-margin {
   position: relative;

@@ -30,6 +30,7 @@ import {
 } from './workspace.tsx';
 import type { Snapshot } from '../../shared/types.ts';
 import { StartOrJoin } from './Welcome.tsx';
+import { landingSpace } from './landing.ts';
 
 const STORE = 'sw-view-v2';
 function remembered(): Partial<Ui> {
@@ -150,11 +151,8 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
   }, [railDocks, setUi]);
   const columns: 1 | 2 = width - (railDocks && ui.railOpen ? 384 : 56) >= 1080 ? 2 : 1;
 
-  // The space in view: the remembered one if it still exists, else the first shared space, else your own.
-  const space =
-    s.spaces.find((x) => x.id === ui.spaceId) ??
-    s.spaces.find((x) => x.kind === 'project') ??
-    s.spaces[0];
+  // The space in view: the one open here, else where you were last on any browser (see landingSpace).
+  const space = landingSpace(s, ui.spaceId);
   const myAgent = s.users.find(
     (u) => u.kind === 'agent' && u.role === 'personal' && u.ownerId === s.me.id && !u.retired,
   );

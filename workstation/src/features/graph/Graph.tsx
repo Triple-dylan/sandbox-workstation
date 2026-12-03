@@ -7,7 +7,7 @@ import { useWorkspace } from '../../app/workspace.tsx';
 import { Avatar, Character } from '../agents/Character.tsx';
 import { agentLabel } from '../../app/scope.ts';
 import { talkTo } from '../../app/agentChat.ts';
-import { orbitersOf } from './orbiters.ts';
+import { orbitLayout, orbitersOf, type OrbitLayout } from './orbiters.ts';
 import { graphOf, noFilter, overviewOf, relationsOf, type GraphNode } from './tree.ts';
 import {
   createCampaignOsSimulation,
@@ -186,7 +186,8 @@ export function Graph({
     ? ''
     : s.resources
         .filter((r) => r.spaceId === space.id && r.kind !== 'image')
-        .map((r) => r.body.length)
+        // A page's link name turns [[links]] to it into lines.
+        .map((r) => `${r.body.length}:${r.name ?? ''}`)
         .join(',');
   // Rebuild only when the tree's shape changes, not on every keystroke or presence update.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -322,6 +323,19 @@ export function Graph({
     rootId,
     everything ? null : space.id,
   );
+  /** A node's disc radius on screen, as drawn below. */
+  const discRadius = (n: SimNode) => Math.max(12, n.radius * 2 * Math.max(0.72, scale)) / 2;
+  /** What an agent at work is doing, in a line: its request when you may read it, or where it is. */
+  const doingOf = (o: { request: string | null; resourceId: string | null }) => {
+    const page = resource(o.resourceId);
+    if (o.request) return o.request.length > 90 ? `${o.request.slice(0, 88)}…` : o.request;
+    return page ? `Working on ${page.title}` : 'Working in a chat';
+  };
+  const orbits = new Map<string, OrbitLayout>();
+  for (const [nodeId, here] of orbiters) {
+    const n = byId.get(nodeId);
+    if (n) orbits.set(nodeId, orbitLayout(here.length, discRadius(n), scale));
+  }
   const visitors = s.presence.filter(
     (p) => p.online && p.spaceId === space.id && p.resourceId && p.userId !== s.me.id,
   );
@@ -369,12 +383,20 @@ export function Graph({
         const lv = level(n);
         const hub = n.isHub || n.isCampaignCenter;
         const labelled = hub || lv === 'focus' || (focus !== null && lv === 'near') || !quiet;
-        const diameter = Math.max(12, n.radius * 2 * Math.max(0.72, scale));
+        const diameter = discRadius(n) * 2;
+        const orbit = orbits.get(n.id);
         return (
           <button
             key={n.id}
-            className={`graph-node kind-${d.kind} level-${lv} ${hub ? 'is-hub' : ''} ${d.private ? 'is-private' : ''} ${selected && selected === d.resourceId ? 'active' : ''} ${lit.includes(n.id) ? 'lit' : ''}`}
-            style={{ left: sx(n), top: sy(n), '--d': `${diameter}px` } as React.CSSProperties}
+            className={`graph-node kind-${d.kind} level-${lv} ${hub ? 'is-hub' : ''} ${d.private ? 'is-private' : ''} ${selected && selected === d.resourceId ? 'active' : ''} ${lit.includes(n.id) ? 'lit' : ''} ${orbit ? 'has-orbit' : ''}`}
+            style={
+              {
+                left: sx(n),
+                top: sy(n),
+                '--d': `${diameter}px`,
+                ...(orbit ? { '--orbit-gap': `${orbit.labelGap}px` } : {}),
+              } as React.CSSProperties
+            }
             aria-pressed={n.isHub ? focus === n.id : undefined}
             aria-label={`${d.label}${d.private ? ', only you' : ''}${n.isHub ? `, ${d.childCount} inside` : ''}`}
             onPointerDown={(e) => beginDrag(e, n)}
@@ -401,70 +423,107 @@ export function Graph({
       })}
       {[...orbiters].map(([nodeId, here]) => {
         const n = byId.get(nodeId);
-        if (!n) return null;
-        // Agents at work circle the node, spaced evenly, on a ring just outside its disc.
-        const ring = Math.max(12, n.radius * Math.max(0.72, scale)) + 14 + 10 * scale;
-        return here.map((o, i) => {
-          const agent = user(o.agentId);
-          if (!agent) return null;
-          const key = `${nodeId}:${o.agentId}`;
-          const page = resource(o.resourceId);
-          const doing = o.request
-            ? o.request.length > 90
-              ? `${o.request.slice(0, 88)}…`
-              : o.request
-            : page
-              ? `Working on ${page.title}`
-              : 'Working in a chat';
-          const mine = agent.role !== 'personal' || agent.ownerId === s.me.id;
-          const right = sx(n) > size.width - 300;
-          return (
-            <span
-              key={key}
-              className={`graph-orbit ${held === key ? 'held' : ''}`}
-              style={
-                {
-                  left: sx(n),
-                  top: sy(n),
-                  '--ring': `${ring}px`,
-                  '--turn': i / here.length,
-                } as React.CSSProperties
-              }
-            >
-              <span className="graph-orbit-arm">
-                <button
-                  className="graph-orbiter"
-                  aria-label={`${agentLabel(s, agent.id)}: ${doing}${mine ? `. Chat with ${agent.name}` : ''}`}
-                  onPointerEnter={() => setHeld(key)}
-                  onPointerLeave={() => setHeld((h) => (h === key ? null : h))}
-                  onFocus={() => setHeld(key)}
-                  onBlur={() => setHeld((h) => (h === key ? null : h))}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (mine) void talkTo(ws, agent, e.metaKey || e.ctrlKey);
-                    else ws.open({ type: 'who', id: agent.id }, true);
-                  }}
-                >
-                  <span className="graph-orbiter-upright">
-                    <Character agent={agent} size={28} state="working" />
+        const orbit = orbits.get(nodeId);
+        if (!n || !orbit) return null;
+        // Agents at work circle the node, spaced evenly on one track just outside its disc. A crowd
+        // past the limit folds into a count that travels with them.
+        const shown = here.slice(0, orbit.shown);
+        const hidden = here.slice(orbit.shown);
+        const right = sx(n) > size.width - 300;
+        const peekAt = orbit.ring + orbit.plate / 2 + 10;
+        const heldHere = shown.find((o) => held === `${nodeId}:${o.agentId}`);
+        return (
+          <span
+            key={nodeId}
+            className={`graph-orbit ${heldHere ? 'held' : ''}`}
+            style={
+              {
+                left: sx(n),
+                top: sy(n),
+                '--ring': `${orbit.ring}px`,
+                '--plate': `${orbit.plate}px`,
+              } as React.CSSProperties
+            }
+          >
+            <span className="graph-orbit-track" aria-hidden="true" />
+            {/* The agents turn together as one ring, so their spacing holds as they come and go. */}
+            <span className="graph-orbit-spin">
+              {shown.map((o, i) => {
+                const agent = user(o.agentId);
+                if (!agent) return null;
+                const key = `${nodeId}:${o.agentId}`;
+                const mine = agent.role !== 'personal' || agent.ownerId === s.me.id;
+                return (
+                  <span
+                    key={key}
+                    className="graph-orbit-arm"
+                    style={{ '--turn': i / orbit.slots } as React.CSSProperties}
+                  >
+                    <button
+                      className="graph-orbiter"
+                      aria-label={`${agentLabel(s, agent.id)}: ${doingOf(o)}${mine ? `. Chat with ${agent.name}` : ''}`}
+                      onPointerEnter={() => setHeld(key)}
+                      onPointerLeave={() => setHeld((h) => (h === key ? null : h))}
+                      onFocus={() => setHeld(key)}
+                      onBlur={() => setHeld((h) => (h === key ? null : h))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (mine) void talkTo(ws, agent, e.metaKey || e.ctrlKey);
+                        else ws.open({ type: 'who', id: agent.id }, true);
+                      }}
+                    >
+                      <span className="graph-orbiter-upright">
+                        <span className="graph-orbiter-face">
+                          <Character agent={agent} size={orbit.mark} state="working" />
+                        </span>
+                      </span>
+                    </button>
                   </span>
-                </button>
-              </span>
-              {held === key && (
+                );
+              })}
+              {hidden.length > 0 && (
                 <span
-                  className={`graph-peek graph-doing ${right ? 'to-left' : ''}`}
-                  style={{ left: right ? -ring - 22 : ring + 22, top: 0 }}
-                  role="status"
+                  className="graph-orbit-arm"
+                  style={{ '--turn': orbit.shown / orbit.slots } as React.CSSProperties}
                 >
-                  <strong>{agentLabel(s, agent.id)}</strong>
-                  <small>{page && o.request ? `Working on ${page.title}` : 'Working now'}</small>
-                  <p>{doing}</p>
-                  {mine && <small>Click to open its chat</small>}
+                  <span
+                    className="graph-orbiter graph-orbit-more"
+                    role="img"
+                    aria-label={`${hidden.length} more at work: ${hidden
+                      .map((o) => agentLabel(s, o.agentId))
+                      .join(', ')}`}
+                    title={hidden.map((o) => agentLabel(s, o.agentId)).join(', ')}
+                  >
+                    <span className="graph-orbiter-upright">
+                      <span className="graph-orbiter-face">+{orbit.more}</span>
+                    </span>
+                  </span>
                 </span>
               )}
             </span>
-          );
-        });
+            {heldHere &&
+              (() => {
+                const agent = user(heldHere.agentId);
+                if (!agent) return null;
+                const page = resource(heldHere.resourceId);
+                const mine = agent.role !== 'personal' || agent.ownerId === s.me.id;
+                return (
+                  <span
+                    className={`graph-peek graph-doing ${right ? 'to-left' : ''}`}
+                    style={{ left: right ? -peekAt : peekAt, top: 0 }}
+                    role="status"
+                  >
+                    <strong>{agentLabel(s, agent.id)}</strong>
+                    <small>
+                      {page && heldHere.request ? `Working on ${page.title}` : 'Working now'}
+                    </small>
+                    <p>{doingOf(heldHere)}</p>
+                    {mine && <small>Click to open its chat</small>}
+                  </span>
+                );
+              })()}
+          </span>
+        );
       })}
       {(() => {
         // A quick look at a page while the pointer rests on it: what it is and how it starts.
@@ -472,10 +531,13 @@ export function Graph({
         const page = n?.data.resourceId ? resource(n.data.resourceId) : undefined;
         if (!n || !page || page.id === selected || dragging.current) return null;
         const right = sx(n) > size.width - 300;
+        // Beside the node, or beside its agents' track when they are circling it.
+        const orbit = orbits.get(n.id);
+        const off = orbit ? orbit.ring + orbit.plate / 2 + 10 : discRadius(n) + 14;
         return (
           <div
             className={`graph-peek ${right ? 'to-left' : ''}`}
-            style={{ left: sx(n) + (right ? -n.radius - 14 : n.radius + 14), top: sy(n) }}
+            style={{ left: sx(n) + (right ? -off : off), top: sy(n) }}
             aria-hidden="true"
           >
             <strong>{page.title}</strong>
@@ -490,11 +552,14 @@ export function Graph({
         const n = anchorFor(p.resourceId);
         const person = user(p.userId);
         if (!n || !person) return null;
+        // People sit at the node's upper left, outside the track when agents are circling it.
+        const orbit = orbits.get(n.id);
+        const off = orbit ? (orbit.ring + orbit.plate / 2) * 0.72 : discRadius(n);
         return (
           <span
             key={p.userId}
             className="graph-actor"
-            style={{ left: sx(n) - n.radius - 22 - i * 12, top: sy(n) - n.radius - 16 }}
+            style={{ left: sx(n) - off - 22 - i * 12, top: sy(n) - off - 16 }}
             title={`${person.name} is here`}
           >
             <Avatar user={person} size={20} />
