@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-03
+
+- **The shared browser service redeploys only when its own code changes.** Every merge to `main` used to redeploy the `browser` service too, because it had no watch paths. On 2026-12-02 it restarted six times in half an hour while in use, freezing open Browser pages. Dylan agreed ("Both (Recommended)") to set its Railway watch paths to `/browser-service/**`, done 2026-12-03. Browser pages also recover by themselves when it does restart: they say so, reconnect, and reopen the tabs they had.
+
 ## 2026-12-02
 
 - **Connections get their own window, and say how to turn each one on.** Dylan, testing: "Connectors aren't very clear and setup isn't smooth." They belong to your account and the workspace, not this browser, so they left the Settings dialog ("Saved in this browser") for a Connections window reached from Settings, the command palette and the menu under your picture. Every row says what the connection does. A connection the site hasn't turned on shows the steps to everyone, with this site's addresses filled in, since there is no site-admin role and the steps are already public in `docs/WEBAPP.md`. GitHub's app is started from GitHub's own new-app form, prefilled through its URL, rather than the manifest flow, because the keys live in the host's settings, not in Sandbox.
