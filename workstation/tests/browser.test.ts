@@ -223,11 +223,7 @@ test('shared browser: when the service restarts, watchers are let go and the pag
   const { store } = app;
   const lee = await store.createHuman('Lee');
   const project = await store.createProject(lee.id, 'Restart');
-  const page = await store.createResource(lee.id, {
-    spaceId: project.id,
-    kind: 'browser',
-    body: JSON.stringify({ tabs: [{ url: 'data:text/html,<h1>Kept</h1>', title: '' }] }),
-  });
+  const page = await store.createResource(lee.id, { spaceId: project.id, kind: 'browser' });
   const seen: any[] = [];
   let ended = false;
   const res = Object.assign(new EventEmitter(), {
@@ -238,15 +234,25 @@ test('shared browser: when the service restarts, watchers are let go and the pag
     },
   });
   await app.browsers.watch(page.id, lee.id, res as any);
-  const until = async (check: () => boolean, what: string) => {
-    for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50));
-    assert.ok(check(), what);
+  const until = async (check: () => boolean | Promise<boolean>, what: string) => {
+    for (let i = 0; i < 100 && !(await check()); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(await check(), what);
   };
   await until(() => seen.some((m) => m.t === 'frame'), 'the screen shows');
+  await app.browsers.input(page.id, lee.id, { t: 'go', url: 'data:text/html,<h1>Kept</h1>' });
+  await until(
+    async () => (await store.resource(page.id))!.body.includes('data:text/html'),
+    'the open tab is kept',
+  );
 
   await service.close();
   await until(() => ended, 'the watcher is let go, so their page connects again');
   assert.ok(seen.some((m) => m.t === 'error' && /restarted/.test(m.text)));
+  assert.match(
+    (await store.resource(page.id))!.body,
+    /data:text\/html/,
+    'tabs closing with the browser leave what was kept alone',
+  );
 
   // The service is back where it was: watching again reopens the page with the tab it had.
   service = await startService({ token, port, host: '127.0.0.1', headless: true });
