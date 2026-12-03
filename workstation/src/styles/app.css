@@ -7601,3 +7601,83 @@ select:focus-visible {
 .seat-check-line.bad::before {
   background: var(--danger);
 }
+
+/* Connections: a row per connection with what it does, and how to turn on one that is off. */
+.connections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.connection {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.connection-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.connection-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.connection-text small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.connection-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.connection-state small {
+  font-size: 12px;
+}
+.connection-state small.connection-warn {
+  color: var(--danger);
+}
+.connection-state .plain {
+  text-decoration: underline;
+  color: var(--ink-2);
+}
+.connection-setup {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.connection-setup summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  text-decoration: underline;
+  width: fit-content;
+}
+.connection-setup ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.connection-setup code,
+.connection-copy code {
+  font-size: 11.5px;
+  word-break: break-all;
+}
+.connection-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.connection-copy .plain {
+  display: inline-flex;
+  color: var(--ink-2);
+}

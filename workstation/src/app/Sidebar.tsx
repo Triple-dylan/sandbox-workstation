@@ -331,7 +331,7 @@ export function Sidebar() {
         )}
 
         {heading('Agents', 'New agent', () => setUi({ making: 'agent' }))}
-        {ui.making === 'agent' && <NewAgent />}
+        {(ui.making === 'agent' || ui.making === 'seat') && <NewAgent />}
         {agents.map(agentRow)}
       </div>
     </nav>
