@@ -54,8 +54,25 @@ export function BrowserPage({ page }: { page: Resource }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const stream = new EventSource(`/api/browser/${page.id}/stream`);
-    stream.onmessage = (e) => {
+    let stream: EventSource;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let wait = 1000;
+    const lost = 'The shared browser restarted. Reconnecting…';
+    const connect = () => {
+      stream = new EventSource(`/api/browser/${page.id}/stream`);
+      stream.onmessage = onMessage;
+      stream.onopen = () => (wait = 1000);
+      // Dropped (the app or the browser service redeployed): say so over the last picture, and
+      // connect again. EventSource retries by itself, but gives up for good if the server answers
+      // with an error mid-deploy, so then a fresh one is started, waiting longer each time.
+      stream.onerror = () => {
+        setLive((l) => ({ ...l, error: l.error ?? lost }));
+        if (stream.readyState !== EventSource.CLOSED) return;
+        retry = setTimeout(connect, wait);
+        wait = Math.min(wait * 2, 15_000);
+      };
+    };
+    const onMessage = (e: MessageEvent) => {
       const m = JSON.parse(e.data);
       if (m.t === 'frame') {
         if (image.current) image.current.src = `data:image/jpeg;base64,${m.data}`;
@@ -74,7 +91,11 @@ export function BrowserPage({ page }: { page: Resource }) {
       else if (m.t === 'error') setLive((l) => ({ ...l, error: m.text }));
       else if (m.t === 'notice') notify(m.text);
     };
-    return () => stream.close();
+    connect();
+    return () => {
+      clearTimeout(retry);
+      stream.close();
+    };
   }, [page.id]);
 
   const told = useRef(0);

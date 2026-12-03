@@ -174,7 +174,7 @@ export class SharedBrowsers {
     room.frame = null;
     // Everyone watching is let go, so their page connects again at once and the browser reopens
     // with the tabs it had, instead of leaving a frozen screen whose clicks go nowhere they can see.
-    this.send(room, { t: 'error', text: 'The shared browser restarted. Reopening…' });
+    this.send(room, { t: 'error', text: 'The shared browser restarted. Reconnecting…' });
     for (const res of room.viewers.keys()) res.end();
     room.viewers.clear();
   }
