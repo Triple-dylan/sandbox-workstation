@@ -210,13 +210,23 @@ test('shared browser: when the service restarts, watchers are let go and the pag
   const where = '../../browser-service/service.ts';
   const { startService } = await import(where);
   const token = 'restart-token-that-is-long-enough-1';
-  let service = await startService({ token, port: 0, host: '127.0.0.1', headless: true });
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<title>Kept</title><h1>Kept across a restart</h1>');
+  });
+  await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+  closing.push(() => site.close());
+  const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/kept`;
+  const start = (port: number) =>
+    startService({ token, port, host: '127.0.0.1', allowHosts: ['127.0.0.1'], headless: true });
+  let service = await start(0);
   const port = service.port;
   closing.push(() => service.close());
   const app = await createApp({
     database: await testDatabase(),
     staticDir: null,
     runtime: scriptedRuntime,
+    browserHosts: ['127.0.0.1'],
     browserService: service.endpoint,
   });
   closing.push(() => app.close());
@@ -243,9 +253,9 @@ test('shared browser: when the service restarts, watchers are let go and the pag
     assert.ok(await check(), what);
   };
   await until(() => seen.some((m) => m.t === 'frame'), 'the screen shows');
-  await app.browsers.input(page.id, lee.id, { t: 'go', url: 'data:text/html,<h1>Kept</h1>' });
+  await app.browsers.input(page.id, lee.id, { t: 'go', url });
   await until(
-    async () => (await store.resource(page.id))!.body.includes('data:text/html'),
+    async () => (await store.resource(page.id))!.body.includes('/kept'),
     'the open tab is kept',
   );
 
@@ -254,12 +264,12 @@ test('shared browser: when the service restarts, watchers are let go and the pag
   assert.ok(seen.some((m) => m.t === 'error' && /restarted/.test(m.text)));
   assert.match(
     (await store.resource(page.id))!.body,
-    /data:text\/html/,
+    /\/kept/,
     'tabs closing with the browser leave what was kept alone',
   );
 
   // The service is back where it was: watching again reopens the page with the tab it had.
-  service = await startService({ token, port, host: '127.0.0.1', headless: true });
+  service = await start(port);
   const again: any[] = [];
   const res2 = Object.assign(new EventEmitter(), {
     write: (line: string) => line.startsWith('data:') && again.push(JSON.parse(line.slice(6))),
@@ -268,7 +278,7 @@ test('shared browser: when the service restarts, watchers are let go and the pag
   await app.browsers.watch(page.id, lee.id, res2 as any);
   await until(() => again.some((m) => m.t === 'frame'), 'the reopened page streams again');
   await until(
-    () => again.some((m) => m.t === 'state' && m.tabs[0]?.url.startsWith('data:text/html')),
+    () => again.some((m) => m.t === 'state' && m.tabs[0]?.url === url),
     'with the tab it had',
   );
 });
