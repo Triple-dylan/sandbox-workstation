@@ -6,6 +6,8 @@ import { Avatar } from '../features/agents/Character.tsx';
 import { Choice } from '../app/Choice.tsx';
 import { SEARCH_ENGINES, type Id, type Resource, type SearchEngine } from '../../shared/types.ts';
 
+type Input = { t: string } & Record<string, unknown>;
+
 type Live = {
   tabs: { id: string; url: string }[];
   titles: Record<string, string>;
@@ -76,14 +78,37 @@ export function BrowserPage({ page }: { page: Resource }) {
   }, [page.id]);
 
   const told = useRef(0);
-  const send = (input: Record<string, unknown>) =>
-    api(`/browser/${page.id}/input`, { body: input }).catch((error: Error) => {
-      // Said once in a while, not on every click.
-      if (Date.now() - told.current > 4000) {
-        told.current = Date.now();
-        notify(error.message);
-      }
-    });
+  // One input on its way at a time, in the order they happened: sent side by side, a mouse-up could
+  // land before its mouse-down and typed letters could arrive shuffled. What piles up meanwhile is
+  // squeezed: only the latest pointer move is kept, and typed keys go together.
+  const queue = useRef<{ waiting: Input[]; busy: boolean }>({ waiting: [], busy: false });
+  const send = (input: Input) => {
+    const q = queue.current;
+    const last = q.waiting.at(-1);
+    if (input.t === 'move' && last?.t === 'move') q.waiting[q.waiting.length - 1] = input;
+    else if (input.t === 'key' && last?.t === 'keys')
+      (last.keys as string[]).push(input.key as string);
+    else if (input.t === 'key' && q.busy) q.waiting.push({ t: 'keys', keys: [input.key] });
+    else q.waiting.push(input);
+    void drain();
+  };
+  const drain = async () => {
+    const q = queue.current;
+    if (q.busy) return;
+    q.busy = true;
+    try {
+      for (let next = q.waiting.shift(); next; next = q.waiting.shift())
+        await api(`/browser/${page.id}/input`, { body: next }).catch((error: Error) => {
+          // Said once in a while, not on every click.
+          if (Date.now() - told.current > 4000) {
+            told.current = Date.now();
+            notify(error.message);
+          }
+        });
+    } finally {
+      q.busy = false;
+    }
+  };
 
   const someoneElse = live.driver && live.driver !== s.me.id ? user(live.driver) : undefined;
   const at = (e: { clientX: number; clientY: number }) => {
@@ -268,7 +293,11 @@ export function BrowserPage({ page }: { page: Resource }) {
           }}
         >
           <img ref={image} alt="" draggable={false} />
-          {!ready && <p className="browser-wait">{live.error ?? 'Opening the shared browser…'}</p>}
+          {(!ready || live.error) && (
+            <p className={`browser-wait ${ready ? 'over' : ''}`}>
+              {live.error ?? 'Opening the shared browser…'}
+            </p>
+          )}
           {Object.entries(live.pointers)
             .filter(([id]) => id !== s.me.id)
             .map(([id, p]) => {
