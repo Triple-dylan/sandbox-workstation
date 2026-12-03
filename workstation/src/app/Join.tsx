@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Layout, SignIn, SignInHero } from './Welcome.tsx';
 import { api } from '../data/client.ts';
+import { markSignedIn, signedInHereBefore } from './returning.ts';
 
 type Profile = { id: string; name: string; color: string };
 type Config = { accessCode: boolean; mode: 'open' | 'invite'; googleClientId?: string | null };
@@ -30,8 +31,11 @@ export function Join({ onJoined }: { onJoined: () => void }) {
     setError('');
     setBusy(true);
     try {
-      await api(route, { body: { ...body, ...(invite ? { invite } : {}), code } });
+      const done = await api<{ created?: boolean }>(route, {
+        body: { ...body, ...(invite ? { invite } : {}), code },
+      });
       clearLink();
+      markSignedIn(!!done?.created);
       onJoined();
     } catch (e) {
       setError((e as Error).message);
@@ -76,6 +80,7 @@ export function Join({ onJoined }: { onJoined: () => void }) {
       <SignIn
         clientId={google}
         invited={invited}
+        returning={signedInHereBefore()}
         busy={busy}
         error={error}
         onCredential={(credential) => void join({ credential }, '/auth/google')}

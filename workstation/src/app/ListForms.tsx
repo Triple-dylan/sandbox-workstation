@@ -220,7 +220,16 @@ export function NewPage() {
             'A spreadsheet stays in sync both ways; an issue or pull request follows GitHub.'
           ) : github ? (
             !s.github?.ready ? (
-              'GitHub is not set up on this server yet.'
+              <>
+                GitHub isn&rsquo;t turned on for this site yet.{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setUi({ creating: false, dialog: 'connections' })}
+                >
+                  How to turn it on
+                </button>
+              </>
             ) : githubHere ? (
               `Through the ${githubHere.account} GitHub app. It follows GitHub as it changes.`
             ) : space.ownerId === s.me.id ? (
@@ -237,12 +246,21 @@ export function NewPage() {
                 on the repositories you choose. You come back to it.
               </>
             ) : (
-              `GitHub isn't added to ${space.name} yet. Its owner can add it in Settings.`
+              `GitHub isn't added to ${space.name} yet. Its owner can add it in Connections.`
             )
           ) : !provider ? (
             'That is not a Google Sheets, Excel or GitHub issue or pull request link.'
           ) : !provider.ready ? (
-            `${provider.name} is not set up on this server yet.`
+            <>
+              {provider.name} isn&rsquo;t turned on for this site yet.{' '}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setUi({ creating: false, dialog: 'connections' })}
+              >
+                How to turn it on
+              </button>
+            </>
           ) : needsSignIn ? (
             <>
               <button
@@ -352,7 +370,9 @@ export function NewAgent() {
   const [purpose, setPurpose] = useState('');
   const [mine, setMine] = useState(space.kind !== 'project');
   // Elsewhere: an agent like Claude Code or Codex that runs on your machine and signs in here.
-  const [where, setWhere] = useState<'here' | 'elsewhere'>('here');
+  const [where, setWhere] = useState<'here' | 'elsewhere'>(
+    ws.ui.making === 'seat' ? 'elsewhere' : 'here',
+  );
   const outside = where === 'elsewhere' && space.kind === 'project';
   const form = AGENT_FORMS[s.users.filter((u) => u.kind === 'agent').length % AGENT_FORMS.length];
   const preview = {

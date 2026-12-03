@@ -91,6 +91,8 @@ export type Space = {
   ownerId: Id;
   /** A workspace's own agent: its front door, always there. A private space has none: yours does that job. */
   agentId?: Id;
+  /** When the person this snapshot is for was last in this space, on any browser. */
+  visitedAt?: string;
 };
 export type Member = { spaceId: Id; userId: Id; role: 'owner' | 'member' | 'agent' };
 
@@ -207,12 +209,20 @@ export type Resource = {
   ownerId: Id;
   /** Where a canvas piece sits on its canvas. The arrangement is shared by everyone on the canvas. */
   placement: Placement | null;
-  /** Where it came from, when it was brought in from somewhere else. */
-  source?: { name: string; type: string; at: string };
+  /**
+   * Where it came from, when it was brought in from somewhere else. A saved link keeps the
+   * address it was read from.
+   */
+  source?: { name: string; type: string; at: string; url?: string };
   /** Put away: out of the list and the live graph, kept in the archive. */
   archived?: boolean;
   /** Pinned to the top of the list; agents read it as standing background. */
   pinned?: boolean;
+  /**
+   * In the space's library: kept as context and reference (a file, a saved link, a note, or any
+   * page someone added). Agents search it like every page they can read.
+   */
+  library?: boolean;
   /** People and agents given access to a private page, beyond its owner. */
   grants?: Id[];
   /** Orientation doc maintained by the project agent. */
@@ -281,6 +291,8 @@ export type Conversation = {
 export type CellRange = { top: number; left: number; bottom: number; right: number };
 /** What a message is about: a quote from a page, and on a sheet the exact cells chosen. */
 export type Anchor = { resourceId: Id; quote: string; range?: CellRange };
+/** The longest selection kept as an anchor's quote: enough for a few paragraphs, so a selection is never cut short. */
+export const MAX_QUOTE = 2000;
 export type Message = {
   id: Id;
   conversationId: Id;
@@ -386,6 +398,7 @@ export type Proposal = {
   /** edit-doc: title is the exact text to replace in the page, body is what replaces it. */
   /** edit-cells: title is the sheet's exact title, body is one change per line, like "B3 = 2800". */
   /** sheet-ops: title is the sheet's exact title, body is one operation as JSON (shared/sheetOps.ts). */
+  /** edit-canvas: title is the canvas's exact title, body is the change as JSON (shared/canvasOps.ts). */
   kind:
     | 'create-doc'
     | 'create-agent'
@@ -393,10 +406,11 @@ export type Proposal = {
     | 'edit-doc'
     | 'edit-cells'
     | 'sheet-ops'
+    | 'edit-canvas'
     | 'create-skill';
   title: string;
   body: string;
-  /** edit-doc and edit-cells: the page to change. create-doc: the canvas to put the new page on, if any. */
+  /** edit-doc, edit-cells, sheet-ops and edit-canvas: the page to change. create-doc: the canvas to put the new page on, if any. */
   resourceId?: Id;
   /**
    * edit-cells, once applied: the cells as they were, in the same form, so it can be undone.
