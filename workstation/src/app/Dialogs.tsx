@@ -65,8 +65,8 @@ export function ConnectionsDialog() {
     <Dialog title="Connections" wide>
       <Connections />
       <p className="dialog-note">
-        Sheets connect to your own Google or Microsoft account. GitHub and outside agents belong to{' '}
-        {space.name}.
+        Sheets connect to your own Google or Microsoft account. GitHub, outside agents and MCP
+        servers belong to {space.name}.
       </p>
     </Dialog>
   );

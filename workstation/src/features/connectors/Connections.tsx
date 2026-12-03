@@ -3,6 +3,7 @@ import { Copy } from 'lucide-react';
 import { api } from '../../data/client.ts';
 import { useWorkspace } from '../../app/workspace.tsx';
 import { addGitHub, connect, githubAppForm } from './connect.ts';
+import { McpServers } from './McpServers.tsx';
 
 const sheets = (n: number) => `${n} linked sheet${n === 1 ? '' : 's'}`;
 
@@ -28,6 +29,7 @@ export function Connections() {
       ))}
       {s.github && <GitHubConnection />}
       <OutsideAgents />
+      <McpServers />
     </div>
   );
 }

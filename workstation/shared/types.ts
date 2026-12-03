@@ -239,6 +239,32 @@ export type Resource = {
 };
 
 /** GitHub as one person sees it: whether this server can use it, and where it was added. */
+/** An MCP server added to a workspace for its agents. Never carries a key or token. */
+export type McpServerInfo = {
+  id: Id;
+  spaceId: Id;
+  catalogId: string | null;
+  name: string;
+  url: string;
+  auth: 'oauth' | 'key' | 'none';
+  /** Whose account it signs in as (the person who added it). */
+  addedBy: Id;
+  addedAt: string;
+  /** From the last time Sandbox asked it for its tools. */
+  status: 'ready' | 'sign-in' | 'failing';
+  error: string | null;
+  checkedAt: string | null;
+  tools: { name: string; title?: string; readOnly: boolean }[];
+};
+/** A server found in the public MCP Registry that Sandbox can reach over the web. */
+export type McpRegistryHit = {
+  id: string;
+  name: string;
+  says: string;
+  url: string;
+  site: string | null;
+};
+
 export type GitHubInfo = {
   ready: boolean;
   /** The settings this server still needs, named for whoever runs it. */
@@ -548,6 +574,8 @@ export type Snapshot = {
   }[];
   /** GitHub: where it was added, and where each issue or pull request page stands. */
   github?: GitHubInfo;
+  /** MCP servers in every workspace this person is in. */
+  mcpServers?: McpServerInfo[];
   githubLive?: Record<Id, GitHubLive>;
 };
 

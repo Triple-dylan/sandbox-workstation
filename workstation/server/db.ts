@@ -121,6 +121,13 @@ create table if not exists github_items (
   repo text not null, number integer not null, kind text not null, data text,
   synced_at text, error text
 );
+create table if not exists mcp_servers (
+  id text primary key, space_id text not null, url text not null, catalog_id text, name text not null,
+  auth text not null, added_by text not null, added_at text not null, access text, refresh text,
+  expires_at integer, client_id text, client_secret text, token_endpoint text, resource text,
+  status text not null, error text, tools text, checked_at text,
+  unique (space_id, url)
+);
 create table if not exists watches (
   agent_id text not null, resource_id text not null, rule text not null, set_by text not null,
   last_state text, created_at text not null,

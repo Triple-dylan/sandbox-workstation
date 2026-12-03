@@ -293,6 +293,12 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
     }
     const show = (spaceId: string, pageId: string) =>
       setUi({ spaceId, panes: [{ type: 'page', id: pageId }], active: 0 });
+    if (done === 'mcp') {
+      const spaceId = q.get('space') ?? '';
+      const where = s.spaces.find((x) => x.id === spaceId)?.name ?? 'the workspace';
+      setUi(spaceId ? { spaceId, dialog: 'connections' } : { dialog: 'connections' });
+      return notify(`${q.get('name') || 'The MCP server'} is added to ${where}.`);
+    }
     if (done === 'github') {
       const spaceId = q.get('space') ?? '';
       const where = s.spaces.find((x) => x.id === spaceId)?.name ?? 'the workspace';

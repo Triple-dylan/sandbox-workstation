@@ -8169,3 +8169,114 @@ select:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* MCP servers in Connections: added ones with their health, then a list to browse and search. */
+.mcp {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+}
+.mcp-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mcp-head small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mcp-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--ink-3);
+}
+.dialog .mcp-search {
+  flex-direction: row;
+}
+.mcp-search input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 8px 0;
+  font-size: 13px;
+  min-width: 0;
+}
+.mcp-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mcp-kind {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--line);
+}
+.mcp-kind[aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+.mcp-kind-tag {
+  font-weight: 400;
+  font-size: 11px;
+  margin-left: 4px;
+}
+.connection-text small.mcp-access {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.connection-text small.mcp-problem {
+  color: var(--danger);
+}
+.mcp-more {
+  font-size: 12px;
+}
+.mcp-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 7px;
+  vertical-align: 1px;
+  background: var(--ink-2);
+}
+.mcp-dot.sign-in {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ink-2);
+}
+.mcp-dot.failing {
+  background: var(--danger);
+}
+.mcp-key {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mcp-key input {
+  flex: 1 1 220px;
+  font-size: 13px;
+}
+.mcp-key a,
+.mcp-key .plain {
+  font-size: 12px;
+  color: var(--ink-2);
+  text-decoration: underline;
+}
+.mcp-key small {
+  flex-basis: 100%;
+  font-size: 11.5px;
+}
