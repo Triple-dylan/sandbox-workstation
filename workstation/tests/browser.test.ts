@@ -223,7 +223,11 @@ test('shared browser: when the service restarts, watchers are let go and the pag
   const { store } = app;
   const lee = await store.createHuman('Lee');
   const project = await store.createProject(lee.id, 'Restart');
-  const page = await store.createResource(lee.id, { spaceId: project.id, kind: 'browser' });
+  const page = await store.createResource(lee.id, {
+    spaceId: project.id,
+    kind: 'browser',
+    body: '',
+  });
   const seen: any[] = [];
   let ended = false;
   const res = Object.assign(new EventEmitter(), {
