@@ -12,7 +12,11 @@ import type {
 
 /** What a pane in the middle shows. */
 export type Target =
-  { type: 'page'; id: Id } | { type: 'chat'; id: Id } | { type: 'graph' } | { type: 'who'; id: Id };
+  | { type: 'page'; id: Id }
+  | { type: 'chat'; id: Id }
+  | { type: 'graph' }
+  | { type: 'library' }
+  | { type: 'who'; id: Id };
 
 export const sameTarget = (a: Target, b: Target) =>
   a.type === b.type && ('id' in a ? a.id : '') === ('id' in b ? b.id : '');
@@ -44,7 +48,10 @@ export type Ui = {
   focus: Spot | null;
   /** Where something is about to be shared, lit faintly while you choose. */
   preview: Spot | { conversationId: Id } | null;
-  /** Things selected on a canvas or in the graph; they become what the agent is asked about. */
+  /**
+   * Things selected on a canvas, in the graph or in the library; they become what the agent is
+   * asked about.
+   */
   selection: Id[];
   /** Unsent text in feeds, by conversation or page. */
   drafts: Record<string, string>;

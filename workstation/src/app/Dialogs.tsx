@@ -46,6 +46,7 @@ export const shortcuts: [string, string][] = [
   ['⌘ /', 'This list of shortcuts'],
   ['Alt N', 'New page'],
   ['Alt G', 'Open the graph'],
+  ['Alt L', 'Open the library: files, links and notes kept as context'],
   ['Alt click', 'Open something beside what is open'],
   ['Right click', 'Quick actions for a page, a piece or an agent'],
   ['/', 'In a document, on an empty line: insert a block'],

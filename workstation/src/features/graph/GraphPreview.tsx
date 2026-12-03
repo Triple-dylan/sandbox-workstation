@@ -123,12 +123,24 @@ function Contents({ page }: { page: Resource }) {
  * The page chosen on the graph, shown beside it so you can read it without leaving. The graph
  * keeps its place; Open takes you to the page, Open beside keeps both.
  */
-export function GraphPreview({ page, onClose }: { page: Resource; onClose: () => void }) {
+export function GraphPreview({
+  page,
+  onClose,
+  beside = 'Show next to the graph',
+}: {
+  page: Resource;
+  onClose: () => void;
+  /** The words on the button that opens the page in a second panel. */
+  beside?: string;
+}) {
   const { s, space, user, open, run, setUi } = useWorkspace();
   const [width, setWidth] = useState(savedWidth);
   const body = useRef<HTMLDivElement>(null);
-  // A different page starts at its top.
-  useEffect(() => body.current?.scrollTo({ top: 0 }), [page.id]);
+  // A different page starts at its top. In braces: newer browsers return a promise from
+  // scrollTo, which React would take for a cleanup and call when the page changes.
+  useEffect(() => {
+    body.current?.scrollTo({ top: 0 });
+  }, [page.id]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest?.(
@@ -194,10 +206,10 @@ export function GraphPreview({ page, onClose }: { page: Resource; onClose: () =>
           <ArrowUpRight size={13} /> Go to page
         </button>
         <button
-          title="The page opens in a second panel; the graph stays on the left"
+          title="The page opens in a second panel; this stays on the left"
           onClick={() => open({ type: 'page', id: page.id }, true)}
         >
-          <Columns2 size={13} /> Show next to the graph
+          <Columns2 size={13} /> {beside}
         </button>
         <button
           onClick={() =>

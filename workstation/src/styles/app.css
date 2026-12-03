@@ -7602,6 +7602,188 @@ select:focus-visible {
   background: var(--danger);
 }
 
+/* ---------- the library: what a space keeps as context ---------- */
+.library-page {
+  position: relative;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+}
+.library-page.is-dropping .library-main {
+  background: var(--wash);
+}
+.library-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px 24px 40px;
+  container-type: inline-size;
+}
+.library-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.library-add > button,
+.library-link button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.library-add > button:hover,
+.library-link button:hover {
+  background: var(--wash);
+}
+.library-link {
+  flex: 1 1 260px;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.library-link input,
+.library-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+.library-link button {
+  padding: 3px 9px;
+  color: var(--ink);
+}
+.library-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 18px 0 8px;
+}
+.library-search {
+  flex: 1 1 240px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: var(--r-s);
+  background: var(--wash);
+  color: var(--ink-3);
+}
+.library-shelves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.library-shelves button {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.library-shelves button[aria-checked='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.library-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  border-radius: var(--r-s);
+}
+.library-list li:hover,
+.library-list li.is-chosen {
+  background: var(--wash);
+}
+.library-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  text-align: left;
+  color: var(--ink-2);
+}
+.library-item > svg {
+  margin-top: 2px;
+  flex: none;
+}
+.library-item-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.library-item-text strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.library-item-text small {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.library-item-said {
+  font-size: 12.5px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.library-item-tools {
+  display: flex;
+  gap: 2px;
+  padding: 8px 6px 0 0;
+  opacity: 0;
+}
+.library-list li:hover .library-item-tools,
+.library-list li.is-chosen .library-item-tools,
+.library-item-tools:focus-within {
+  opacity: 1;
+}
+.library-item-tools button {
+  padding: 5px;
+  border-radius: 6px;
+  color: var(--ink-3);
+}
+.library-item-tools button:hover {
+  color: var(--ink);
+  background: var(--bg-2);
+}
+.library-empty {
+  max-width: 52ch;
+  margin: 28px 10px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+@media (hover: none) {
+  .library-item-tools {
+    opacity: 1;
+  }
+}
+
 /* Connections: a row per connection with what it does, and how to turn on one that is off. */
 .connections {
   display: flex;
