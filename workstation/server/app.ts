@@ -46,7 +46,7 @@ import {
 import { handOverProject } from './handover.ts';
 import { CANVAS_KINDS, PAGE_KINDS } from '../shared/types.ts';
 import { readRange, readSheet } from '../shared/sheet.ts';
-import type { Id, Presence, User } from '../shared/types.ts';
+import type { GoalStatus, Id, InitiativeStatus, Presence, User } from '../shared/types.ts';
 
 const COOKIE = 'sw_session';
 /** How often a person's stay in one space is noted again (see `/api/presence`). */
@@ -922,6 +922,8 @@ export async function createApp(options: AppOptions) {
           spaceId: str('spaceId'),
           title: str('title'),
           sourceMessageId: str('sourceMessageId') || null,
+          resourceId: str('resourceId') || null,
+          initiativeId: str('initiativeId') || null,
         }),
       );
     if (segments[0] === 'goals' && segments[1] && method === 'PATCH')
@@ -934,6 +936,10 @@ export async function createApp(options: AppOptions) {
           ...('agentId' in input ? { agentId: input.agentId ? String(input.agentId) : null } : {}),
           ...('due' in input ? { due: input.due ? String(input.due) : null } : {}),
           ...(typeof input.done === 'boolean' ? { done: input.done } : {}),
+          ...(typeof input.status === 'string' ? { status: input.status as GoalStatus } : {}),
+          ...('initiativeId' in input
+            ? { initiativeId: input.initiativeId ? String(input.initiativeId) : null }
+            : {}),
         }),
       );
     if (segments[0] === 'goals' && segments[1] && segments[2] === 'move' && method === 'POST') {
@@ -944,6 +950,42 @@ export async function createApp(options: AppOptions) {
       return send(res, 200, await store.retireAgent(me.id, segments[1]));
     if (segments[0] === 'goals' && segments[1] && method === 'DELETE') {
       await store.deleteGoal(me.id, segments[1]);
+      return send(res, 200, { ok: true });
+    }
+    if (path === '/api/initiatives' && method === 'POST')
+      return send(
+        res,
+        200,
+        await store.createInitiative(me.id, {
+          spaceId: str('spaceId'),
+          title: str('title'),
+          detail: str('detail'),
+          due: str('due') || null,
+        }),
+      );
+    if (segments[0] === 'initiatives' && segments[1] && !segments[2] && method === 'PATCH')
+      return send(
+        res,
+        200,
+        await store.updateInitiative(me.id, segments[1], {
+          ...(typeof input.title === 'string' ? { title: input.title } : {}),
+          ...(typeof input.detail === 'string' ? { detail: input.detail } : {}),
+          ...('ownerId' in input ? { ownerId: input.ownerId ? String(input.ownerId) : null } : {}),
+          ...('due' in input ? { due: input.due ? String(input.due) : null } : {}),
+          ...(typeof input.status === 'string' ? { status: input.status as InitiativeStatus } : {}),
+        }),
+      );
+    if (
+      segments[0] === 'initiatives' &&
+      segments[1] &&
+      segments[2] === 'move' &&
+      method === 'POST'
+    ) {
+      await store.moveInitiative(me.id, segments[1], input.direction === 'up' ? 'up' : 'down');
+      return send(res, 200, { ok: true });
+    }
+    if (segments[0] === 'initiatives' && segments[1] && !segments[2] && method === 'DELETE') {
+      await store.deleteInitiative(me.id, segments[1]);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'agents' && segments[1] && method === 'PATCH')

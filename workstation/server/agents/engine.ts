@@ -753,7 +753,7 @@ export class AgentEngine {
             ? []
             : this.retriever.search(`${request} ${trigger?.anchor?.quote ?? ''}`, pages),
         recent,
-        plan: await each(await this.store.goals(spaceId), async (g) => ({
+        plan: await each(await this.store.planOf(spaceId), async (g) => ({
           step: g.title,
           owner: g.ownerId ? ((await this.store.user(g.ownerId))?.name ?? null) : null,
           agent: g.agentId ? ((await this.store.user(g.agentId))?.name ?? null) : null,
