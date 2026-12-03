@@ -5,7 +5,6 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 ## 2026-12-03
 
 - *Assumed:* **MCP servers belong to a workspace and sign in as whoever adds them.** Dylan asked for adding MCP servers to be a few clicks from a marketplace (agent seats, connectors and MCPs are high priority, 2026-11-27). Anyone in a workspace can add one; it uses that person's account at the service, the list says whose, and everyone in the workspace can ask its agents to use it. The person who added it or the owner removes it. Sandbox lists servers it has checked by hand and searches the public MCP Registry for the rest, marked unchecked. Only https addresses on the public web are reached.
-
 - *Assumed:* **Agents call only the tools a server marks as changing nothing; anything else waits for a person.** Outside changes follow the same rule as outside agents' edits (Dylan, 2026-11-28: "not set to auto as default"). Read-only tools run while an agent answers, and the reply says which services it used. Tools that may change something at the service are not offered yet; they are to become a suggestion a person accepts before Sandbox runs them.
 
 ## 2026-12-02
