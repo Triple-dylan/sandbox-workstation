@@ -1,11 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Columns2, ExternalLink, MessageSquare, Sparkles, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BookmarkMinus,
+  BookmarkPlus,
+  Columns2,
+  ExternalLink,
+  MessageSquare,
+  Pin,
+  PinOff,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { useWorkspace } from '../../app/workspace.tsx';
 import { KindIcon, Md, ago, deckSlides, kindName } from '../../app/util.tsx';
 import { api } from '../../data/client.ts';
 import { readSheet, shownRows } from '../../../shared/sheet.ts';
 import { toNumber } from '../../../shared/formula.ts';
-import type { Resource } from '../../../shared/types.ts';
+import { inLibrary } from '../../../shared/library.ts';
+import { isPage, type Resource } from '../../../shared/types.ts';
+
+/** A saved link's address, only when it is a web address that can be opened safely. */
+export function linkOf(page: Resource): URL | null {
+  if (page.source?.type !== 'link' || !page.source.url) return null;
+  try {
+    const url = new URL(page.source.url);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+}
 
 const WIDTH_KEY = 'sw-graph-preview-width';
 const savedWidth = () => {
@@ -172,6 +195,8 @@ export function GraphPreview({
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
+  const patch = (change: { library?: boolean; pinned?: boolean }) =>
+    void run(() => api(`/resources/${page.id}`, { method: 'PATCH', body: change }));
   const feed = s.conversations.find((c) => c.kind === 'discussion' && c.resourceId === page.id);
   const talk = feed ? s.messages.filter((m) => m.conversationId === feed.id).length : 0;
   const shared =
@@ -196,8 +221,65 @@ export function GraphPreview({
       <p className="graph-preview-meta">
         {kindName[page.kind]} · {shared} · {user(page.updatedBy)?.name ?? 'someone'},{' '}
         {ago(page.updatedAt)}
-        {page.source ? ` · from ${page.source.name}` : ''}
+        {page.source && !linkOf(page) ? ` · from ${page.source.name} (${page.source.type})` : ''}
       </p>
+      {linkOf(page) && (
+        <a
+          className="graph-preview-link"
+          href={linkOf(page)!.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Saved from ${linkOf(page)!.href}; opens the page as it is now`}
+        >
+          <ExternalLink size={12} />
+          <span className="truncate">
+            {linkOf(page)!.host}
+            {linkOf(page)!.pathname === '/' ? '' : linkOf(page)!.pathname}
+          </span>
+        </a>
+      )}
+      {!page.role && !page.archived && isPage(page.kind) && (
+        <p className="graph-preview-context">
+          {inLibrary(page) ? (
+            <span>
+              {page.pinned
+                ? 'Read in full by every agent here'
+                : 'In the library: agents search it'}
+            </span>
+          ) : (
+            <span>Not in the library</span>
+          )}
+          {page.library && !page.source && !page.pinned && (
+            <button
+              title="Take it out of the library; the page stays"
+              onClick={() => patch({ library: false })}
+            >
+              <BookmarkMinus size={12} /> Take out
+            </button>
+          )}
+          {!inLibrary(page) && (
+            <button
+              title="Keep it as context for this space; agents search it"
+              onClick={() => patch({ library: true })}
+            >
+              <BookmarkPlus size={12} /> Add to the library
+            </button>
+          )}
+          {page.visibility === 'space' && (
+            <button
+              title={
+                page.pinned
+                  ? 'Stop every agent reading this in full'
+                  : 'Every agent here reads it in full, as standing background'
+              }
+              onClick={() => patch({ pinned: !page.pinned })}
+            >
+              {page.pinned ? <PinOff size={12} /> : <Pin size={12} />}{' '}
+              {page.pinned ? 'Unpin' : 'Pin for every agent'}
+            </button>
+          )}
+        </p>
+      )}
       <div className="graph-preview-body" ref={body}>
         <Contents page={page} />
       </div>
