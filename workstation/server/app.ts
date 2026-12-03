@@ -16,7 +16,16 @@ import {
   purgeDeletedWorkspaces,
 } from './purge.ts';
 import { databaseAnswers, storageFor } from './storage.ts';
-import { AccessError, InputError, Store, workspaceCapNote } from './store.ts';
+import {
+  AccessError,
+  EMAIL_LINK_MINUTES,
+  InputError,
+  normalEmail,
+  Store,
+  validEmail,
+  workspaceCapNote,
+} from './store.ts';
+import { confirmEmail, type Mailer, selectMailer, signInEmail } from './email.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
 import { GitHub } from './github/index.ts';
@@ -85,6 +94,8 @@ export type AppOptions = {
   verifyGoogle?: (credential: string, clientId: string) => Promise<GoogleAccount>;
   /** Outside agents' webhooks. Tests allow a local receiver and retry sooner. */
   webhooks?: ConstructorParameters<typeof Webhooks>[1];
+  /** Sends email. Tests pass a stand-in, the in-page build none; by default from the environment. */
+  mailer?: Mailer | null;
 };
 
 export type GoogleAccount = {
@@ -198,16 +209,54 @@ export async function createApp(options: AppOptions) {
   };
   // A few tries a minute per address on the doors in, so codes and links cannot be guessed.
   const attempts = new Map<string, { n: number; at: number }>();
-  const slowDown = (req: IncomingMessage) => {
-    const who = String(req.headers['x-forwarded-for'] ?? req.socket?.remoteAddress ?? '')
+  const clientAddress = (req: IncomingMessage) =>
+    String(req.headers['x-forwarded-for'] ?? req.socket?.remoteAddress ?? '')
       .split(',')[0]
       .trim();
+  const slowDown = (req: IncomingMessage) => {
+    const who = clientAddress(req);
     const seen = attempts.get(who);
     const fresh = !seen || Date.now() - seen.at > 60_000;
     const next = fresh ? { n: 1, at: Date.now() } : { n: seen.n + 1, at: seen.at };
     attempts.set(who, next);
     if (attempts.size > 5000) attempts.clear();
     if (next.n > 20) throw new InputError('Too many tries. Wait a minute and try again.');
+  };
+  // Email: sign-in links for a lost device. With no mailer (production without Resend) it is hidden.
+  // Emailed links are built on PUBLIC_URL, never on the request's Host header, which whoever asks
+  // for a link could set to their own site to catch the token. Real email needs it.
+  const publicUrl = env.PUBLIC_URL?.trim().replace(/\/$/, '') || '';
+  const chosenMailer = options.mailer === undefined ? selectMailer(env) : options.mailer;
+  if (chosenMailer?.id === 'resend' && !publicUrl)
+    console.warn('RESEND_API_KEY is set but PUBLIC_URL is not; email is off.');
+  const mailer = chosenMailer?.id === 'resend' && !publicUrl ? null : chosenMailer;
+  const linkOrigin = (req: IncomingMessage) => publicUrl || origin(req);
+  // How many emails may be asked for in an hour, per address and per network address, so nobody
+  // can flood a mailbox or use the server to send mail in bulk.
+  const EMAILS_PER_ADDRESS = 5;
+  const EMAILS_PER_IP = 20;
+  const emailAsks = new Map<string, number[]>();
+  const allowEmail = (key: string, max: number) => {
+    const hourAgo = Date.now() - 3_600_000;
+    const recent = (emailAsks.get(key) ?? []).filter((t) => t > hourAgo);
+    if (recent.length >= max) return false;
+    recent.push(Date.now());
+    emailAsks.set(key, recent);
+    if (emailAsks.size > 5000) emailAsks.clear();
+    return true;
+  };
+  const emailLimit = (req: IncomingMessage, email: string) => {
+    // Both are counted before either refuses, the same for every address.
+    const byIp = allowEmail(`ip:${clientAddress(req)}`, EMAILS_PER_IP);
+    const byAddress = allowEmail(`to:${email}`, EMAILS_PER_ADDRESS);
+    if (!byIp || !byAddress)
+      throw new InputError('Too many emails asked for. Wait an hour and try again.');
+  };
+  // Sign-in emails go out after the answer, so how long the answer takes says nothing about
+  // whether the address has an account. close() waits for any still going out.
+  let mailing: Promise<void> = Promise.resolve();
+  const sendLater = (work: () => Promise<void>) => {
+    mailing = mailing.then(work).catch((error) => console.error('email failed', error));
   };
   const cookieFor = (req: IncomingMessage, token: string) =>
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
@@ -330,7 +379,32 @@ export async function createApp(options: AppOptions) {
         accessCode: !!accessCode,
         mode,
         googleClientId: googleClientId || null,
+        emailSignIn: !!mailer,
       });
+    // Asks for a sign-in link by email. The answer is the same whether or not the address has an
+    // account; a link goes out only when it does.
+    if (path === '/api/auth/email' && method === 'POST') {
+      if (!mailer) return send(res, 404, { error: 'Email sign-in is not set up here.' });
+      const input = await body(req);
+      slowDown(req);
+      const email = normalEmail(String(input.email ?? ''));
+      if (!validEmail(email)) throw new InputError('That does not look like an email address.');
+      emailLimit(req, email);
+      const link = (token: string) => `${linkOrigin(req)}/?signin=${encodeURIComponent(token)}`;
+      sendLater(async () => {
+        const user = await store.userByEmail(email);
+        if (!user) return;
+        const { token } = await store.signInLink(user.id);
+        await mailer.send(signInEmail(email, link(token), EMAIL_LINK_MINUTES));
+      });
+      return send(res, 200, { ok: true });
+    }
+    // Opening the link that confirms an address. The token alone says whose it is.
+    if (path === '/api/auth/confirm-email' && method === 'POST') {
+      const input = await body(req);
+      slowDown(req);
+      return send(res, 200, await store.confirmEmail(String(input.token ?? '')));
+    }
     if (path === '/api/auth/google' && method === 'POST') {
       if (!googleClientId) return send(res, 404, { error: 'Google sign-in is not set up here.' });
       const input = await body(req);
@@ -625,6 +699,23 @@ export async function createApp(options: AppOptions) {
       return send(res, 200, await store.acceptInvite(me.id, str('token')));
     if (path === '/api/signin-links' && method === 'POST')
       return send(res, 200, await store.signInLink(me.id));
+    // The addresses a person can be emailed a sign-in link at, and confirming a new one.
+    if (path === '/api/me/emails' && method === 'GET')
+      return send(res, 200, { available: !!mailer, emails: await store.signInEmails(me.id) });
+    if (path === '/api/me/emails' && method === 'POST') {
+      if (!mailer) return send(res, 404, { error: 'Email sign-in is not set up here.' });
+      const email = normalEmail(str('email'));
+      if (!validEmail(email)) throw new InputError('That does not look like an email address.');
+      emailLimit(req, email);
+      const { token } = await store.emailConfirmation(me.id, email);
+      const link = `${linkOrigin(req)}/?confirm-email=${encodeURIComponent(token)}`;
+      await mailer.send(confirmEmail(email, link, EMAIL_LINK_MINUTES));
+      return send(res, 200, { ok: true, email });
+    }
+    if (path === '/api/me/emails' && method === 'DELETE') {
+      await store.removeConfirmedEmail(me.id);
+      return send(res, 200, { ok: true });
+    }
     if (path === '/api/projects' && method === 'POST') {
       const block = await startWorkspaceBlock(me.id);
       if (block) throw new AccessError(block);
@@ -1280,6 +1371,8 @@ export async function createApp(options: AppOptions) {
     runtime,
     /** Waits for the purge under way, such as the one each start runs. */
     purged: () => purging,
+    /** Waits for sign-in emails still going out. */
+    mailed: () => mailing,
     async close() {
       if (closed) return;
       closed = true;
@@ -1297,6 +1390,7 @@ export async function createApp(options: AppOptions) {
       await new Promise((resolve) => server.close(resolve));
       while (answering.size) await Promise.allSettled([...answering]);
       await purging;
+      await mailing;
       await store.sql.close();
     },
   };

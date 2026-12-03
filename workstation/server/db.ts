@@ -16,6 +16,10 @@ create table if not exists invites (
 create table if not exists signin_links (
   token_hash text primary key, user_id text not null, expires_at text not null, used integer not null default 0
 );
+create table if not exists email_confirmations (
+  token_hash text primary key, user_id text not null, email text not null, expires_at text not null,
+  used integer not null default 0
+);
 create table if not exists spaces (
   id text primary key, kind text not null, name text not null, owner_id text not null, created_at text not null
 );

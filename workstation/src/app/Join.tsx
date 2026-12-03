@@ -1,19 +1,25 @@
 import { useEffect, useState } from 'react';
-import { Layout, SignIn, SignInHero } from './Welcome.tsx';
+import { EmailLink, Layout, SignIn, SignInHero } from './Welcome.tsx';
 import { api } from '../data/client.ts';
 import { markSignedIn, signedInHereBefore } from './returning.ts';
 
 type Profile = { id: string; name: string; color: string };
-type Config = { accessCode: boolean; mode: 'open' | 'invite'; googleClientId?: string | null };
+type Config = {
+  accessCode: boolean;
+  mode: 'open' | 'invite';
+  googleClientId?: string | null;
+  emailSignIn?: boolean;
+};
 
 /** Reads a sign-in or invite token from the address, then takes it out so it is not left behind. */
-export function linkToken(name: 'invite' | 'signin') {
+export function linkToken(name: 'invite' | 'signin' | 'confirm-email') {
   return new URLSearchParams(location.search).get(name) ?? '';
 }
 export function clearLink() {
   const url = new URL(location.href);
   url.searchParams.delete('invite');
   url.searchParams.delete('signin');
+  url.searchParams.delete('confirm-email');
   history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 
@@ -67,8 +73,11 @@ export function Join({ onJoined }: { onJoined: () => void }) {
               {error}
             </p>
             <p className="welcome-note">
-              On a device where you are signed in, open Settings and make a new sign-in link.
+              {config.emailSignIn
+                ? 'Ask for a new link by email, or make one in Settings on a device where you are signed in.'
+                : 'On a device where you are signed in, open Settings and make a new sign-in link.'}
             </p>
+            {config.emailSignIn && <EmailLink />}
           </>
         )}
       </Layout>
@@ -84,6 +93,7 @@ export function Join({ onJoined }: { onJoined: () => void }) {
         busy={busy}
         error={error}
         onCredential={(credential) => void join({ credential }, '/auth/google')}
+        email={config.emailSignIn}
       />
     );
   const others = !byInvite && !invite && profiles.length > 0;
@@ -103,6 +113,7 @@ export function Join({ onJoined }: { onJoined: () => void }) {
             : 'Already have an account? Open a sign-in link from a device where you are signed in (Settings, Sign in on another device).'}
         </p>
       )}
+      {config.emailSignIn && !invite && <EmailLink />}
       {others && (
         <div className="welcome-profiles" aria-label="People on this server">
           {profiles.map((p) => (

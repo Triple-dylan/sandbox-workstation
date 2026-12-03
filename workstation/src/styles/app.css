@@ -5839,6 +5839,12 @@ button.chat-pin.add:hover {
 .welcome-fields .primary:disabled {
   opacity: 0.35;
 }
+.welcome-continue {
+  align-self: flex-start;
+  padding: 10px 16px;
+  border-radius: var(--r-s);
+  font-weight: 650;
+}
 .welcome-profiles {
   display: flex;
   flex-wrap: wrap;

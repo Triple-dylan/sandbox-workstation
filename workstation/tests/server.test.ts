@@ -1346,6 +1346,7 @@ test('hosting: a health check, an access code, and pages served with safe header
     accessCode: true,
     mode: 'open',
     googleClientId: null,
+    emailSignIn: true,
   });
   assert.equal((await post('/api/join', { name: 'Dylan' })).status, 403);
   const joined = await post(
@@ -1542,6 +1543,7 @@ test('hosted by invitation: invite links, sign-in links, and nobody visible outs
     accessCode: true,
     mode: 'invite',
     googleClientId: null,
+    emailSignIn: true,
   });
   assert.equal((await dylan('/api/join', { name: 'Dylan' })).status, 403, 'no invite, no code');
   assert.equal((await dylan('/api/join', { name: 'Dylan', code: 'first-in' })).status, 200);
