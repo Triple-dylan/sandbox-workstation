@@ -249,6 +249,11 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 
 - Agents are drawn as **Tiles** everywhere (list, rail, chat, page headers, canvases, graph, the agent page's look picker and the welcome screen): a 3×3 mark in the agent's own colour, its pattern set by its form. Idle, a slow glint passes over it; working, light runs round its edge; waiting for a yes, the middle tile blinks; after a failed job the tiles sag and turn grey. With reduced motion each state holds still and still reads differently. The orbs and the `thinking-orbs` package are gone. Patterns are tested (`tests/agent-tiles.test.ts`); looked at running in light and dark.
 
+## Added 2026-12-02 (select and ask on pages and canvases)
+
+- Asking your agent to change selected text on a document now works when the text has bold, italics, links, list items or escaped characters. The editor sends the words you see, the page is stored as Markdown, so `shared/markdownQuote.ts` finds the selection in the Markdown and the agent is shown it as written there (`anchor.onPage`); an edit that still quotes the plain words is matched the same way before it is checked. Selections up to 2,000 characters are kept (they were cut at 280).
+- Agents can read and change canvases. A canvas in an agent's context is listed piece by piece ("#2 sticky (pink) in #1: …", selected pieces marked), and a new `edit-canvas` suggestion adds frames, stickies, text and shapes, puts them in frames, rewords or recolours pieces and draws arrows. The model never gives positions: `shared/canvasOps.ts` lays new pieces out below what is there, inside their frames, growing a frame when it fills. A person applies it like any other suggestion; the feed card lists what it adds and changes. A change that names a piece that isn't there goes back to the model once with the reason. "Fill it in" is offered on a canvas and "Rewrite these" on selected pieces. Tested on the server (`tests/select-ask.test.ts`).
+
 ## Known gaps
 
 - The preview is one person at a time; live multi-person use needs the local server. The example teammates are not live.
@@ -258,7 +263,7 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 - Saved graph views and questions, and which pages you have looked at, live in the browser, not on the server.
 - No real accounts or hosting yet; `docs/WEBAPP.md` lists what a hosted version still needs. PDF import is not built. Text size changes the base size; some small labels stay fixed.
 - No Claude runtime on the local server yet (OpenAI only there).
-- Select-and-ask is built for sheets only (pivot, sort, filter, total). Charts, and the same pattern on documents, canvas, chat, decks and the graph, are steps 6–8 of `docs/SELECT-AND-ASK.md`.
+- Select-and-ask is built for sheets (pivot, sort, filter, total), document text and canvases. Charts, and the same pattern on chat, decks and the graph, are steps 6–8 of `docs/SELECT-AND-ASK.md`.
 
 ## Checks
 
