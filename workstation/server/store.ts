@@ -1,6 +1,7 @@
 import { cellEdits, colName } from '../shared/formula.ts';
 import { MAX_COLS, MAX_ROWS, readRange, readSheet } from '../shared/sheet.ts';
 import { readOp, runOp } from '../shared/sheetOps.ts';
+import { layoutAdds, storedCanvasOp } from '../shared/canvasOps.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { keep, some } from './async.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
@@ -8,6 +9,7 @@ import { passageVectors, type PassageVectors } from './sql/vectors.ts';
 import {
   CANVAS_KINDS,
   AGENT_FORMS,
+  MAX_QUOTE,
   PAGE_KINDS,
   REACTIONS,
   SHAPES,
@@ -781,6 +783,18 @@ export class Store {
       spaceId,
       await this.principal(userId, sql),
     ));
+  }
+  /**
+   * Notes that this person is in this space now, so a sign-in on another browser lands them back
+   * here. Only their own membership row changes; nobody else is told.
+   */
+  async markVisited(userId: Id, spaceId: Id, at = now()) {
+    await this.sql.run(
+      'update members set visited_at = ? where space_id = ? and user_id = ?',
+      at,
+      spaceId,
+      userId,
+    );
   }
   async canReadResource(userId: Id, resource: Resource, sql: Sql = this.sql): Promise<boolean> {
     const who = await this.principal(userId, sql);
@@ -2402,7 +2416,7 @@ export class Store {
           anchor: request.anchor
             ? {
                 resourceId: request.anchor.resourceId,
-                quote: request.anchor.quote.slice(0, 280),
+                quote: request.anchor.quote.slice(0, MAX_QUOTE),
                 ...(request.anchor.range ? { range: request.anchor.range } : {}),
               }
             : null,
@@ -3030,6 +3044,8 @@ export class Store {
       else if (result.edits.length) await this.setCells(actorId, sheet.id, result.edits);
       resultResourceId = sheet.id;
     }
+    if (decision === 'approved' && approval.proposal.kind === 'edit-canvas')
+      resultResourceId = await this.applyCanvasChange(actorId, approval);
     if (decision === 'approved' && approval.proposal.kind === 'add-step')
       await this.createGoal(actorId, { spaceId: space.id, title: approval.proposal.title });
     if (decision === 'approved' && approval.proposal.kind === 'create-skill') {
@@ -3069,6 +3085,61 @@ export class Store {
       targetResourceId: resultResourceId,
     });
     return (await this.approval(approvalId))!;
+  }
+  /**
+   * An agent's accepted change to a canvas: words changed on pieces, new pieces placed tidily
+   * where there is room, and arrows between them. Made by the agent, as an accepted edit is.
+   */
+  private async applyCanvasChange(actorId: Id, approval: Approval) {
+    const canvas = await this.resource(approval.proposal.resourceId ?? '');
+    if (!canvas || canvas.kind !== 'canvas' || !(await this.canReadResource(actorId, canvas)))
+      throw new AccessError('Not available.');
+    const op = storedCanvasOp(approval.proposal.body);
+    if (!op) throw new InputError('This change could not be read. Ask again.');
+    const on = (await this.resourcesIn(canvas.spaceId)).filter((r) => r.parentId === canvas.id);
+    const here = new Set(on.map((r) => r.id));
+    const named = [
+      ...op.change.map((c) => c.piece),
+      ...op.add.flatMap((a) => (a.in && !a.in.startsWith('+') ? [a.in] : [])),
+      ...op.connect.flatMap((c) => [c.from, c.to]).filter((end) => !end.startsWith('+')),
+    ];
+    if (named.some((id) => !here.has(id)))
+      throw new InputError(
+        'Something this changes has been taken off the canvas since. Ask again.',
+      );
+    const agent = approval.agentId;
+    for (const c of op.change)
+      await this.updateResource(agent, c.piece, {
+        ...(c.text ? { body: c.text } : {}),
+        ...(c.color ? { style: c.color } : {}),
+      });
+    const { placements, grow } = layoutAdds(on, op.add);
+    for (const [id, placement] of grow) await this.updateResource(agent, id, { placement });
+    const made: Id[] = [];
+    for (const [i, a] of op.add.entries())
+      made.push(
+        (
+          await this.createResource(agent, {
+            spaceId: canvas.spaceId,
+            kind: a.kind,
+            body: a.text,
+            parentId: canvas.id,
+            placement: placements[i],
+            style: a.kind === 'sticky' ? a.color : a.kind === 'shape' ? a.shape : undefined,
+            visibility: canvas.visibility,
+          })
+        ).id,
+      );
+    const end = (e: string) => (e.startsWith('+') ? made[Number(e.slice(1)) - 1] : e);
+    for (const c of op.connect)
+      await this.createResource(agent, {
+        spaceId: canvas.spaceId,
+        kind: 'arrow',
+        body: json({ from: end(c.from), to: end(c.to) })!,
+        parentId: canvas.id,
+        visibility: canvas.visibility,
+      });
+    return canvas.id;
   }
   /** Agent-side resource write: routine context upkeep (orientation) needs no approval. */
   async agentWriteOrientation(agentId: Id, spaceId: Id, body: string) {
@@ -3377,7 +3448,7 @@ export class Store {
     const me = (await this.user(userId))!;
     const spaces: Space[] = [];
     for (const r of await this.sql.all(
-      'select s.* from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
+      'select s.*, m.visited_at from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
       userId,
     )) {
       const agent = r.kind === 'project' ? await this.projectAgent(r.id) : null;
@@ -3387,6 +3458,7 @@ export class Store {
         name: r.name,
         ownerId: r.owner_id,
         ...(agent ? { agentId: agent.id } : {}),
+        ...(r.visited_at ? { visitedAt: String(r.visited_at) } : {}),
       } as Space);
     }
     const spaceIds = new Set(spaces.map((s) => s.id));

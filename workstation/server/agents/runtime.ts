@@ -24,6 +24,8 @@ export type AgentTask = {
   anchor: {
     title: string;
     quote: string;
+    /** Words chosen on a document, exactly as its Markdown has them, when that differs from the quote. */
+    onPage?: string;
     /** Cells chosen on a sheet: "B2:D40", the row naming the columns (if any), and the cells. */
     range?: string;
     header?: number | null;
