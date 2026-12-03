@@ -30,6 +30,9 @@ const SheetPage = lazy(() => import('./SheetPage.tsx').then((m) => ({ default: m
 const DeckPage = lazy(() => import('./DeckPage.tsx').then((m) => ({ default: m.DeckPage })));
 const CanvasPage = lazy(() => import('./CanvasPage.tsx').then((m) => ({ default: m.CanvasPage })));
 const GraphPage = lazy(() => import('./GraphPage.tsx').then((m) => ({ default: m.GraphPage })));
+const LibraryPage = lazy(() =>
+  import('./LibraryPage.tsx').then((m) => ({ default: m.LibraryPage })),
+);
 const AssetPage = lazy(() => import('./AssetPage.tsx').then((m) => ({ default: m.AssetPage })));
 const BrowserPage = lazy(() =>
   import('./BrowserPage.tsx').then((m) => ({ default: m.BrowserPage })),
@@ -258,7 +261,9 @@ export function Pane({
         ? who.name
         : target.type === 'graph'
           ? 'Graph'
-          : '';
+          : target.type === 'library'
+            ? 'Library'
+            : '';
   const sub = page
     ? `${kindName[page.kind]} · ${
         space.kind === 'personal'
@@ -284,9 +289,11 @@ export function Pane({
             : 'Page feed'
       : target.type === 'graph'
         ? space.name
-        : who?.kind === 'agent'
-          ? `${who.role === 'personal' ? 'Your agent · private to you' : `Shared with ${space.name}`} · ${agentDoing[agentState(who.id, s.jobs)]}`
-          : 'Person';
+        : target.type === 'library'
+          ? `What ${space.kind === 'personal' ? 'your space' : space.name} keeps as context · agents search it`
+          : who?.kind === 'agent'
+            ? `${who.role === 'personal' ? 'Your agent · private to you' : `Shared with ${space.name}`} · ${agentDoing[agentState(who.id, s.jobs)]}`
+            : 'Person';
   // An agent is renamed where its name is shown, like a page: its owner, or anyone in its workspace.
   const renamable =
     who?.kind === 'agent' &&
@@ -500,6 +507,7 @@ export function Pane({
           {page?.kind === 'canvas' && <CanvasPage key={page.id} page={page} active={active} />}
           {chat && <ChatPage key={chat.id} chat={chat} />}
           {target.type === 'graph' && <GraphPage />}
+          {target.type === 'library' && <LibraryPage />}
           {who && <WhoPage key={who.id} who={who} />}
         </Suspense>
       </div>
