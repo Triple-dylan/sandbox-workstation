@@ -185,6 +185,10 @@ export class SharedBrowsers {
     page.on('load', () => void this.remember(room));
     page.on('framenavigated', (frame) => frame === page.mainFrame() && this.state(room));
     page.on('close', () => {
+      // The whole browser went away (the service restarted): the page reopens its tabs from what
+      // was kept, so closing them one by one here must not shrink that list.
+      if (this.rooms.get(room.resourceId) !== room || !page.context().browser()?.isConnected())
+        return;
       room.tabs = room.tabs.filter((t) => t !== tab);
       // Nobody here closed it: the browser service did (unused for a while, or memory running low).
       // A popup that closes itself soon after opening, as sign-in windows do, needs no word.
@@ -332,9 +336,14 @@ export class SharedBrowsers {
     const text = active
       ? await active.page.evaluate(() => document.body?.innerText ?? '').catch(() => '')
       : '';
+    const open = tabs.filter((t) => t.url && t.url !== 'about:blank');
+    const kept = readBrowser((await this.store.resource(room.resourceId))?.body ?? '');
+    // With nothing open (tabs still starting, or all closed because the browser service
+    // restarted), the tabs kept from before stay, so the page reopens where the team was.
+    if (!open.length && kept.tabs.length) return this.state(room);
     const body: BrowserBody = {
-      engine: await this.engine(room),
-      tabs: tabs.filter((t) => t.url && t.url !== 'about:blank'),
+      engine: kept.engine ?? 'google',
+      tabs: open,
       active: Math.max(
         0,
         room.tabs.findIndex((t) => t.id === room.active),
