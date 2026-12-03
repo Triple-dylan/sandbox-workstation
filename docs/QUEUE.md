@@ -9,7 +9,6 @@ Audit steps 1–6 shipped in #21 (ask on the sheet, agents change sheets), #22 (
 ## Next, in order
 
 1. **Run the agent evals against the live model.** `STATE.md` says they have never run live (the OpenAI key's daily limit). Fix whatever fails before building more on agents. *Check, may not need a PR.*
-2. **Email sign-in** with an email service such as Resend, for someone who has lost their device (WEBAPP 1).
 3. **Pictures in object storage**, with a pointer kept in the database (WEBAPP 3).
 4. **Two people on one slide**: merge edits as documents already do with Yjs (WEBAPP 4).
 5. **Live updates that send changes**, not a full refetch, over WebSockets (WEBAPP 5).
