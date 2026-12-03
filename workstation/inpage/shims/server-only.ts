@@ -20,6 +20,7 @@ export class BlockList {
 }
 export const isIP = () => 0;
 export const lookup = unavailable('Address lookup');
+export const request = unavailable('Reading other sites');
 export default {
   // pg
   Pool: class {

@@ -62,6 +62,7 @@ export const answerSchema = {
             'edit-doc',
             'edit-cells',
             'sheet-ops',
+            'edit-canvas',
             'create-agent',
             'add-step',
             'create-skill',
