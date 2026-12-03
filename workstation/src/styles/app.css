@@ -271,7 +271,9 @@ button.danger {
   touch-action: none;
   user-select: none;
   pointer-events: none;
-  transition: opacity 0.25s;
+  transition:
+    opacity 0.25s,
+    gap 0.4s;
 }
 .graph-node > * {
   pointer-events: auto;
@@ -379,25 +381,39 @@ button.danger {
   position: absolute;
   pointer-events: none;
 }
-/* Agents at work circle the node they are working on; each keeps its place on the ring. */
+/* Agents at work circle the node they are working on, evenly spaced, turning together as one ring. */
 .graph-orbit {
+  --ring: 30px;
+  --plate: 36px;
+  --orbit-period: 18s;
   position: absolute;
   width: 0;
   height: 0;
   z-index: 6;
+  animation: graph-orbit-in 0.4s ease-out;
 }
-/* The path they travel: faint, so a node with work going on reads at a glance. */
-.graph-orbit::before {
-  content: '';
+/* One quiet track per node, however many agents travel it. */
+.graph-orbit-track {
   position: absolute;
   left: calc(var(--ring) * -1);
   top: calc(var(--ring) * -1);
   width: calc(var(--ring) * 2);
   height: calc(var(--ring) * 2);
   border-radius: 50%;
-  border: 1px dashed var(--ink-3);
-  opacity: 0.55;
+  border: 1px solid var(--ink-3);
+  opacity: 0.28;
   pointer-events: none;
+  transition:
+    width 0.5s,
+    height 0.5s,
+    left 0.5s,
+    top 0.5s;
+}
+.graph-orbit-spin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  animation: graph-orbit-spin var(--orbit-period) linear infinite;
 }
 .graph-orbit-arm {
   position: absolute;
@@ -405,7 +421,8 @@ button.danger {
   top: 0;
   transform-origin: 0 0;
   transform: rotate(calc(var(--turn) * 1turn));
-  animation: graph-orbit 14s linear infinite;
+  /* When an agent joins or leaves, the others glide to their new places. */
+  transition: transform 0.6s ease;
 }
 .graph-orbiter {
   position: absolute;
@@ -418,49 +435,79 @@ button.danger {
   cursor: pointer;
   display: grid;
   border-radius: 50%;
+  transition: left 0.5s;
+  animation: graph-orbit-in 0.4s ease-out;
 }
 .graph-orbiter:focus-visible {
   outline: 1.5px solid var(--ink);
   outline-offset: 2px;
 }
+/* Undo the arm's own angle, then the ring's turn, so every mark stays upright. */
 .graph-orbiter-upright {
   display: grid;
+  transform: rotate(calc(var(--turn) * -1turn));
+  transition: transform 0.6s ease;
+}
+.graph-orbiter-face {
+  display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: var(--plate);
+  height: var(--plate);
   border-radius: 50%;
   background: var(--paper);
-  box-shadow: var(--shadow);
-  transform: rotate(calc(var(--turn) * -1turn));
-  animation: graph-orbit-upright 14s linear infinite;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+  animation: graph-orbit-upright var(--orbit-period) linear infinite;
+  transition:
+    width 0.5s,
+    height 0.5s,
+    box-shadow 0.18s;
 }
-.graph-orbit.held .graph-orbit-arm,
-.graph-orbit.held .graph-orbiter-upright {
+.graph-orbiter:hover .graph-orbiter-face,
+.graph-orbiter:focus-visible .graph-orbiter-face {
+  box-shadow: var(--shadow);
+}
+.graph-orbit-more {
+  cursor: default;
+}
+.graph-orbit-more .graph-orbiter-face {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+/* Reading one agent stops the whole ring, so the spacing never drifts. */
+.graph-orbit.held .graph-orbit-spin,
+.graph-orbit.held .graph-orbiter-face {
   animation-play-state: paused;
 }
 .graph-doing {
   z-index: 9;
   width: 240px;
 }
-@keyframes graph-orbit {
+/* A node with agents around it moves its label below their track. */
+.graph-node.has-orbit {
+  gap: var(--orbit-gap);
+}
+@keyframes graph-orbit-in {
   from {
-    transform: rotate(calc(var(--turn) * 1turn));
+    opacity: 0;
   }
+}
+@keyframes graph-orbit-spin {
   to {
-    transform: rotate(calc((var(--turn) + 1) * 1turn));
+    transform: rotate(1turn);
   }
 }
 @keyframes graph-orbit-upright {
-  from {
-    transform: rotate(calc(var(--turn) * -1turn));
-  }
   to {
-    transform: rotate(calc((var(--turn) + 1) * -1turn));
+    transform: rotate(-1turn);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .graph-orbit-arm,
-  .graph-orbiter-upright {
+  .graph-orbit-spin,
+  .graph-orbiter-face,
+  .graph-orbit,
+  .graph-orbiter {
     animation: none;
   }
 }
