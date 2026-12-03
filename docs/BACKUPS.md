@@ -8,6 +8,8 @@ The copies sit on the same disk as the database. They protect against bad writes
 
 To check they are running, open `https://<your address>/healthz`: `backups.newest` is when the last copy was taken, `backups.ageHours` how long ago, and `backups.stale` is true when there is none or the newest is over 26 hours old.
 
+Uploaded files (pictures) are not in these copies: the database keeps only pointers to them. They sit in `files/` beside the database (on Railway, `/data/files` on the same volume) or in the object storage bucket when one is set (`docs/WEBAPP.md`, "Turning on object storage"), which needs its own backup. A restored copy shows the pictures that are still there.
+
 ## On Postgres
 
 With `DATABASE_URL` set, the same nightly copies are taken from Postgres: every row, read from one snapshot while the app keeps running, written as the same kind of SQLite file into `BACKUP_DIR`, or into `backups/` beside `WORKSTATION_DB` (the Docker image sets it to `/data/workstation.db`, so on Railway they land in `/data/backups/` on the volume). With neither set, Postgres gets no copies and `/healthz` says so. Settings, **Back up now**, **Download** and `/healthz` work the same as on SQLite.

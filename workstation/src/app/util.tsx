@@ -21,6 +21,7 @@ import type {
   Snapshot,
   User,
 } from '../../shared/types.ts';
+import { isFileBody } from '../../shared/files.ts';
 
 export function ago(iso: string) {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -99,7 +100,7 @@ export function excerpt(r: Resource, length = 160) {
       return 'Browser';
     }
   }
-  if (r.kind === 'asset' && r.body.startsWith('data:')) return r.source?.name ?? 'Picture';
+  if (r.kind === 'asset' && isFileBody(r.body)) return r.source?.name ?? 'Picture';
   return r.body
     .replace(/^#.*$/m, '')
     .replace(/[#*_`>|-]/g, ' ')

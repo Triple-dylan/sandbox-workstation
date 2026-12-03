@@ -15,17 +15,19 @@ Where the build stands against what a hosted, multi-team version needs. Updated 
 - **Meaning-based search.** With an OpenAI key, page passages are turned into vectors with `text-embedding-3-small` (search only; every answer is still written by gpt-6-luna), stored in the database and redone only when a page changes. Each question is matched by keyword and by meaning, and the two rankings are merged. A page is embedded in the background the first time an agent could search it, so a brand-new page is found by keyword only until then. Embedding tokens are not counted against allowances (they cost about a fiftieth of an answer).
 - **Spend safety nets.** One agent call is about 3-4k tokens. Daily limits default to 10M for the server, 3M per space and 1M per person (about 300 questions), and one person can ask agents at most 20 times a minute. They stop a runaway loop or a surprise bill; they are not meant to ration use. Background upkeep counts against its space. Over an allowance, or asking too fast, the agent says so and answers nothing. When OpenAI itself is busy (its per-minute limit for the key, or an error on its side), a call waits as long as OpenAI asks and tries again, for up to 45 seconds, then the agent says OpenAI is busy.
 - **Live window sharing** goes browser to browser; the server only relays set-up messages.
+- **Files out of the database.** A picture brought in or put on a canvas is stored as a file and the page keeps only a pointer (`/api/files/<id>.<ext>`, with a row in the `files` table). The app serves it only to someone who can read that page, the same check as the page itself. With the `S3_*` variables set the files go to an S3-compatible bucket (see "Turning on object storage"); unset, they go in a `files/` folder beside the SQLite file (`WORKSTATION_DB`, also on Postgres; on Railway that is the volume at `/data/files`), or in `FILES_DIR`. Pictures saved before this keep showing as they were; `npm run files:move` moves them out once. A page purged for good takes its files with it; a person's data download carries the pictures themselves.
+- **Upload size limit.** One upload holds at most 10 MB (`UPLOAD_LIMIT_MB`); larger is refused with a plain message (HTTP 413). Pictures are also scaled down in the browser before they are sent.
 
 ## Must be done before real teams use it
 
 1. **Email sign-in.** Invite and device links work without email. Signing in by email (for a lost device) needs an email service such as Resend; not built.
 2. **A hosted database.** The code is ready: with `DATABASE_URL` set to a Postgres URL the server keeps everything there (search vectors in pgvector), and CI runs every test on Postgres as well as SQLite. The live copy still runs on the SQLite file on the Railway volume at `/data` until the switch below is done; creating the Postgres database waits for Dylan's yes, since it costs money.
-3. **Files out of the database.** Pictures are stored inline as text. Move them to object storage and keep a pointer.
+3. **Files out of the database.** Done in code (see Ready now). The live copy keeps its files on the volume until a bucket is made; that waits for Dylan's yes, since it costs money.
 4. **Two people on one slide.** Sheets save per cell and documents merge edits as people type (Yjs, 2026-11-26). Slides are still last-save-wins.
 5. **Live updates at scale.** Each change tells every browser to refetch everything it can see. Send changes, not snapshots, and move to WebSockets.
 6. **Relay for window sharing.** Across office networks, direct browser-to-browser connections often fail; a TURN relay is needed.
 7. **Retrieval at scale.** Keyword ranking is still rebuilt in memory and vectors are compared by brute force, which is fine for thousands of passages; a large corpus wants a vector index (pgvector with Postgres). PDF import is not built.
-8. **Limits and abuse.** Upload size policy. (Agent spend limits per space and per person, and a per-person rate, are done.)
+8. **Limits and abuse.** Done: upload size limit, agent spend limits per space and per person, and a per-person rate.
 
 ## Suggested order
 
@@ -71,6 +73,8 @@ In the service, **Variables**, add:
 | `AGENT_SPACE_DAILY_TOKENS`, `AGENT_PERSON_DAILY_TOKENS`, `AGENT_REQUESTS_PER_MINUTE` | optional; defaults 3000000, 1000000 and 20 |
 | `DATABASE_URL` | optional; a `postgres://` URL puts the data in Postgres (see "Moving the data to Postgres"). Unset, it is the SQLite file at `WORKSTATION_DB` |
 | `BACKUP_KEEP`, `BACKUP_HOUR`, `BACKUP_DIR`, `BACKUPS` | optional; nightly copies of the database (see `docs/BACKUPS.md`). Defaults: keep 7, at 3:00 UTC, in `backups/` beside the database (on Postgres, beside `WORKSTATION_DB`, or in `BACKUP_DIR`; with neither, none are taken). `BACKUPS=off` turns them off |
+| `S3_BUCKET`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | optional; all four together put uploaded files in an S3-compatible bucket (see "Turning on object storage"). `S3_REGION` defaults to `auto`; `S3_PATH_STYLE=1` for a store that wants `<endpoint>/<bucket>` addresses (MinIO). Unset, files go in `files/` beside the database, or `FILES_DIR` |
+| `UPLOAD_LIMIT_MB` | optional; the most one upload may hold, default 10 |
 | `BACKUP_OWNERS` | optional; emails of the people who run this copy. Signed in with one of them, `https://<your address>/api/backup` downloads the newest backup. Unset, nobody can |
 
 Railway redeploys when variables change.
@@ -103,3 +107,20 @@ On the live copy: Railway's plain **PostgreSQL** (Postgres 18) offers `vector` (
 4. **Switch.** In the app service's **Variables**, add `DATABASE_URL=${{Postgres.DATABASE_URL}}`. Railway redeploys; the start-up log says `Data: Postgres at <host>/<database>`.
 5. **Check.** `https://<your address>/healthz` says `"ok":true`, `"storage":"postgres"` and `"backups":{"count":…}` once the first nightly copy is taken. Sign in and open a workspace, a page and a chat; run `verify.sh live`. Restores load a copy into an empty Postgres with `npm run db:copy` (`docs/BACKUPS.md`), not `npm run restore`.
 6. **Keep the volume until Dylan confirms.** Leave `sandbox-data` and `WORKSTATION_DB` as they are. Going back is removing `DATABASE_URL` (the SQLite file is untouched, though it misses anything written on Postgres meanwhile). Only after Dylan confirms the Postgres copy is right is the volume detached.
+
+### Turning on object storage
+
+Not done on the live copy: a Railway bucket costs money and waits for Dylan's yes. Until then the live copy keeps files on its volume at `/data/files`, which survives deploys. Nothing here deletes anything; going back is removing the four `S3_*` variables (files uploaded meanwhile then stay in the bucket, unseen).
+
+1. **Create the bucket.** In the Railway project, **New → Bucket** (Storage Buckets), in the same region as the app. Buckets are private; the app reads them with the bucket's keys and serves files itself, so nothing is made public.
+2. **Point the app at it.** In the app service's **Variables**, add references to the bucket's own variables (its **Variables** or **Credentials** tab lists them; the names below are what the app reads):
+   - `S3_BUCKET=${{<bucket>.BUCKET}}`
+   - `S3_ENDPOINT=${{<bucket>.ENDPOINT}}`
+   - `S3_ACCESS_KEY_ID=${{<bucket>.ACCESS_KEY_ID}}`
+   - `S3_SECRET_ACCESS_KEY=${{<bucket>.SECRET_ACCESS_KEY}}`
+   - `S3_REGION=${{<bucket>.REGION}}` (optional)
+   If the bucket's page says it uses path-style URLs, also add `S3_PATH_STYLE=1`. Railway redeploys. A half-set group (some `S3_*` but not all four) stops the server at start with a message naming what is missing.
+3. **Check.** `https://<your address>/healthz` says `"files":"s3"`. Open a page, drop in a picture, reload: it still shows.
+4. **Move the existing files.** In a shell on the app service (`railway ssh`), run `npm run files:move`. It moves pictures still kept inline in the database into the bucket and prints how many. It does not copy files already in `/data/files` (pictures uploaded between this change and the bucket); copy that folder into the bucket with any S3 tool, keeping the same paths (`<space id>/<file id>.<ext>`), before relying on the bucket alone.
+5. **Backups.** The nightly database backups do not include the bucket. Railway buckets keep their contents across deploys; turn on the bucket's own backup or versioning if one is offered.
+

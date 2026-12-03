@@ -1,4 +1,5 @@
 import { colIndex, colName, evaluate, sheetText, toNumber } from '../../shared/formula.ts';
+import { isFileBody } from '../../shared/files.ts';
 import { rangeTable, readSheet } from '../../shared/sheet.ts';
 import { readOp, writeOp } from '../../shared/sheetOps.ts';
 import { isPage } from '../../shared/types.ts';
@@ -181,8 +182,7 @@ export class AgentEngine {
   private async consolidateSource(resource: Resource, actorId: Id) {
     const space = await this.store.space(resource.spaceId);
     if (space?.kind !== 'personal' || space.ownerId !== actorId) return;
-    const raw =
-      !!resource.source || (resource.kind === 'asset' && !resource.body.startsWith('data:'));
+    const raw = !!resource.source || (resource.kind === 'asset' && !isFileBody(resource.body));
     if (!raw || resource.role || this.consolidated.has(resource.id)) return;
     this.consolidated.add(resource.id);
     const agent = await this.store.personalAgent(actorId);
@@ -425,7 +425,7 @@ export class AgentEngine {
         return target ? `${target.title}\n${await this.readable(target)}` : r.title;
       }
       if (r.kind === 'arrow' || r.kind === 'plan' || r.kind === 'image') return r.title;
-      if (r.kind === 'asset' && r.body.startsWith('data:')) return r.title;
+      if (r.kind === 'asset' && isFileBody(r.body)) return r.title;
       if (r.kind === 'sheet') return sheetText(JSON.parse(r.body).rows as string[][]);
       if (r.kind === 'browser') {
         const b = JSON.parse(r.body) as BrowserBody;

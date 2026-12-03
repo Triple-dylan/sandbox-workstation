@@ -253,7 +253,6 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 - The preview is one person at a time; live multi-person use needs the local server. The example teammates are not live.
 - Two people typing on the same slide at once: the last save wins. Documents merge as people type (2026-11-26); sheets save cell by cell.
 - The workspace summary page ("About …") is written by gpt-6-luna after changes when the server has an OpenAI key; the in-page build and the scripted stand-in use a fixed template instead.
-- Pictures are stored inline; fine locally, not for production.
 - Saved graph views and questions, and which pages you have looked at, live in the browser, not on the server.
 - No real accounts or hosting yet; `docs/WEBAPP.md` lists what a hosted version still needs. PDF import is not built. Text size changes the base size; some small labels stay fixed.
 - No Claude runtime on the local server yet (OpenAI only there).
@@ -264,3 +263,10 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 From `workstation/`: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build && npm run test:e2e`. Set `CHROMIUM_PATH` to run the browser test with an existing Chromium.
 
 In the running app: `.claude/skills/verify/scripts/verify.sh all [ref]` builds the ref in a throwaway worktree, signs in by name, writes a document, adds up a sheet and asks your agent in a real browser, then checks the live site read-only (health, storage, backups, home page). Evidence goes to `.verify-runs/` (git-ignored). A routine runs it on `main` every morning; see `.claude/skills/verify/SKILL.md`.
+
+## Added 2026-12-03 (files out of the database)
+
+- **Pictures are files, not text in the database.** A picture brought in or put on a canvas is stored in object storage (an S3-compatible bucket when `S3_*` is set) or a `files/` folder beside the database, and the page keeps a pointer. The app serves it at `/api/files/<id>.<ext>` only to someone who can read the page. Older inline pictures still show; `npm run files:move` moves them out. A pointer copied into another page gets its own copy of the file, so access always follows the page. Purged pages take their files with them; the data download inlines them.
+- **Upload size limit:** 10 MB per upload (`UPLOAD_LIMIT_MB`), refused with a plain message.
+- The in-page build keeps pictures inline (it has no server to fetch them from).
+

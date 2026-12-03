@@ -6,6 +6,7 @@ import { api } from '../../data/client.ts';
 import { readSheet, shownRows } from '../../../shared/sheet.ts';
 import { toNumber } from '../../../shared/formula.ts';
 import type { Resource } from '../../../shared/types.ts';
+import { isPictureBody } from '../../../shared/files.ts';
 
 const WIDTH_KEY = 'sw-graph-preview-width';
 const savedWidth = () => {
@@ -86,7 +87,7 @@ function Contents({ page }: { page: Resource }) {
       </ul>
     );
   }
-  if (page.kind === 'asset' && page.body.startsWith('data:image'))
+  if (page.kind === 'asset' && isPictureBody(page.body))
     return <img className="preview-image" src={page.body} alt={page.title} />;
   if (page.kind === 'browser') {
     try {

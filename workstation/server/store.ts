@@ -5,6 +5,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { keep, some } from './async.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
 import { passageVectors, type PassageVectors } from './sql/vectors.ts';
+import { dataUrlBytes, decodeDataUrl, UPLOAD_LIMIT_MB, type FileStore } from './files.ts';
+import { filePointer, isPictureBody, PICTURE_TYPES } from '../shared/files.ts';
 import {
   CANVAS_KINDS,
   AGENT_FORMS,
@@ -52,6 +54,10 @@ export class AccessError extends Error {
 export class InputError extends Error {
   status = 400;
 }
+/** An upload over the size limit (UPLOAD_LIMIT_MB). */
+export class TooLargeError extends InputError {
+  status = 413;
+}
 /** A change made from a copy that is out of date: someone saved the page since. */
 export class StaleError extends Error {
   status = 409;
@@ -65,6 +71,8 @@ const now = () => new Date().toISOString();
 const hash = (token: string) => createHash('sha256').update(token).digest('base64url');
 const later = (ms: number) => new Date(Date.now() + ms).toISOString();
 const id = () => randomUUID();
+const fileUrl = (file: { id: string; key: string }) =>
+  `/api/files/${file.id}.${file.key.split('.').pop()}`;
 const json = (value: unknown) => (value == null ? null : JSON.stringify(value));
 export const titleFrom = (body: string) =>
   body.trim().split('\n')[0].trim().slice(0, 60) || 'Untitled';
@@ -387,6 +395,11 @@ export type ChangeEvent =
   | { type: 'decided'; spaceId: Id }
   | { type: 'other' };
 
+type StoreOptions = { closed?: boolean; files?: FileStore | null; uploadLimit?: number };
+
+/** A file kept outside the database, waiting for its `files` row. */
+type StoredFile = { id: string; spaceId: Id; key: string; type: string; bytes: number };
+
 export class Store {
   version = 0;
   private listeners = new Set<(event: ChangeEvent) => void>();
@@ -396,14 +409,23 @@ export class Store {
   readonly vectors: PassageVectors;
   /** Invitation only: people outside your spaces are not visible and cannot be messaged. */
   closed = false;
-  private constructor(sql: Sql, options: { closed?: boolean }) {
+  /**
+   * Where uploaded files are kept (`server/files.ts`). Null keeps them inline in the page, as
+   * `data:` URLs: the in-page build, which has nowhere else to put them.
+   */
+  readonly files: FileStore | null;
+  /** The most one upload may hold, in bytes. */
+  readonly uploadLimit: number;
+  private constructor(sql: Sql, options: StoreOptions) {
     this.sql = sql;
     this.vectors = passageVectors(sql);
     this.closed = !!options.closed;
+    this.files = options.files ?? null;
+    this.uploadLimit = options.uploadLimit ?? UPLOAD_LIMIT_MB * 1024 * 1024;
   }
 
   /** A store on `sql`, its data brought up to date first. */
-  static async open(sql: Sql, options: { closed?: boolean } = {}) {
+  static async open(sql: Sql, options: StoreOptions = {}) {
     const store = new Store(sql, options);
     await store.migrate();
     return store;
@@ -1372,6 +1394,146 @@ export class Store {
     return { resourceId, rows };
   }
   /** A new page, saved in the transaction `tx`. */
+  // ---------- files ----------
+
+  /**
+   * What a picture's or asset's body becomes when it is saved. An inline picture (`data:` URL) is
+   * put in the file store and the body becomes its pointer (`/api/files/<id>.<ext>`); the file's
+   * row is added once the page's id is known (`addFileRow`). A pointer to a file of another page,
+   * which the actor can read, is copied, so each file belongs to one page and is read under its
+   * access. Without a file store the picture stays inline. Over the upload limit is refused.
+   */
+  private async takeFile(
+    actorId: Id,
+    spaceId: Id,
+    kind: Resource['kind'],
+    body: string,
+    resourceId?: Id,
+  ): Promise<{ body: string; file?: StoredFile }> {
+    if (kind !== 'image' && kind !== 'asset') return { body };
+    if (kind === 'image' && !isPictureBody(body))
+      throw new InputError('That is not an image this board can show.');
+    if (body.startsWith('data:')) {
+      if (dataUrlBytes(body) > this.uploadLimit)
+        throw new TooLargeError(
+          `That file is larger than ${Math.round(this.uploadLimit / 1024 / 1024)} MB, the most one upload can hold.`,
+        );
+      const decoded = this.files ? decodeDataUrl(body) : null;
+      if (!decoded) return { body };
+      const file = await this.storeBytes(spaceId, decoded.type, decoded.bytes);
+      return { body: fileUrl(file), file };
+    }
+    const pointer = filePointer(body);
+    if (!pointer) return { body };
+    const row = await this.sql.get('select * from files where id = ?', pointer.id);
+    if (!row) throw new InputError('That file is not available.');
+    if (resourceId && row.resource_id === resourceId) return { body };
+    const owner = await this.resource(String(row.resource_id));
+    if (!owner || !(await this.canReadResource(actorId, owner)))
+      throw new AccessError('That file is not available.');
+    const bytes = this.files && (await this.files.get(String(row.key)));
+    if (!bytes) throw new InputError('That file is not available.');
+    const file = await this.storeBytes(spaceId, String(row.type), bytes);
+    return { body: fileUrl(file), file };
+  }
+  private async storeBytes(spaceId: Id, type: string, bytes: Uint8Array): Promise<StoredFile> {
+    const fileId = randomBytes(16).toString('base64url');
+    const key = `${spaceId}/${fileId}.${PICTURE_TYPES[type] ?? 'bin'}`;
+    await this.files!.put(key, bytes, type);
+    return { id: fileId, spaceId, key, type, bytes: bytes.byteLength };
+  }
+  private async addFileRow(sql: Sql, actorId: Id, file: StoredFile, resourceId: Id) {
+    await sql.run(
+      'insert into files (id, space_id, resource_id, key, type, bytes, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)',
+      file.id,
+      file.spaceId,
+      resourceId,
+      file.key,
+      file.type,
+      file.bytes,
+      actorId,
+      now(),
+    );
+  }
+  /**
+   * A stored file, for someone who can read the page it belongs to. `name` is the pointer's last
+   * part (`<id>.<ext>`). Null when there is no such file or they may not see it, so a file's
+   * existence is never revealed.
+   */
+  async readFile(actorId: Id, name: string): Promise<{ type: string; bytes: Uint8Array } | null> {
+    const pointer = filePointer(`/api/files/${name}`);
+    if (!pointer || !this.files) return null;
+    const row = await this.sql.get('select * from files where id = ?', pointer.id);
+    if (!row || !String(row.key).endsWith(`.${pointer.ext}`)) return null;
+    const resource = await this.resource(String(row.resource_id));
+    if (!resource || !(await this.canReadResource(actorId, resource))) return null;
+    const bytes = await this.files.get(String(row.key));
+    return bytes ? { type: String(row.type), bytes } : null;
+  }
+  /**
+   * Moves pictures still kept inline (`data:` URLs in pictures, assets and their history) into the
+   * file store, leaving pointers. Safe to repeat; one page at a time. Returns how many it moved.
+   */
+  async moveInlineFiles(log: (line: string) => void = () => {}) {
+    if (!this.files) throw new Error('There is no file store to move pictures into.');
+    let pages = 0;
+    let revisions = 0;
+    let bytes = 0;
+    const rows = await this.sql.all(
+      `select id, space_id, owner_id, body from resources where kind in ('image', 'asset') and body like 'data:%'`,
+    );
+    for (const row of rows) {
+      const decoded = decodeDataUrl(String(row.body));
+      if (!decoded) continue;
+      const file = await this.storeBytes(String(row.space_id), decoded.type, decoded.bytes);
+      await this.sql.transaction(async (tx) => {
+        await this.addFileRow(tx, String(row.owner_id), file, String(row.id));
+        // Only if it has not changed meanwhile; otherwise the next run picks it up.
+        await tx.run(
+          'update resources set body = ? where id = ? and body = ?',
+          fileUrl(file),
+          row.id,
+          row.body,
+        );
+      });
+      pages++;
+      bytes += file.bytes;
+      log(`  ${row.id}: ${file.type}, ${file.bytes} bytes`);
+    }
+    const history = await this.sql.all(
+      `select v.id, v.resource_id, v.author_id, v.body, r.space_id from revisions v
+         join resources r on r.id = v.resource_id
+        where r.kind in ('image', 'asset') and v.body like 'data:%'`,
+    );
+    for (const row of history) {
+      const decoded = decodeDataUrl(String(row.body));
+      if (!decoded) continue;
+      const file = await this.storeBytes(String(row.space_id), decoded.type, decoded.bytes);
+      await this.sql.transaction(async (tx) => {
+        await this.addFileRow(tx, String(row.author_id), file, String(row.resource_id));
+        await tx.run('update revisions set body = ? where id = ?', fileUrl(file), row.id);
+      });
+      revisions++;
+      bytes += file.bytes;
+    }
+    if (pages) this.changed();
+    return { pages, revisions, bytes };
+  }
+  /**
+   * Removes stored files whose page is gone for good (purged or erased), and their rows.
+   * Returns how many it removed.
+   */
+  async sweepFiles() {
+    const gone = await this.sql.all(
+      'select id, key from files f where not exists (select 1 from resources r where r.id = f.resource_id)',
+    );
+    for (const row of gone) {
+      if (this.files) await this.files.delete(String(row.key));
+      await this.sql.run('delete from files where id = ?', row.id);
+    }
+    return gone.length;
+  }
+
   private async addResource(tx: Sql, actorId: Id, input: NewResource) {
     const { resourceId, rows } = this.resourceRows(actorId, input);
     for (const [query, ...args] of rows) await tx.run(query, ...args);
@@ -1411,10 +1573,10 @@ export class Store {
       )
         throw new InputError(wanted === 'folder' ? 'Unknown folder.' : 'Unknown canvas.');
     }
-    let body = String(input.body ?? '').slice(
-      0,
-      input.kind === 'image' || input.kind === 'asset' ? 900_000 : 200_000,
-    );
+    const upload = await this.takeFile(actorId, space.id, input.kind, String(input.body ?? ''));
+    let body = upload.body.startsWith('data:')
+      ? upload.body
+      : upload.body.slice(0, input.kind === 'image' || input.kind === 'asset' ? 900_000 : 200_000);
     let title = (input.title ?? '').trim().slice(0, 120);
     let visibility: Resource['visibility'] =
       space.kind === 'personal' ? 'private' : (input.visibility ?? 'space');
@@ -1435,8 +1597,6 @@ export class Store {
       })!;
       title = title || titleFrom(String(row.text));
     } else if (input.kind === 'image') {
-      if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(body))
-        throw new InputError('That is not an image this board can show.');
       title = title || 'Image';
     } else if (input.kind === 'plan') {
       const existing = (await this.resourcesIn(space.id)).find(
@@ -1517,6 +1677,7 @@ export class Store {
         parentId: input.parentId ?? null,
         placement: input.placement ?? null,
       });
+      if (upload.file) await this.addFileRow(tx, actorId, upload.file, resourceId);
       if (input.source?.name) {
         const source = {
           name: String(input.source.name).slice(0, 160),
@@ -1568,6 +1729,23 @@ export class Store {
     patch: ResourcePatch,
     options: { ifUpdatedAt?: string } = {},
   ) {
+    if (patch.body !== undefined) {
+      // A new picture is stored before the page changes to point at it.
+      const current = await this.resource(resourceId);
+      if (current && (current.kind === 'image' || current.kind === 'asset')) {
+        if (!(await this.canReadResource(actorId, current)))
+          throw new AccessError('Not available.');
+        const upload = await this.takeFile(
+          actorId,
+          current.spaceId,
+          current.kind,
+          patch.body,
+          resourceId,
+        );
+        if (upload.file) await this.addFileRow(this.sql, actorId, upload.file, resourceId);
+        patch = { ...patch, body: upload.body };
+      }
+    }
     return this.writeResource(actorId, resourceId, (resource) => {
       if (options.ifUpdatedAt && resource.updatedAt !== options.ifUpdatedAt)
         throw new StaleError('This page changed since that copy was read. Read it again.');
@@ -1615,10 +1793,13 @@ export class Store {
       }
       const body =
         patch.body !== undefined
-          ? patch.body.slice(
-              0,
-              resource.kind === 'image' || resource.kind === 'asset' ? 900_000 : 200_000,
-            )
+          ? (resource.kind === 'image' || resource.kind === 'asset') &&
+            patch.body.startsWith('data:')
+            ? patch.body
+            : patch.body.slice(
+                0,
+                resource.kind === 'image' || resource.kind === 'asset' ? 900_000 : 200_000,
+              )
           : resource.body;
       // A note keeps following its first line until someone gives it a title of its own.
       const followsBody = resource.kind === 'note' && resource.title === titleFrom(resource.body);
