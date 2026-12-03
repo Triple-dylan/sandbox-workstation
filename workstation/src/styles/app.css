@@ -7782,6 +7782,8 @@ select:focus-visible {
   .library-item-tools {
     opacity: 1;
   }
+}
+
 /* Connections: a row per connection with what it does, and how to turn on one that is off. */
 .connections {
   display: flex;
