@@ -200,12 +200,20 @@ export type Resource = {
   ownerId: Id;
   /** Where a canvas piece sits on its canvas. The arrangement is shared by everyone on the canvas. */
   placement: Placement | null;
-  /** Where it came from, when it was brought in from somewhere else. */
-  source?: { name: string; type: string; at: string };
+  /**
+   * Where it came from, when it was brought in from somewhere else. A saved link keeps the
+   * address it was read from.
+   */
+  source?: { name: string; type: string; at: string; url?: string };
   /** Put away: out of the list and the live graph, kept in the archive. */
   archived?: boolean;
   /** Pinned to the top of the list; agents read it as standing background. */
   pinned?: boolean;
+  /**
+   * In the space's library: kept as context and reference (a file, a saved link, a note, or any
+   * page someone added). Agents search it like every page they can read.
+   */
+  library?: boolean;
   /** People and agents given access to a private page, beyond its owner. */
   grants?: Id[];
   /** Orientation doc maintained by the project agent. */

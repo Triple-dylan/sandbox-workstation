@@ -214,9 +214,11 @@ type ResourcePatch = {
   name?: string | null;
   /** All of the page's fields, replacing the ones it had; null or [] takes them away. */
   fields?: [string, string][] | null;
+  /** In the space's library: kept as context and reference. */
+  library?: boolean;
 };
 
-type Meta = { name?: string; fields?: [string, string][] };
+type Meta = { name?: string; fields?: [string, string][]; library?: true };
 /** A page's link name and fields, checked: no more than a page can sensibly show. */
 export function cleanMeta(name: unknown, fields: unknown): Meta {
   const meta: Meta = {};
@@ -1390,7 +1392,9 @@ export class Store {
       parentId?: Id | null;
       placement?: Placement | null;
       style?: string | null;
-      source?: { name: string; type: string } | null;
+      source?: { name: string; type: string; url?: string } | null;
+      /** Put straight into the space's library (pages only). */
+      library?: boolean;
     },
   ) {
     const space = await this.requireMember(actorId, input.spaceId);
@@ -1523,12 +1527,19 @@ export class Store {
         const source = {
           name: String(input.source.name).slice(0, 160),
           type: String(input.source.type ?? 'file').slice(0, 40),
+          ...(input.source.url ? { url: String(input.source.url).slice(0, 2000) } : {}),
           at: now(),
         };
         await tx.run('update resources set source = ? where id = ?', json(source), resourceId);
       }
       const style = styleFor(input.kind, input.style);
       if (style) await tx.run('update resources set style = ? where id = ?', style, resourceId);
+      if (input.library && isPage(input.kind))
+        await tx.run(
+          'update resources set meta = ? where id = ?',
+          json({ library: true }),
+          resourceId,
+        );
       return resourceId;
     });
     const resource = (await this.resource(resourceId))!;
@@ -1661,14 +1672,19 @@ export class Store {
           patch.pinned ? 1 : 0,
           resourceId,
         );
-      if ((patch.name !== undefined || patch.fields !== undefined) && isPage(resource.kind)) {
-        const meta = cleanMeta(
+      if (
+        (patch.name !== undefined || patch.fields !== undefined || patch.library !== undefined) &&
+        isPage(resource.kind)
+      ) {
+        const meta: Meta = cleanMeta(
           patch.name !== undefined ? patch.name : resource.name,
           patch.fields !== undefined ? patch.fields : resource.fields,
         );
+        // The library flag is kept beside the name and fields; only pages people made go in it.
+        if ((patch.library ?? resource.library) && !resource.role) meta.library = true;
         await tx.run(
           'update resources set meta = ? where id = ?',
-          meta.name || meta.fields ? json(meta) : null,
+          meta.name || meta.fields || meta.library ? json(meta) : null,
           resourceId,
         );
       }
