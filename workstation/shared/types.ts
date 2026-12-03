@@ -348,6 +348,8 @@ export type Message = {
   replies: string[];
   /** What an agent's answer read: the pages and conversations it was given. */
   read: string[];
+  /** Services added to the workspace whose tools an agent's answer used, by name. */
+  used: string[];
   reactions: { emoji: string; userIds: Id[] }[];
   createdAt: string;
 };

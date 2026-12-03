@@ -12,7 +12,13 @@ export const FALLBACK_RUNTIME = 'nous';
 const NOUS_BASE_URL = 'https://inference-api.nousresearch.com/v1';
 
 import { readResult, taskPrompt } from './prompt.ts';
-import { BudgetExceeded, type AgentResult, type AgentRuntime, type AgentTask } from './runtime.ts';
+import {
+  BudgetExceeded,
+  type AgentResult,
+  type AgentRuntime,
+  type AgentTask,
+  type ToolBox,
+} from './runtime.ts';
 import { plainDetail, ProviderBusy, sendWithRetry, type Sleep } from './retry.ts';
 
 type Options = {
@@ -94,6 +100,7 @@ export function createOpenAIRuntime(options: Options): AgentRuntime {
     fetch: options.fetch ?? fetch,
     sleep: options.sleep,
     retry: true,
+    toolsWithoutReasoning: true,
   });
   const fallback = options.fallback
     ? provider({
@@ -111,16 +118,16 @@ export function createOpenAIRuntime(options: Options): AgentRuntime {
     label: 'OpenAI',
     model: AGENT_MODEL,
     ...(fallback ? { fallback: FALLBACK_LABEL } : {}),
-    async run(task: AgentTask): Promise<AgentResult> {
+    async run(task: AgentTask, tools?: ToolBox | null): Promise<AgentResult> {
       if ((await options.usageToday()) >= options.dailyTokenLimit)
         throw new BudgetExceeded(`Daily token budget of ${options.dailyTokenLimit} reached.`);
       let answer: Answer;
       try {
-        answer = await openai(task);
+        answer = await openai(task, tools);
       } catch (error) {
         if (!fallback || !(error instanceof Unavailable)) throw error;
         try {
-          answer = await fallback(task);
+          answer = await fallback(task, tools);
         } catch (second) {
           throw new Error(
             `${error.message} The ${FALLBACK_LABEL} fallback could not answer either: ${second instanceof Error ? second.message : 'unknown error'}`,
@@ -137,6 +144,8 @@ export function createOpenAIRuntime(options: Options): AgentRuntime {
 }
 
 type Answer = { result: AgentResult; dollars: number };
+/** Rounds of tool calls in one answer before the model must answer with what it has. */
+const MAX_TOOL_ROUNDS = 4;
 
 /** One OpenAI-compatible chat endpoint that answers a task in the strict answer shape. */
 function provider(p: {
@@ -147,6 +156,11 @@ function provider(p: {
   fetch: typeof fetch;
   sleep?: Sleep;
   retry: boolean;
+  /**
+   * gpt-6-luna takes function tools on this endpoint only with reasoning off, so rounds that offer
+   * tools turn it off, and the answer itself is always written in a round without them.
+   */
+  toolsWithoutReasoning?: boolean;
 }) {
   // If the model ever refuses the strict schema, fall back to plain JSON mode for this server's life.
   let strict = true;
@@ -154,8 +168,11 @@ function provider(p: {
     strict
       ? { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: answerSchema } }
       : { type: 'json_object' };
-  return async (task: AgentTask): Promise<Answer> => {
-    const once = () =>
+  return async (task: AgentTask, toolbox?: ToolBox | null): Promise<Answer> => {
+    const offered = toolbox?.tools.length ? toolbox : null;
+    // The whole prompt in one message, steady parts first, so the provider's prefix cache applies.
+    const messages: any[] = [{ role: 'user', content: taskPrompt(task) }];
+    const once = (withTools: boolean) => () =>
       p.fetch(`${p.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${p.apiKey}` },
@@ -163,46 +180,87 @@ function provider(p: {
           model: p.model,
           response_format: format(),
           max_completion_tokens: 900,
-          messages: [
-            // The whole prompt in one message, steady parts first, so the provider's prefix cache applies.
-            { role: 'user', content: taskPrompt(task) },
-          ],
+          messages,
+          ...(offered && withTools
+            ? {
+                ...(p.toolsWithoutReasoning ? { reasoning_effort: 'none' } : {}),
+                tools: offered.tools.map((t) => ({
+                  type: 'function',
+                  function: { name: t.name, description: t.description, parameters: t.parameters },
+                })),
+              }
+            : {}),
         }),
         signal: AbortSignal.timeout(45_000),
       });
-    const send = async () => {
+    const send = async (withTools: boolean) => {
       try {
-        return await (p.retry ? sendWithRetry(once, p.sleep) : once());
+        return await (p.retry ? sendWithRetry(once(withTools), p.sleep) : once(withTools)());
       } catch (error) {
         if (error instanceof ProviderBusy) throw new Unavailable(error.message);
         // Never reached it: no connection, or no answer in time.
         throw new Unavailable(`${p.name} could not be reached.`);
       }
     };
-    let response = await send();
-    if (response.status === 400 && strict) {
-      const text = await response.clone().text();
-      if (/response_format|json_schema/i.test(text)) {
-        strict = false;
-        response = await send();
+    const ask = async (withTools: boolean) => {
+      let response = await send(withTools);
+      if (response.status === 400 && strict) {
+        const text = await response.clone().text();
+        if (/response_format|json_schema/i.test(text)) {
+          strict = false;
+          response = await send(withTools);
+        }
+      }
+      if (!response.ok) {
+        // Never include request headers or the key; status and a short API message only.
+        let detail = '';
+        try {
+          const body = (await response.json()) as any;
+          detail = plainDetail(String(body?.error?.message ?? body?.message ?? ''));
+        } catch {}
+        const message = `${p.name} request failed (${response.status})${detail ? `: ${detail}` : ''}`;
+        throw response.status === 429 || response.status >= 500
+          ? new Unavailable(message)
+          : new Error(message);
+      }
+      return (await response.json()) as any;
+    };
+    let tokens = 0;
+    let dollars = 0;
+    const used = new Set<string>();
+    let data: any;
+    // Up to four rounds of tool calls, then an answer in a round without tools, so it always ends.
+    for (let round = 0; ; round++) {
+      const offering = !!offered && round < MAX_TOOL_ROUNDS;
+      data = await ask(offering);
+      // Tokens served from the provider's cache are billed at a fraction; count them as such.
+      const cached = Number(data?.usage?.prompt_tokens_details?.cached_tokens ?? 0);
+      tokens += Math.max(0, Number(data?.usage?.total_tokens ?? 0) - Math.round(cached * 0.5));
+      // Nous reports what each call cost; OpenAI does not.
+      dollars += Math.max(0, Number(data?.usage?.cost ?? 0)) || 0;
+      if (!offering || !offered) break;
+      const message = data?.choices?.[0]?.message;
+      const calls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
+      if (!calls.length) {
+        // No tools wanted. An answer written with reasoning off is written again without them.
+        if (p.toolsWithoutReasoning) round = MAX_TOOL_ROUNDS - 1;
+        else break;
+        continue;
+      }
+      messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: calls });
+      for (const call of calls) {
+        let args: Record<string, unknown> = {};
+        try {
+          args = JSON.parse(call.function?.arguments || '{}');
+        } catch {}
+        const spec = offered.tools.find((t) => t.name === call.function?.name);
+        if (spec) used.add(spec.server);
+        const content = spec
+          ? await offered.call(spec.name, args)
+          : 'There is no tool by that name.';
+        messages.push({ role: 'tool', tool_call_id: call.id, content });
       }
     }
-    if (!response.ok) {
-      // Never include request headers or the key; status and a short API message only.
-      let detail = '';
-      try {
-        const body = (await response.json()) as any;
-        detail = plainDetail(String(body?.error?.message ?? body?.message ?? ''));
-      } catch {}
-      const message = `${p.name} request failed (${response.status})${detail ? `: ${detail}` : ''}`;
-      throw response.status === 429 || response.status >= 500
-        ? new Unavailable(message)
-        : new Error(message);
-    }
-    const data = (await response.json()) as any;
-    // Tokens served from the provider's cache are billed at a fraction; count them as such.
-    const cached = Number(data?.usage?.prompt_tokens_details?.cached_tokens ?? 0);
-    const tokens = Math.max(0, Number(data?.usage?.total_tokens ?? 0) - Math.round(cached * 0.5));
     let parsed: any = {};
     let malformed = false;
     try {
@@ -214,9 +272,13 @@ function provider(p: {
       malformed = true;
     }
     return {
-      result: { ...readResult(parsed), tokens, ...(malformed ? { malformed } : {}) },
-      // Nous reports what each call cost; OpenAI does not.
-      dollars: Math.max(0, Number(data?.usage?.cost ?? 0)) || 0,
+      result: {
+        ...readResult(parsed),
+        tokens,
+        ...(used.size ? { used: [...used] } : {}),
+        ...(malformed ? { malformed } : {}),
+      },
+      dollars,
     };
   };
 }

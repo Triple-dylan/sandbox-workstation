@@ -141,6 +141,7 @@ type MessageFields = {
   asked?: unknown;
   replies?: string[] | null;
   read?: string[] | null;
+  used?: string[] | null;
 };
 /** The insert for a new message, as a query and its values. */
 const messageRow = (
@@ -151,8 +152,8 @@ const messageRow = (
   f: MessageFields = {},
 ): [string, ...Value[]] => [
   `insert into messages (id, conversation_id, author_id, text, anchor, addressed_to, reply_to, job_id,
-   approval_id, runtime, created_at, delegated, embed, sources, context, shared_from, asked, replies, read)
-   values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+   approval_id, runtime, created_at, delegated, embed, sources, context, shared_from, asked, replies, read, used)
+   values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   messageId,
   conversationId,
   authorId,
@@ -172,6 +173,7 @@ const messageRow = (
   json(f.asked ?? null),
   json(f.replies ?? null),
   json(f.read ?? null),
+  json(f.used ?? null),
 ];
 /** Marks a conversation read for someone, as of now. */
 /** The page a person's agent keeps about them in their private space. */
@@ -292,6 +294,7 @@ const toMessage = (r: Row): Message => ({
   asked: parse<Message['asked']>(r.asked),
   replies: parse<string[]>(r.replies) ?? [],
   read: parse<string[]>(r.read) ?? [],
+  used: parse<string[]>(r.used) ?? [],
   reactions: [],
   createdAt: r.created_at,
 });
@@ -2377,6 +2380,8 @@ export class Store {
       /** Answers to tap, and what the answer read. */
       replies?: string[];
       read?: string[];
+      /** Services whose tools the answer used. */
+      used?: string[];
     } = {},
   ) {
     const conversation = await this.conversation(request.conversationId);
@@ -2499,6 +2504,7 @@ export class Store {
           asked: extra.asked ?? null,
           replies: extra.replies?.length ? extra.replies : null,
           read: extra.read?.length ? extra.read : null,
+          used: extra.used?.length ? extra.used : null,
         }),
       );
       if (actor.kind === 'human') await tx.run(READ, actorId, conversation.id, now());

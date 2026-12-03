@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { AccessError, InputError, type Store } from '../store.ts';
 import { catalogEntry, type McpAuth } from '../../shared/mcpCatalog.ts';
 import type { Id, McpRegistryHit, McpServerInfo } from '../../shared/types.ts';
+import type { ToolBox, ToolSpec } from '../agents/runtime.ts';
 import {
   authorizeUrl,
   discover,
@@ -37,6 +38,11 @@ type Pending = {
   redirect: string;
   at: number;
 };
+
+/** Most tools one answer is offered, across every server in the workspace. */
+const MAX_TOOLS = 64;
+/** What a tool says back is cut to this many characters before the model reads it. */
+const MAX_RESULT = 8000;
 
 const hostName = (url: string) => new URL(url).hostname.replace(/^(www|mcp|api)\./, '');
 
@@ -371,6 +377,89 @@ export class McpServers {
   async checkAll() {
     const rows = await this.store.sql.all('select id from mcp_servers');
     for (const r of rows) await this.check(null, String(r.id)).catch(() => undefined);
+  }
+
+  /**
+   * The tools a workspace's agents may call while they answer: from servers that are working, and
+   * only those their server marks as changing nothing. Each runs as whoever added the server.
+   */
+  async toolbox(spaceId: Id): Promise<ToolBox | null> {
+    const rows = await this.store.sql.all(
+      `select * from mcp_servers where space_id = ? and status = 'ready' order by added_at`,
+      spaceId,
+    );
+    const specs: ToolSpec[] = [];
+    const where = new Map<string, { id: string; tool: string }>();
+    for (const r of rows) {
+      const slug =
+        String(r.name)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '')
+          .slice(0, 20) || 'server';
+      for (const t of (JSON.parse(String(r.tools ?? '[]')) as McpTool[]).filter(
+        (t) => t.readOnly,
+      )) {
+        if (specs.length >= MAX_TOOLS) break;
+        let name = `${slug}__${t.name}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+        while (where.has(name)) name = `${name.slice(0, 60)}_${where.size}`;
+        where.set(name, { id: String(r.id), tool: t.name });
+        const { $schema: _drop, ...schema } = (
+          t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : {}
+        ) as Record<string, unknown>;
+        specs.push({
+          name,
+          server: String(r.name),
+          description: `${String(r.name)}: ${t.title ?? t.name}. ${t.description ?? ''}`.slice(
+            0,
+            1000,
+          ),
+          parameters: { type: 'object', properties: {}, ...schema },
+        });
+      }
+    }
+    if (!specs.length) return null;
+    const sessions = new Map<string, McpSession>();
+    return {
+      tools: specs,
+      call: async (name, args) => {
+        const target = where.get(name);
+        if (!target) return 'There is no tool by that name.';
+        try {
+          const r = await this.row(target.id);
+          if (!r) return 'That service was removed from the workspace.';
+          let session = sessions.get(target.id);
+          if (!session) {
+            session = new McpSession(this.net, String(r.url), await this.token(r));
+            sessions.set(target.id, session);
+          }
+          const out = await session.callTool(target.tool, args);
+          const text = (Array.isArray(out.content) ? out.content : [])
+            .map((c: Record<string, unknown>) =>
+              c.type === 'text'
+                ? String(c.text)
+                : c.type === 'resource'
+                  ? JSON.stringify(c.resource)
+                  : `[${String(c.type)}]`,
+            )
+            .join('\n')
+            .trim();
+          const said =
+            text ||
+            (out.structuredContent
+              ? JSON.stringify(out.structuredContent)
+              : 'It returned nothing.');
+          const cut = said.length > MAX_RESULT ? `${said.slice(0, MAX_RESULT)}\n[cut short]` : said;
+          return out.isError ? `The tool reported a problem: ${cut}` : cut;
+        } catch (error) {
+          if (error instanceof NeedsSignIn) {
+            await this.check(null, target.id).catch(() => undefined);
+            return 'That service needs signing in again; say so.';
+          }
+          return `It did not work: ${plain(error).message}`;
+        }
+      },
+    };
   }
 
   /**
