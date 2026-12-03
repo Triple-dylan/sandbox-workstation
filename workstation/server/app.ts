@@ -338,10 +338,12 @@ export async function createApp(options: AppOptions) {
       let user = await store.googleUser(account.subject);
       // Anyone with a verified Google account may sign up; what they can reach is still only
       // their own space and the workspaces they start or are invited to.
+      const created = !user;
       if (!user) user = await store.createGoogleUser(account.subject, account.name, account.email);
       if (invite) await store.acceptInvite(user.id, invite);
       const token = await store.createSession(user.id);
-      return send(res, 200, { ok: true }, { 'set-cookie': cookieFor(req, token) });
+      // `created` tells the app to welcome a new account rather than greet someone coming back.
+      return send(res, 200, { ok: true, created }, { 'set-cookie': cookieFor(req, token) });
     }
     if (segments0(path) === 'invite' && method === 'GET') {
       slowDown(req);
@@ -360,6 +362,7 @@ export async function createApp(options: AppOptions) {
       const input = await body(req);
       slowDown(req);
       let user: User | null = null;
+      let created = false;
       if (typeof input.signin === 'string') user = await store.useSignInLink(input.signin);
       else if (googleClientId) throw new AccessError('Sign in with Google.');
       else if (mode === 'invite') {
@@ -371,6 +374,7 @@ export async function createApp(options: AppOptions) {
             accessCode ? 'That setup code is not right.' : 'You need an invite link to join.',
           );
         user = await store.createHuman(String(input.name ?? ''));
+        created = true;
         if (invite) await store.acceptInvite(user.id, invite);
       } else {
         if (accessCode && String(input.code ?? '').trim() !== accessCode)
@@ -381,6 +385,7 @@ export async function createApp(options: AppOptions) {
         const returning = accessCode
           ? (await store.profiles()).find((p) => p.name.toLowerCase() === named)
           : undefined;
+        created = !input.userId && !returning;
         user = input.userId
           ? await store.user(String(input.userId))
           : (returning ?? (await store.createHuman(String(input.name ?? ''))));
@@ -389,7 +394,7 @@ export async function createApp(options: AppOptions) {
       }
       if (!user || user.kind !== 'human') throw new InputError('Unknown person.');
       const token = await store.createSession(user.id);
-      return send(res, 200, { ok: true }, { 'set-cookie': cookieFor(req, token) });
+      return send(res, 200, { ok: true, created }, { 'set-cookie': cookieFor(req, token) });
     }
     const me: User | null = await store.userForToken(cookie(req));
     if (!me) return send(res, 401, { error: 'Sign in first.' });
