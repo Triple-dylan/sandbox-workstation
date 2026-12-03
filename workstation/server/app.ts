@@ -48,6 +48,8 @@ import { readRange, readSheet } from '../shared/sheet.ts';
 import type { Id, Presence, User } from '../shared/types.ts';
 
 const COOKIE = 'sw_session';
+/** How often a person's stay in one space is noted again (see `/api/presence`). */
+const VISIT_EVERY_MS = 5 * 60 * 1000;
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -202,6 +204,7 @@ export async function createApp(options: AppOptions) {
   const cookieFor = (req: IncomingMessage, token: string) =>
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const presence = new Map<Id, Presence>();
+  const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
   let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
   const broadcast = () => {
@@ -551,6 +554,15 @@ export async function createApp(options: AppOptions) {
     const askResult = await seatAsksApi(asks, me, method, segments, input);
     if (askResult !== undefined) return send(res, 200, askResult);
     if (path === '/api/presence' && method === 'POST') {
+      const spaceId = str('spaceId');
+      // Remember where each person is, for their next sign-in anywhere: when they move to another
+      // space, and every few minutes while they stay, not on every presence beat.
+      const last = visits.get(me.id);
+      if (spaceId && (last?.spaceId !== spaceId || Date.now() - last.at > VISIT_EVERY_MS)) {
+        visits.set(me.id, { spaceId, at: Date.now() });
+        if (visits.size > 5000) visits.clear();
+        await store.markVisited(me.id, spaceId);
+      }
       setPresence(me.id, {
         spaceId: str('spaceId') || null,
         resourceId: str('resourceId') || null,

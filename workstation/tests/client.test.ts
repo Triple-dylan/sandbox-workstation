@@ -4,6 +4,7 @@ import { openDb } from '../server/db.ts';
 import { Store } from '../server/store.ts';
 import { sqliteSql } from '../server/sql/sqlite.ts';
 import { graphOf, noFilter, relationsOf } from '../src/features/graph/tree.ts';
+import { linkResolver, wikiLinks } from '../shared/links.ts';
 import { colName, evaluate, toNumber } from '../shared/formula.ts';
 import { scopeOf } from '../src/app/scope.ts';
 import { proposalText } from '../src/features/agents/proposal.ts';
@@ -114,6 +115,41 @@ test('graph: folders and pages only, filters narrow it, private pages show only 
   assert.ok(mine.nodes.every((n) => n.kind === 'root' || n.label === 'Budget sheet'));
   const future = new Date(Date.now() + 60_000).toISOString();
   assert.equal(graphOf(s, space, { ...noFilter, recent: true }, future).nodes.length, 1);
+});
+
+test('[[links]] point at pages by link name, alias or title, and draw graph lines', async () => {
+  const text = 'See [[mimir]], [[my-quant|My Quant]] and \\[\\[people/lucas#Work\\]\\].';
+  assert.deepEqual(
+    wikiLinks(text).map((l) => [l.target, l.text, text.slice(l.shownFrom, l.shownTo)]),
+    [
+      ['mimir', 'mimir', 'mimir'],
+      ['my-quant', 'My Quant', 'My Quant'],
+      ['people/lucas', 'people/lucas', 'people/lucas#Work'],
+    ],
+  );
+  const { store, dylan, project, snapshot } = await world();
+  const doc = (title: string, body = 'x') =>
+    store.createResource(dylan.id, { spaceId: project.id, kind: 'doc', title, body });
+  const lucas = await doc('Lucas Dahl');
+  await store.updateResource(dylan.id, lucas.id, { name: 'lucas' });
+  const quant = await doc('Quant desk');
+  await store.updateResource(dylan.id, quant.id, { fields: [['aliases', '[my-quant, MQ]']] });
+  const index = await doc(
+    'Index',
+    'Read [[people/lucas]] and [[My-Quant|the desk]] and [[nobody]].',
+  );
+  const resolve = linkResolver((await snapshot(dylan.id)).resources);
+  assert.equal(resolve('Lucas')?.id, lucas.id, 'by link name, any case');
+  assert.equal(resolve('mq')?.id, quant.id, 'by alias');
+  assert.equal(resolve('quant-desk')?.id, quant.id, 'by title written as a file name');
+  assert.equal(resolve('nobody'), undefined);
+  const s = await snapshot(dylan.id);
+  const relations = relationsOf(
+    s,
+    s.spaces.find((x) => x.id === project.id)!,
+  );
+  assert.ok(relations.some((r) => r.source === index.id && r.target === lucas.id));
+  assert.ok(relations.some((r) => r.source === index.id && r.target === quant.id));
 });
 
 test('the agent bar names what it will look at, from what is on screen', async () => {
@@ -269,4 +305,35 @@ test('working agents orbit the page they are on, chats orbit the centre, one orb
   // In the everything view an agent in a chat circles its space.
   const all = orbitersOf([act('elsewhere', null, 'working', 's2')], [], has, 'root', null);
   assert.deepEqual([...all.keys()], ['s2']);
+});
+
+test("connections: GitHub's new-app form comes filled in with this site's callback and read-only access", async () => {
+  const { githubAppForm } = await import('../src/features/connectors/connect.ts');
+  const link = new URL(githubAppForm('https://sandbox.example'));
+  assert.equal(`${link.origin}${link.pathname}`, 'https://github.com/settings/apps/new');
+  const q = link.searchParams;
+  assert.equal(q.get('callback_urls[]'), 'https://sandbox.example/api/github/callback');
+  assert.equal(q.get('request_oauth_on_install'), 'true');
+  assert.equal(q.get('webhook_active'), 'false');
+  for (const p of ['issues', 'pull_requests', 'checks', 'metadata']) assert.equal(q.get(p), 'read');
+  assert.equal(q.get('contents'), null);
+});
+
+test('agents around a node fit the map: they never touch, a crowd folds into a count, labels clear the track', async () => {
+  const { ORBIT_MAX, orbitLayout } = await import('../src/features/graph/orbiters.ts');
+  const one = orbitLayout(1, 14, 1);
+  assert.equal(one.mark, 28, 'full size on a map that fits');
+  assert.ok(one.ring - one.plate / 2 > 14, 'the agent sits clear of the disc');
+  const small = orbitLayout(1, 6, 0.32);
+  assert.ok(small.mark < one.mark, 'smaller on a zoomed-out map');
+  for (const count of [2, 3, 4, 5, 6]) {
+    const o = orbitLayout(count, 8, 0.5);
+    const between = 2 * o.ring * Math.sin(Math.PI / o.slots);
+    assert.ok(between >= o.plate, `${count} agents do not overlap`);
+  }
+  const crowd = orbitLayout(9, 8, 1);
+  assert.equal(crowd.slots, ORBIT_MAX);
+  assert.equal(crowd.shown + crowd.more, 9);
+  assert.equal(crowd.more, 9 - (ORBIT_MAX - 1));
+  assert.ok(crowd.labelGap >= crowd.ring + crowd.plate / 2 - 8, 'the label sits below the track');
 });

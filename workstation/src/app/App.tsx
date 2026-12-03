@@ -13,7 +13,7 @@ import { applyTheme } from './theme.ts';
 import { scopeOf } from './util.tsx';
 import { DRAG, firstTarget } from './scope.ts';
 import { markSeen, markVisit } from './saved.ts';
-import { PasteText, Settings, Shortcuts } from './Dialogs.tsx';
+import { ConnectionsDialog, PasteText, Settings, Shortcuts } from './Dialogs.tsx';
 import { clearLink, linkToken } from './Join.tsx';
 import { bringIn } from '../features/import/bringIn.ts';
 import { linkedSays, takeAfterConnect } from '../features/connectors/connect.ts';
@@ -31,6 +31,7 @@ import {
 import type { Snapshot } from '../../shared/types.ts';
 import { StartOrJoin } from './Welcome.tsx';
 import { noteSignedInHere, takeSignedBackIn } from './returning.ts';
+import { landingSpace } from './landing.ts';
 
 const STORE = 'sw-view-v2';
 function remembered(): Partial<Ui> {
@@ -154,11 +155,8 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
   }, [railDocks, setUi]);
   const columns: 1 | 2 = width - (railDocks && ui.railOpen ? 384 : 56) >= 1080 ? 2 : 1;
 
-  // The space in view: the remembered one if it still exists, else the first shared space, else your own.
-  const space =
-    s.spaces.find((x) => x.id === ui.spaceId) ??
-    s.spaces.find((x) => x.kind === 'project') ??
-    s.spaces[0];
+  // The space in view: the one open here, else where you were last on any browser (see landingSpace).
+  const space = landingSpace(s, ui.spaceId);
   const myAgent = s.users.find(
     (u) => u.kind === 'agent' && u.role === 'personal' && u.ownerId === s.me.id && !u.retired,
   );
@@ -288,7 +286,11 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
     if (!done && !failed) return;
     history.replaceState(null, '', location.pathname);
     const after = takeAfterConnect(done ?? '');
-    if (failed || !done) return notify(`Not connected: ${failed}`);
+    // It did not work: say why, and open Connections where it can be tried again or turned on.
+    if (failed || !done) {
+      setUi({ dialog: 'connections' });
+      return notify(`That did not connect. ${failed || 'Try again.'}`);
+    }
     const show = (spaceId: string, pageId: string) =>
       setUi({ spaceId, panes: [{ type: 'page', id: pageId }], active: 0 });
     if (done === 'github') {
@@ -308,10 +310,10 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
         const page = s.resources.find((r) => r.id === after.pageId);
         if (page) show(page.spaceId, page.id);
         notify(`GitHub is added to ${where} again. Its pages follow GitHub from now on.`);
-      } else
-        notify(
-          `GitHub is added to ${where}. Paste an issue or pull request link under Pages, + → Linked.`,
-        );
+      } else {
+        setUi(spaceId ? { spaceId, creating: 'link' } : { creating: 'link' });
+        notify(`GitHub is added to ${where}. Paste an issue or pull request link to bring it in.`);
+      }
       return;
     }
     const name = done === 'google' ? 'Google Sheets' : 'Excel';
@@ -333,7 +335,10 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
       const page = s.resources.find((r) => r.id === after.pageId);
       if (page) show(page.spaceId, page.id);
       notify(`${name} is connected again. Its sheets sync from now on.`);
-    } else notify(`${name} is connected. Paste a link under Pages, + → Linked.`);
+    } else {
+      setUi({ creating: 'link' });
+      notify(`${name} is connected. Paste a link to link a sheet.`);
+    }
     // Once, on the way back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -517,6 +522,7 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
         { label: 'Open the graph', hint: 'Alt G', run: () => open({ type: 'graph' }) },
         { label: 'Ask your agent', hint: '⌘J', run: () => setUi({ railOpen: true }) },
         { label: 'Settings', hint: '⌘,', run: () => setUi({ dialog: 'settings' }) },
+        { label: 'Connections', run: () => setUi({ dialog: 'connections' }) },
         { label: 'Shortcuts', hint: '⌘/', run: () => setUi({ dialog: 'shortcuts' }) },
       ],
     };
@@ -710,6 +716,7 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
         <Rail docked={railDocks} />
         {picker && <Find picker={picker} close={() => setPicker(null)} />}
         {ui.dialog === 'settings' && <Settings />}
+        {ui.dialog === 'connections' && <ConnectionsDialog />}
         {ui.dialog === 'shortcuts' && <Shortcuts />}
         {ui.dialog === 'paste' && <PasteText />}
         <input

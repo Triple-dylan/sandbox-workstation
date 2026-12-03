@@ -54,6 +54,23 @@ export const shortcuts: [string, string][] = [
   ['Esc', 'Close whatever is open'],
 ];
 
+/**
+ * Connections in a place of their own, away from this browser's settings: they belong to your
+ * account and the workspace, not the browser.
+ */
+export function ConnectionsDialog() {
+  const { space } = useWorkspace();
+  return (
+    <Dialog title="Connections" wide>
+      <Connections />
+      <p className="dialog-note">
+        Sheets connect to your own Google or Microsoft account. GitHub and outside agents belong to{' '}
+        {space.name}.
+      </p>
+    </Dialog>
+  );
+}
+
 export function Shortcuts() {
   return (
     <Dialog title="Shortcuts">
@@ -171,7 +188,12 @@ export function Settings() {
       )}
       <DeviceLink />
       <Backups />
-      <Connections />
+      <div className="setting">
+        <span>Connections</span>
+        <button className="plain" onClick={() => setUi({ dialog: 'connections' })}>
+          Sheets, GitHub and outside agents
+        </button>
+      </div>
       <div className="setting">
         <span>Shortcuts</span>
         <button className="plain" onClick={() => setUi({ dialog: 'shortcuts' })}>

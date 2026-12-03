@@ -780,6 +780,18 @@ export class Store {
       await this.principal(userId, sql),
     ));
   }
+  /**
+   * Notes that this person is in this space now, so a sign-in on another browser lands them back
+   * here. Only their own membership row changes; nobody else is told.
+   */
+  async markVisited(userId: Id, spaceId: Id, at = now()) {
+    await this.sql.run(
+      'update members set visited_at = ? where space_id = ? and user_id = ?',
+      at,
+      spaceId,
+      userId,
+    );
+  }
   async canReadResource(userId: Id, resource: Resource, sql: Sql = this.sql): Promise<boolean> {
     const who = await this.principal(userId, sql);
     if (!(await this.isMember(userId, resource.spaceId, sql))) return false;
@@ -3361,7 +3373,7 @@ export class Store {
     const me = (await this.user(userId))!;
     const spaces: Space[] = [];
     for (const r of await this.sql.all(
-      'select s.* from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
+      'select s.*, m.visited_at from spaces s join members m on m.space_id = s.id where m.user_id = ? order by s.kind desc, s.created_at',
       userId,
     )) {
       const agent = r.kind === 'project' ? await this.projectAgent(r.id) : null;
@@ -3371,6 +3383,7 @@ export class Store {
         name: r.name,
         ownerId: r.owner_id,
         ...(agent ? { agentId: agent.id } : {}),
+        ...(r.visited_at ? { visitedAt: String(r.visited_at) } : {}),
       } as Space);
     }
     const spaceIds = new Set(spaces.map((s) => s.id));

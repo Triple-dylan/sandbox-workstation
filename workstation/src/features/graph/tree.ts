@@ -1,5 +1,6 @@
 import type { SimulationNodeDatum } from 'd3-force';
 import { isPage } from '../../../shared/types.ts';
+import { linkResolver, wikiLinks } from '../../../shared/links.ts';
 import type { Resource, Snapshot, Space } from '../../../shared/types.ts';
 import type { GraphFilter } from '../../app/saved.ts';
 
@@ -77,20 +78,34 @@ export function graphOf(
 }
 
 /**
- * How pages relate beyond the folder they sit in: one names another, or a canvas shows another as
- * a card. Drawn as quiet lines.
+ * How pages relate beyond the folder they sit in: one links to another with `[[name]]`, names it,
+ * or a canvas shows another as a card. Drawn as quiet lines; links written as links come first.
  */
 export function relationsOf(s: Snapshot, space: Space): GraphLink[] {
   const items = s.resources.filter((r) => r.spaceId === space.id);
   const pages = items.filter((r) => isPage(r.kind) && !r.role && !r.archived);
   const named = pages.filter((r) => r.title.length >= 5);
+  const resolve = linkResolver(pages);
+  const explicit: GraphLink[] = [];
   const links: GraphLink[] = [];
+  const seen = new Set<string>();
+  const add = (list: GraphLink[], source: string, target: string) => {
+    const key = `${source} ${target}`;
+    if (source === target || seen.has(key)) return;
+    seen.add(key);
+    list.push({ source, target });
+  };
+  for (const from of pages) {
+    if (from.kind === 'canvas') continue;
+    for (const link of wikiLinks(from.body)) {
+      const to = resolve(link.target);
+      if (to) add(explicit, from.id, to.id);
+    }
+  }
   for (const from of pages) {
     if (from.kind === 'canvas') continue;
     const text = from.body.toLowerCase();
-    for (const to of named)
-      if (to.id !== from.id && text.includes(to.title.toLowerCase()))
-        links.push({ source: from.id, target: to.id });
+    for (const to of named) if (text.includes(to.title.toLowerCase())) add(links, from.id, to.id);
   }
   for (const card of items)
     if (card.kind === 'embed' && card.parentId) {
@@ -101,7 +116,7 @@ export function relationsOf(s: Snapshot, space: Space): GraphLink[] {
         // A card with nothing to show draws no line.
       }
     }
-  return links.slice(0, 80);
+  return [...explicit.slice(0, 160), ...links.slice(0, 80)];
 }
 
 /** Every space you can see as one map: spaces as hubs, their folders and loose pages around them. */

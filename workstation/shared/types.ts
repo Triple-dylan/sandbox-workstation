@@ -91,6 +91,8 @@ export type Space = {
   ownerId: Id;
   /** A workspace's own agent: its front door, always there. A private space has none: yours does that job. */
   agentId?: Id;
+  /** When the person this snapshot is for was last in this space, on any browser. */
+  visitedAt?: string;
 };
 export type Member = { spaceId: Id; userId: Id; role: 'owner' | 'member' | 'agent' };
 

@@ -62,18 +62,26 @@ export function GoogleButton({
   return <div className="welcome-google" ref={slot} />;
 }
 
-/** Three agents at rest: the product's people-and-agents idea, before anyone has signed in. */
+/** Three agents, each idling in its own rhythm: the product's people-and-agents idea, before anyone has signed in. */
 function Agents() {
   const dark = isDark();
   const agents = [
-    { state: 'listening', color: dark ? 'rgb(150, 196, 232)' : 'rgb(40, 92, 140)' },
-    { state: 'composing', color: dark ? 'rgb(232, 190, 150)' : 'rgb(150, 88, 34)' },
-    { state: 'connecting', color: dark ? 'rgb(170, 222, 180)' : 'rgb(40, 120, 70)' },
+    {
+      state: 'listening',
+      motion: 'ripple',
+      color: dark ? 'rgb(150, 196, 232)' : 'rgb(40, 92, 140)',
+    },
+    { state: 'composing', motion: 'wave', color: dark ? 'rgb(232, 190, 150)' : 'rgb(150, 88, 34)' },
+    {
+      state: 'connecting',
+      motion: 'orbit',
+      color: dark ? 'rgb(170, 222, 180)' : 'rgb(40, 120, 70)',
+    },
   ] as const;
   return (
     <div className="welcome-agents" aria-hidden="true">
       {agents.map((o) => (
-        <AgentMark key={o.state} form={o.state} size={52} color={o.color} />
+        <AgentMark key={o.state} form={o.state} size={52} color={o.color} motion={o.motion} />
       ))}
     </div>
   );
