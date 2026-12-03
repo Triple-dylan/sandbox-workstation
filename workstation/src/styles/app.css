@@ -907,6 +907,63 @@ button.danger {
     opacity: 0.15;
   }
 }
+/* Alive (sign-in): light passes through every tile, lit and unlit, in the mark's own rhythm.
+   --phase orders the tiles; three periods and start offsets keep the marks out of step. */
+.agent-mark.alive .tile.on,
+.agent-mark.alive .tile.off {
+  --lo: 0.13;
+  --hi: 0.4;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tile-alive var(--period) ease-in-out infinite;
+  animation-delay: calc(var(--phase) * var(--gap) - var(--offset));
+}
+.agent-mark.alive .tile.on {
+  --lo: 0.6;
+  --hi: 1;
+}
+.agent-mark.motion-ripple {
+  --period: 4.8s;
+  --gap: 0.5s;
+  --offset: 0s;
+}
+.agent-mark.motion-ripple .tile {
+  --phase: var(--dist);
+}
+.agent-mark.motion-wave {
+  --period: 6.2s;
+  --gap: 0.38s;
+  --offset: 2.1s;
+}
+.agent-mark.motion-wave .tile {
+  --phase: calc(var(--row) + var(--col));
+}
+.agent-mark.motion-orbit {
+  --period: 7.4s;
+  --gap: 0.46s;
+  --offset: 4.3s;
+}
+.agent-mark.motion-orbit .tile {
+  --phase: var(--step);
+}
+.agent-mark.motion-orbit .tile.mid {
+  --phase: 9;
+}
+@keyframes tile-alive {
+  0%,
+  100% {
+    opacity: var(--lo);
+    transform: scale(1);
+  }
+  16% {
+    opacity: var(--hi);
+    transform: scale(1.08);
+  }
+  42% {
+    opacity: var(--lo);
+    transform: scale(1);
+  }
+}
 /* Reduced motion: each state holds still, and still reads differently. */
 .agent-mark.still * {
   animation: none !important;
