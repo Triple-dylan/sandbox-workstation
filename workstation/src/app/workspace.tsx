@@ -12,7 +12,11 @@ import type {
 
 /** What a pane in the middle shows. */
 export type Target =
-  { type: 'page'; id: Id } | { type: 'chat'; id: Id } | { type: 'graph' } | { type: 'who'; id: Id };
+  | { type: 'page'; id: Id }
+  | { type: 'chat'; id: Id }
+  | { type: 'graph' }
+  | { type: 'library' }
+  | { type: 'who'; id: Id };
 
 export const sameTarget = (a: Target, b: Target) =>
   a.type === b.type && ('id' in a ? a.id : '') === ('id' in b ? b.id : '');
@@ -44,16 +48,22 @@ export type Ui = {
   focus: Spot | null;
   /** Where something is about to be shared, lit faintly while you choose. */
   preview: Spot | { conversationId: Id } | null;
-  /** Things selected on a canvas or in the graph; they become what the agent is asked about. */
+  /**
+   * Things selected on a canvas, in the graph or in the library; they become what the agent is
+   * asked about.
+   */
   selection: Id[];
   /** Unsent text in feeds, by conversation or page. */
   drafts: Record<string, string>;
   /** The left list as a drawer, on narrow windows. */
   nav: boolean;
-  /** The new-page form is open in the list; a kind preselects that kind. */
-  creating: boolean | PageKind;
-  /** Something being made in the list: a channel or agent in its section, a workspace at the top. */
-  making: 'channel' | 'agent' | 'workspace' | 'join' | null;
+  /** The new-page form is open in the list; a kind, or a link to paste, preselects that kind. */
+  creating: boolean | PageKind | 'link';
+  /**
+   * Something being made in the list: a channel or agent in its section, a workspace at the top.
+   * seat: a new agent that runs elsewhere, from Connections.
+   */
+  making: 'channel' | 'agent' | 'seat' | 'workspace' | 'join' | null;
   /** The list slid out over the page while the pointer is over the left edge. */
   peek: boolean;
   graphScope: 'space' | 'everything';
@@ -62,7 +72,7 @@ export type Ui = {
   /** Pages added to what it looks at by dropping them on your agent's rail. */
   barExtras: Id[];
   /** Which dialog is up, if any. */
-  dialog: null | 'settings' | 'shortcuts' | 'paste';
+  dialog: null | 'settings' | 'connections' | 'shortcuts' | 'paste';
   /** How things look for this person. */
   prefs: {
     size: 's' | 'm' | 'l';

@@ -111,7 +111,7 @@ test('a project page: initiatives for the space, tasks moved across the board, g
   await add.press('Enter');
   await until(async () => (await app.store.goalsOn(project.id)).length === 1, 'task saved');
   const board = page.getByRole('region', { name: 'Tasks' });
-  await board.getByRole('group', { name: 'To do' }).getByLabel('Task').waitFor();
+  await board.getByRole('group', { name: 'To do' }).getByLabel('Task', { exact: true }).waitFor();
   await choose(page, 'Initiative it serves', 'Feed the street', board);
   await until(
     async () => (await app.store.goalsOn(project.id))[0].initiativeId !== null,
