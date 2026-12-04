@@ -408,6 +408,8 @@ export type Touched = {
   conversations?: Id[];
   /** Who may see what changed in ways a record can't say (sharing, membership): fetch it all. */
   resync?: true;
+  /** Something in these spaces changed that no record above says yet: their members fetch it all. */
+  spaces?: Id[];
 };
 export type ChangeEvent = (
   | { type: 'message'; message: Message }
@@ -2554,7 +2556,11 @@ export class Store {
     if (Date.now() - Date.parse(String(row.created_at)) > 10 * 60_000)
       throw new InputError('It has been up too long to take back. Reply instead.');
     const gone = (
-      await this.sql.all('select id from messages where id = ? or reply_to = ?', messageId, messageId)
+      await this.sql.all(
+        'select id from messages where id = ? or reply_to = ?',
+        messageId,
+        messageId,
+      )
     ).map((r) => r.id as Id);
     await this.sql.transaction(async (tx) => {
       await tx.run(
@@ -2664,7 +2670,7 @@ export class Store {
       at,
       at,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [input.spaceId] } });
     return (await this.job(jobId))!;
   }
   async job(jobId: Id) {
@@ -2685,7 +2691,7 @@ export class Store {
       now(),
       jobId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [job.spaceId] } });
   }
   /** Stops work in hand: whoever asked can, and anyone in the space for its shared work. */
   async stopJob(actorId: Id, jobId: Id) {
@@ -2869,7 +2875,7 @@ export class Store {
       'pending',
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [job.spaceId] } });
     return (await this.approval(approvalId))!;
   }
   // ---------- pages agents look after ----------
