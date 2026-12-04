@@ -80,8 +80,9 @@ export function SpaceRail() {
         title={s.me.name}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          menu({ clientX: r.right + 6, clientY: r.bottom - 120, preventDefault: () => {} }, [
+          menu({ clientX: r.right + 6, clientY: r.bottom - 150, preventDefault: () => {} }, [
             { label: 'Settings', run: () => setUi({ dialog: 'settings' }) },
+            { label: 'Connections', run: () => setUi({ dialog: 'connections' }) },
             { label: 'Shortcuts', run: () => setUi({ dialog: 'shortcuts' }) },
             'line',
             {

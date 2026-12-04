@@ -34,7 +34,16 @@ type Ask = { label: string; ask: string };
 
 /** The few things worth doing with what is on screen, one click each. */
 const ASKS: Record<
-  'selection' | 'cells' | 'pieces' | 'doc' | 'sheet' | 'deck' | 'canvas' | 'chat' | 'space',
+  | 'selection'
+  | 'cells'
+  | 'pieces'
+  | 'doc'
+  | 'sheet'
+  | 'deck'
+  | 'project'
+  | 'canvas'
+  | 'chat'
+  | 'space',
   Ask[]
 > = {
   selection: [
@@ -80,6 +89,10 @@ const ASKS: Record<
     },
     { label: 'Summarise', ask: 'Summarise what I have selected in a few lines.' },
     {
+      label: 'Rewrite these',
+      ask: 'Rewrite the words on what I have selected so each is short and clear. Change those pieces; add nothing.',
+    },
+    {
       label: 'Find related',
       ask: 'What else in this space relates to what I have selected? Name the pages.',
     },
@@ -117,7 +130,21 @@ const ASKS: Record<
     },
     { label: 'Speaker notes', ask: 'Draft short speaker notes for each slide.' },
   ],
+  project: [
+    {
+      label: 'What is slipping',
+      ask: 'Which tasks and goals in this project are late or stuck, and what would unblock each?',
+    },
+    {
+      label: 'Plan the next week',
+      ask: 'Suggest the next tasks for this project, each tied to an initiative, with an owner and a date.',
+    },
+  ],
   canvas: [
+    {
+      label: 'Fill it in',
+      ask: 'Fill this canvas with a first draft: a frame for each section, with stickies in them, from what our pages say about its subject.',
+    },
     {
       label: 'What is this board saying',
       ask: 'Explain what this canvas lays out and what is still undecided.',
