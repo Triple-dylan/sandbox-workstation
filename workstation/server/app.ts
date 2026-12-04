@@ -765,7 +765,11 @@ export async function createApp(options: AppOptions) {
       );
     if (segments[0] === 'collab' && segments[1]) {
       const page = await store.resource(segments[1]);
-      if (!page || page.kind !== 'doc' || !(await store.canReadResource(me.id, page)))
+      if (
+        !page ||
+        (page.kind !== 'doc' && page.kind !== 'deck') ||
+        !(await store.canReadResource(me.id, page))
+      )
         throw new AccessError('Not available.');
       if (method === 'GET') {
         const client = new URL(req.url ?? '/', 'http://local').searchParams.get('client') ?? '';
@@ -781,7 +785,7 @@ export async function createApp(options: AppOptions) {
       if (method === 'POST') {
         if (page.role === 'orientation') throw new AccessError('This page is kept by its agent.');
         return send(res, 200, {
-          ok: await collab.update(page.id, str('client'), str('update'), str('epoch')),
+          ok: await collab.update(page.id, str('client'), str('update'), str('epoch'), me.id),
         });
       }
     }

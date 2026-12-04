@@ -5,6 +5,7 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 ## 2026-12-03
 
 - **The shared browser service redeploys only when its own code changes.** Every merge to `main` used to redeploy the `browser` service too, because it had no watch paths. On 2026-12-02 it restarted six times in half an hour while in use, freezing open Browser pages. Dylan agreed ("Both (Recommended)") to set its Railway watch paths to `/browser-service/**`, done 2026-12-03. Browser pages also recover by themselves when it does restart: they say so, reconnect, and reopen the tabs they had.
+- **Slides merge like documents.** From the queue (WEBAPP 4). A deck is a shared Yjs history of slide ids and each slide's title and text; the page keeps its `{slides}` JSON, written by the server from the merged history. Changes from outside the editors are merged against the slides they replaced rather than restarting everyone, as documents do. *Assumed:* agents may change a deck's text with `edit_page` the same way as a document's (before, only documents took text).
 
 ## 2026-12-02
 
