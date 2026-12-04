@@ -211,6 +211,7 @@ export function openDb(path: string): Db {
     'alter table messages add column replies text',
     'alter table messages add column read text',
     'alter table spaces add column deleted_at text',
+    'alter table members add column visited_at text',
     'alter table goals add column resource_id text',
     'alter table goals add column initiative_id text',
     'alter table goals add column status text',

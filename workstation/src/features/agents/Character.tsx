@@ -4,6 +4,9 @@ import { AGENT_FORMS, type AgentForm } from '../../../shared/types.ts';
 import type { Job, User } from '../../../shared/types.ts';
 import { ring, tilePatterns } from './tiles.ts';
 export type AgentState = 'idle' | 'working' | 'waiting' | 'failed';
+/** A longer, livelier idle for marks shown on their own (the sign-in screen): light passes
+ * through all nine tiles as a ripple from the middle, a diagonal wave, or a slow orbit. */
+export type MarkMotion = 'ripple' | 'wave' | 'orbit';
 
 export function agentState(agentId: string, jobs: Job[]): AgentState {
   const mine = jobs.filter((j) => j.agentId === agentId);
@@ -67,18 +70,20 @@ export function AgentMark({
   state = 'idle',
   color,
   label,
+  motion,
 }: {
   form: AgentForm;
   size: number;
   state?: AgentState;
   color?: string;
   label?: string;
+  motion?: MarkMotion;
 }) {
   const still = useReducedMotion();
   const pattern = tilePatterns[form] ?? tilePatterns.breathing;
   return (
     <span
-      className={`agent-mark state-${state}${still ? ' still' : ''}`}
+      className={`agent-mark state-${state}${motion ? ` alive motion-${motion}` : ''}${still ? ' still' : ''}`}
       style={
         { width: size, height: size, ...(color ? { '--mark': color } : {}) } as React.CSSProperties
       }
@@ -94,16 +99,25 @@ export function AgentMark({
       >
         {Array.from({ length: 9 }, (_, i) => {
           const step = ring.indexOf(i);
+          const col = i % 3;
+          const row = Math.floor(i / 3);
           return (
             <rect
               key={i}
               className={`tile ${pattern[i] === 'x' ? 'on' : 'off'}${i === 4 ? ' mid' : ''}`}
-              x={1.5 + (i % 3) * 7.5}
-              y={1.5 + Math.floor(i / 3) * 7.5}
+              x={1.5 + col * 7.5}
+              y={1.5 + row * 7.5}
               width={6}
               height={6}
               rx={1.6}
-              style={{ '--step': step < 0 ? 0 : step, '--col': i % 3 } as React.CSSProperties}
+              style={
+                {
+                  '--step': step < 0 ? 0 : step,
+                  '--col': col,
+                  '--row': row,
+                  '--dist': Math.abs(col - 1) + Math.abs(row - 1),
+                } as React.CSSProperties
+              }
             />
           );
         })}

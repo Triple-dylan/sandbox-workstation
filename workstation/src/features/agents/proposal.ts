@@ -1,4 +1,5 @@
 import type { Proposal } from '../../../shared/types.ts';
+import { canvasOpSummary, storedCanvasOp } from '../../../shared/canvasOps.ts';
 
 /** How a proposal reads to the person deciding it. */
 export function proposalText(p: Proposal, pageTitle?: string) {
@@ -35,6 +36,14 @@ export function proposalText(p: Proposal, pageTitle?: string) {
     };
     return {
       title: `${what[op] ?? 'A change'}${pageTitle ? ` on ${pageTitle}` : ''}`,
+      yes: 'Apply',
+      no: 'Decline',
+    };
+  }
+  if (p.kind === 'edit-canvas') {
+    const op = storedCanvasOp(p.body);
+    return {
+      title: `${op ? canvasOpSummary(op) : 'A change'}${pageTitle ? ` on ${pageTitle}` : ''}`,
       yes: 'Apply',
       no: 'Decline',
     };

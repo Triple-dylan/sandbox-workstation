@@ -1,5 +1,7 @@
 import { cellEdits } from '../../shared/formula.ts';
 import { readOp, runOp } from '../../shared/sheetOps.ts';
+import { readCanvasOp, type CanvasPiece } from '../../shared/canvasOps.ts';
+import { exactOnPage } from '../../shared/markdownQuote.ts';
 import type { CellRange, JobKind, Proposal } from '../../shared/types.ts';
 import type { AgentResult } from './runtime.ts';
 
@@ -17,9 +19,32 @@ export type CheckContext = {
   sheetRows?: (title: string) => string[][] | null;
   /** The cells the person chose, when the request is anchored on a sheet. */
   chosen?: { title: string; range: CellRange } | null;
+  /** A canvas the agent read, by the title an edit-canvas gives, with its pieces by name. */
+  canvas?: (title: string) => { title: string; names: Map<string, CanvasPiece> } | null;
   /** Titles of the goals the agent may see, lower-cased: the plan's and those of pages it can open. */
   goals?: Set<string>;
 };
+
+/**
+ * An edit to a document that quotes the words as a person sees them ("We ship on Friday") is
+ * pointed at the Markdown those words are written in ("We **ship** on Friday"), so it applies.
+ */
+export function fitToPage(result: AgentResult, ctx: CheckContext): AgentResult {
+  const p = result.proposal;
+  if (p?.kind !== 'edit-doc' || !ctx.editTarget || ctx.editTarget.body.includes(p.title))
+    return result;
+  const exact = exactOnPage(ctx.editTarget.body, p.title);
+  return exact ? { ...result, proposal: { ...p, title: exact } } : result;
+}
+
+/** What is wrong with an edit-canvas proposal, or null when it would apply. */
+export function canvasOpProblem(p: Proposal, ctx: CheckContext): string | null {
+  const canvas = ctx.canvas?.(p.title) ?? null;
+  if (!canvas)
+    return `"${p.title}" is not a canvas you were given. For "edit-canvas", "title" is a canvas's exact title.`;
+  const op = readCanvasOp(p.body, canvas.names);
+  return typeof op === 'string' ? `Your edit-canvas on "${canvas.title}": ${op}` : null;
+}
 
 /** What is wrong with an add-goal or set-goal proposal, or null when it would apply. */
 export function goalProblem(p: Proposal, ctx: CheckContext): string | null {
@@ -97,6 +122,10 @@ export function problemsWith(result: AgentResult, ctx: CheckContext): string[] {
     const problem = sheetOpProblem(p, ctx);
     if (problem) problems.push(problem);
   }
+  if (p?.kind === 'edit-canvas') {
+    const problem = canvasOpProblem(p, ctx);
+    if (problem) problems.push(problem);
+  }
   if (p) {
     const problem = goalProblem(p, ctx);
     if (problem) problems.push(problem);
@@ -145,6 +174,15 @@ export function keepOnlyValid(result: AgentResult, ctx: CheckContext): AgentResu
       delete out.proposal;
       notes.push(
         `I couldn't set that up on the sheet: ${problem.replace(/^Your sheet-ops[^:]*: /, '')}`,
+      );
+    }
+  }
+  if (out.proposal?.kind === 'edit-canvas') {
+    const problem = canvasOpProblem(out.proposal, ctx);
+    if (problem) {
+      delete out.proposal;
+      notes.push(
+        `I couldn't put that change to the canvas together, so I haven't suggested it: ${problem.replace(/^Your edit-canvas on "[^"]*": /, '')}`,
       );
     }
   }

@@ -89,6 +89,10 @@ const ASKS: Record<
     },
     { label: 'Summarise', ask: 'Summarise what I have selected in a few lines.' },
     {
+      label: 'Rewrite these',
+      ask: 'Rewrite the words on what I have selected so each is short and clear. Change those pieces; add nothing.',
+    },
+    {
       label: 'Find related',
       ask: 'What else in this space relates to what I have selected? Name the pages.',
     },
@@ -137,6 +141,10 @@ const ASKS: Record<
     },
   ],
   canvas: [
+    {
+      label: 'Fill it in',
+      ask: 'Fill this canvas with a first draft: a frame for each section, with stickies in them, from what our pages say about its subject.',
+    },
     {
       label: 'What is this board saying',
       ask: 'Explain what this canvas lays out and what is still undecided.',
