@@ -216,7 +216,7 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 ## Open
 
 - First-send default per situation and reply presentation (the demo uses an explicit audience chip; review it).
-- Agent character art direction and whether agents carry color.
-- Production stack and LLM budget beyond the demo (model routing: see the OpenRouter proposal, 2026-11-30).
+- Whether to explore agent looks beyond Tiles (Tiles chosen 2026-11-27; Trace may be worth another try).
+- LLM routing and budget (see the OpenRouter proposal, 2026-11-30). The production stack is settled: Railway, Postgres with pgvector, the app's own backups (2026-12-01).
 - License, pricing tiers and what the free hosted tier includes (see the open-source proposal, 2026-11-30).
-- Whether retiring an agent drains its running jobs or stops them.
+- Whether retiring an agent drains its running jobs or stops them. Today it marks the agent retired, turns off its assignments and unassigns its goals, and leaves running jobs alone (`retireAgent` in `server/store.ts`).
