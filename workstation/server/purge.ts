@@ -66,6 +66,7 @@ export async function purgeDeletedPages(
 async function wipeResources(tx: Sql, resourceIds: Id[]) {
   const each = oneOf(tx.dialect);
   const resources = list(tx.dialect, resourceIds);
+  await lockResources(tx, resources);
   const discussions = list(
     tx.dialect,
     (await tx.all(`select id from conversations where resource_id in ${each}`, resources)).map(
@@ -112,6 +113,18 @@ export async function clearDeadLinks(sql: Sql, now = new Date()) {
 }
 
 /**
+ * Locks the pages about to be removed, before anything hanging off them. Saving a page locks its
+ * row and then its revision; a removal that took the revisions first could deadlock with a save
+ * (or an agent's upkeep) under way. Taken in id order, so two removals never cross either.
+ * SQLite has one writer at a time, so there it is a no-op.
+ */
+export async function lockResources(tx: Sql, resources: Value) {
+  if (tx.dialect !== 'postgres') return;
+  const each = oneOf(tx.dialect);
+  await tx.all(`select id from resources where id in ${each} order by id for update`, resources);
+}
+
+/**
  * Removes a space and everything in it. Also removes the agents that belonged to it and any
  * one-to-one chats people had with them. Run it inside a transaction, so it is all or nothing.
  */
@@ -137,6 +150,7 @@ export async function wipeSpace(tx: Sql, spaceId: Id) {
     tx.dialect,
     await ids('select id from resources where space_id = ?', spaceId),
   );
+  await lockResources(tx, resources);
   const messages = list(
     tx.dialect,
     await ids(`select id from messages where conversation_id in ${each}`, conversations),

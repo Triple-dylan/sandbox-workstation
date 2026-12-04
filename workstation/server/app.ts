@@ -212,6 +212,8 @@ export async function createApp(options: AppOptions) {
   const cookieFor = (req: IncomingMessage, token: string) =>
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const presence = new Map<Id, Presence>();
+  /** Counts presence changes, so a browser can tell a snapshot's presence from a newer event's. */
+  let presenceSeq = 0;
   const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
   let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -301,7 +303,38 @@ export async function createApp(options: AppOptions) {
       online: false,
     };
     presence.set(userId, { ...current, ...patch });
-    store.changed();
+    presenceSeq++;
+    void sendPresence(userId, presenceSeq).catch((error) =>
+      console.error('Presence not sent:', error),
+    );
+  };
+  /**
+   * Where someone is goes only to the people who may know it, as its own event: moving between
+   * pages is not a change to anyone's data, so it must not make every browser fetch its snapshot
+   * again. The rule is the snapshot's: someone in a space you are not in is not shown at all, and
+   * a page or conversation you can't open is left out.
+   */
+  const presenceSeenBy = async (viewerId: Id, p: Presence): Promise<Presence | null> => {
+    if (p.spaceId && !(await store.isMember(viewerId, p.spaceId))) return null;
+    const page = p.resourceId ? await store.resource(p.resourceId) : null;
+    const chat = p.conversationId ? await store.conversation(p.conversationId) : null;
+    return {
+      ...p,
+      resourceId: page && (await store.canReadResource(viewerId, page)) ? page.id : null,
+      conversationId: chat && (await store.canReadConversation(viewerId, chat)) ? chat.id : null,
+    };
+  };
+  const sendPresence = async (userId: Id, seq: number) => {
+    const current = presence.get(userId);
+    if (!current) return;
+    const viewers = new Map<Id, ServerResponse[]>();
+    for (const [stream, viewerId] of streams)
+      if (viewerId !== userId) viewers.set(viewerId, [...(viewers.get(viewerId) ?? []), stream]);
+    for (const [viewerId, open] of viewers) {
+      const seen = await presenceSeenBy(viewerId, current);
+      const data = JSON.stringify({ seq, userId, presence: seen });
+      for (const stream of open) stream.write(`event: presence\ndata: ${data}\n\n`);
+    }
   };
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -465,9 +498,11 @@ export async function createApp(options: AppOptions) {
     }
     if (path === '/api/snapshot' && method === 'GET') {
       const block = await startWorkspaceBlock(me.id);
+      const seq = presenceSeq;
       const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
       return send(res, 200, {
         ...snap,
+        presenceSeq: seq,
         seatPresence: await seats.presence(
           snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
         ),
@@ -765,7 +800,11 @@ export async function createApp(options: AppOptions) {
       );
     if (segments[0] === 'collab' && segments[1]) {
       const page = await store.resource(segments[1]);
-      if (!page || page.kind !== 'doc' || !(await store.canReadResource(me.id, page)))
+      if (
+        !page ||
+        (page.kind !== 'doc' && page.kind !== 'deck') ||
+        !(await store.canReadResource(me.id, page))
+      )
         throw new AccessError('Not available.');
       if (method === 'GET') {
         const client = new URL(req.url ?? '/', 'http://local').searchParams.get('client') ?? '';
@@ -781,7 +820,7 @@ export async function createApp(options: AppOptions) {
       if (method === 'POST') {
         if (page.role === 'orientation') throw new AccessError('This page is kept by its agent.');
         return send(res, 200, {
-          ok: await collab.update(page.id, str('client'), str('update'), str('epoch')),
+          ok: await collab.update(page.id, str('client'), str('update'), str('epoch'), me.id),
         });
       }
     }
@@ -1212,7 +1251,15 @@ export async function createApp(options: AppOptions) {
     }
   }
 
-  const server = createServer(async (req, res) => {
+  // Requests still being answered, so close() can wait for them before the database goes: a
+  // long poll whose client went away is still reading when the server stops listening.
+  const answering = new Set<Promise<void>>();
+  const server = createServer((req, res) => {
+    const work = respond(req, res).catch((error) => console.error(error));
+    answering.add(work);
+    void work.finally(() => answering.delete(work));
+  });
+  const respond = async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://local').pathname;
     try {
       if (path === '/healthz') {
@@ -1254,7 +1301,7 @@ export async function createApp(options: AppOptions) {
       if (!res.headersSent)
         send(res, status, { error: status === 500 ? 'Server error.' : (error as Error).message });
     }
-  });
+  };
 
   let closed = false;
   return {
@@ -1277,8 +1324,8 @@ export async function createApp(options: AppOptions) {
       closed = true;
       clearInterval(heartbeat);
       clearInterval(purgeTimer);
-      engine.stop();
-      webhooks.stop();
+      await engine.stop();
+      await webhooks.stop();
       asks.stop();
       mcp.stop();
       connectors.close();
@@ -1287,6 +1334,7 @@ export async function createApp(options: AppOptions) {
       await browsers.stop();
       for (const res of streams.keys()) res.end();
       await new Promise((resolve) => server.close(resolve));
+      while (answering.size) await Promise.allSettled([...answering]);
       await purging;
       await store.sql.close();
     },
