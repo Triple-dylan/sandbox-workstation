@@ -408,8 +408,20 @@ export type Touched = {
   conversations?: Id[];
   /** Who may see what changed in ways a record can't say (sharing, membership): fetch it all. */
   resync?: true;
-  /** Something in these spaces changed that no record above says yet: their members fetch it all. */
+  jobs?: Id[];
+  approvals?: Id[];
+  /**
+   * The small lists changed (people, agents, members, goals, skills, requests, connectors…):
+   * everyone (`parts`) or these people (`partsFor`) are sent them again, as their snapshot has them.
+   */
+  parts?: true;
+  partsFor?: Id[];
+  /** …or the members of these spaces. */
+  partsIn?: Id[];
+  /** Who may see what changed in ways no record says (membership, sharing): these spaces' members… */
   spaces?: Id[];
+  /** …and these people fetch their whole snapshot again. */
+  users?: Id[];
 };
 export type ChangeEvent = (
   | { type: 'message'; message: Message }
@@ -581,7 +593,7 @@ export class Store {
       ]);
       await this.addResource(tx, userId, { spaceId, ...ABOUT_YOU });
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(userId))!;
   }
   /** A new agent's row; its look follows how many agents there are already. */
@@ -682,7 +694,7 @@ export class Store {
         );
       }
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(agentId))!;
   }
   /** Retiring stops new work and ongoing responsibilities; the agent's history stays readable. */
@@ -702,7 +714,7 @@ export class Store {
       await tx.run('update assignments set active = 0 where agent_id = ?', agentId);
       await tx.run('update goals set agent_id = null where agent_id = ?', agentId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(agentId))!;
   }
   async createSession(userId: Id) {
@@ -777,7 +789,7 @@ export class Store {
       'member',
     );
     await this.sql.run('update invites set uses = uses + 1 where token = ?', row.token);
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [row.space_id as Id] } });
     return (await this.space(row.space_id))!;
   }
   /** A one-time link to sign in as yourself on another device, good for fifteen minutes. */
@@ -877,7 +889,7 @@ export class Store {
         resourceId,
         userId,
       );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [resource.spaceId] } });
   }
   async canReadConversation(userId: Id, conversation: Conversation) {
     const who = await this.principal(userId);
@@ -1007,7 +1019,7 @@ export class Store {
     });
     const greeting = await this.sql.get('select * from messages where id = ?', hello);
     this.changed({ type: 'message', message: toMessage(greeting!) });
-    this.changed();
+    this.changed({ type: 'other', touched: { users: [actorId] } });
     return (await this.space(spaceId))!;
   }
   async addMember(actorId: Id, spaceId: Id, userId: Id) {
@@ -1026,7 +1038,7 @@ export class Store {
       userId,
       'member',
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [spaceId] } });
   }
   /** A workspace its owner manages: renaming, removing people and deleting are theirs alone. */
   private async ownedProject(actorId: Id, spaceId: Id) {
@@ -1051,7 +1063,7 @@ export class Store {
       if (about?.title === `About ${space.name}`)
         await tx.run('update resources set title = ? where id = ?', `About ${name}`, about.id);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [spaceId] } });
     return (await this.space(spaceId))!;
   }
   /**
@@ -1073,7 +1085,7 @@ export class Store {
       userId,
     );
     if (!left.changes) throw new InputError('They are not in this workspace.');
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [spaceId], users: [userId] } });
   }
   /**
    * The owner closes a workspace for good. Everyone loses it at once, its agents stop, and its
@@ -1084,6 +1096,9 @@ export class Store {
     const space = await this.ownedProject(actorId, spaceId);
     if (confirm.trim() !== space.name)
       throw new InputError(`Type ${space.name} exactly to delete it.`);
+    const members = (
+      await this.sql.all('select user_id from members where space_id = ?', spaceId)
+    ).map((r) => r.user_id as Id);
     await this.sql.transaction(async (tx) => {
       await tx.run('update spaces set deleted_at = ? where id = ?', now(), spaceId);
       await tx.run('delete from members where space_id = ?', spaceId);
@@ -1093,7 +1108,8 @@ export class Store {
       );
       await tx.run('update invites set revoked = 1 where space_id = ?', spaceId);
     });
-    this.changed();
+    // Its people are no longer members, so they are named: each fetches what they have left.
+    this.changed({ type: 'other', touched: { users: members } });
   }
   async projectAgent(spaceId: Id) {
     const row = await this.sql.get(
@@ -1192,7 +1208,7 @@ export class Store {
       }
       return agentId;
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(agentId))!;
   }
   /** The people in a space. */
@@ -1295,7 +1311,7 @@ export class Store {
       null,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
   async agentRequest(requestId: Id) {
@@ -1329,7 +1345,7 @@ export class Store {
       draft.id,
       requestId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
   /** Sends what the person chose: it arrives in the asker's conversation, from their agent, sent by them. */
@@ -1356,7 +1372,7 @@ export class Store {
       answer,
       requestId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
   async declineAgentRequest(actorId: Id, requestId: Id) {
@@ -1369,7 +1385,7 @@ export class Store {
       requestId,
     );
     if (!declined.changes) throw new InputError('Already answered.');
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
 
@@ -1423,7 +1439,7 @@ export class Store {
       now(),
       resourceId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [row.space_id as Id] } });
     return (await this.resource(resourceId))!;
   }
   /** The rows a new page is saved as: the page and its first revision. */
@@ -1829,7 +1845,7 @@ export class Store {
         resource: updated,
         actorId,
         // Sharing changed: what depends on who may open the page (goals, jobs, presence) changes too.
-        ...(shared ? { touched: { resync: true } } : {}),
+        ...(shared ? { touched: { spaces: [updated.spaceId] } } : {}),
       });
     return updated;
   }
@@ -1854,7 +1870,7 @@ export class Store {
         await tx.run('update resources set deleted = 1 where id = ?', other.id);
       await tx.run('delete from channel_pins where resource_id = ?', resourceId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [resource.spaceId] } });
   }
   /** One cell of a sheet. Two people editing different cells never overwrite each other. */
   async setCell(actorId: Id, resourceId: Id, row: number, col: number, value: string) {
@@ -1972,7 +1988,7 @@ export class Store {
           resourceId,
         );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { resources: [resourceId] } });
   }
   /** An issue or pull request page brought up to date from GitHub, as a new version of it. */
   async replaceFromGitHub(actorId: Id, resourceId: Id, title: string, body: string) {
@@ -1987,7 +2003,7 @@ export class Store {
       resourceId,
       next,
     );
-    if (changes.changes) this.changed();
+    if (changes.changes) this.changed({ type: 'other', touched: { resources: [resourceId] } });
   }
   /** A document's shared edit history (Yjs), so live editing picks up where it left off. */
   async docState(resourceId: Id): Promise<Uint8Array | null> {
@@ -2085,7 +2101,7 @@ export class Store {
       tokens.refresh,
       tokens.expiresAt,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsFor: [userId] } });
   }
   async dropConnection(userId: Id, provider: string) {
     await this.sql.run(
@@ -2093,7 +2109,7 @@ export class Store {
       userId,
       provider,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsFor: [userId] } });
   }
   /** Set by the connector module: pushes a linked sheet's changed cells to Excel or Google Sheets. */
   syncOut?: (sheet: Resource, edits: { row: number; col: number; value: string }[]) => void;
@@ -2316,7 +2332,7 @@ export class Store {
       const made = await this.addConversation(tx, 'dm', null, '', null, [actorId, otherId]);
       return { id: made, made: true };
     });
-    if (opened.made) this.changed();
+    if (opened.made) this.changed({ type: 'other', touched: { users: [actorId, otherId] } });
     return (await this.conversation(opened.id))!;
   }
   /** A page's discussion: the one there already is, or a new one. */
@@ -2670,7 +2686,7 @@ export class Store {
       at,
       at,
     );
-    this.changed({ type: 'other', touched: { spaces: [input.spaceId] } });
+    this.changed({ type: 'other', touched: { jobs: [jobId] } });
     return (await this.job(jobId))!;
   }
   async job(jobId: Id) {
@@ -2691,7 +2707,7 @@ export class Store {
       now(),
       jobId,
     );
-    this.changed({ type: 'other', touched: { spaces: [job.spaceId] } });
+    this.changed({ type: 'other', touched: { jobs: [jobId] } });
   }
   /** Stops work in hand: whoever asked can, and anyone in the space for its shared work. */
   async stopJob(actorId: Id, jobId: Id) {
@@ -2724,7 +2740,7 @@ export class Store {
       input.createdBy,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return toAssignment(
       (await this.sql.get('select * from assignments where id = ?', assignmentId))!,
     );
@@ -2749,7 +2765,7 @@ export class Store {
     if (!assignment || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('update assignments set active = 0 where id = ?', assignmentId);
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   /**
    * A job an agent does on a schedule. Your own agent answers in your conversation with it; a
@@ -2824,7 +2840,7 @@ export class Store {
       actorId,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return toRoutine((await this.sql.get('select * from routines where id = ?', routineId))!);
   }
   async deleteRoutine(actorId: Id, routineId: Id) {
@@ -2833,7 +2849,7 @@ export class Store {
     if (!row || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('delete from routines where id = ?', routineId);
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   /** Routines whose time has come since they last ran (or since they were set up). */
   async dueRoutines(at: Date) {
@@ -2875,7 +2891,7 @@ export class Store {
       'pending',
       now(),
     );
-    this.changed({ type: 'other', touched: { spaces: [job.spaceId] } });
+    this.changed({ type: 'other', touched: { jobs: [job.id], approvals: [approvalId] } });
     return (await this.approval(approvalId))!;
   }
   // ---------- pages agents look after ----------
@@ -2909,7 +2925,7 @@ export class Store {
       actorId,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return { ok: true };
   }
   async dropWatch(actorId: Id, agentId: Id, resourceId: Id) {
@@ -2921,7 +2937,7 @@ export class Store {
       agentId,
       resourceId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   async watchersOf(resourceId: Id) {
     const rows = await this.sql.all('select * from watches where resource_id = ?', resourceId);
@@ -2972,7 +2988,7 @@ export class Store {
       actorId,
       approvalId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { approvals: [approvalId] } });
     return (await this.approval(approvalId))!;
   }
   /** A newer draft of the same change takes the place of one still waiting. */
@@ -2989,7 +3005,7 @@ export class Store {
           job,
         );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { approvals: [approvalId] } });
   }
   async approval(approvalId: Id) {
     const row = await this.sql.get('select * from approvals where id = ?', approvalId);
@@ -3322,7 +3338,7 @@ export class Store {
       String(input.body ?? '').slice(0, 8000),
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.skill(skillId))!;
   }
   async updateSkill(
@@ -3343,7 +3359,7 @@ export class Store {
       now(),
       skillId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.skill(skillId))!;
   }
   async deleteSkill(actorId: Id, skillId: Id) {
@@ -3354,7 +3370,7 @@ export class Store {
       await tx.run('update skills set deleted = 1 where id = ?', skillId);
       await tx.run('delete from agent_skills where skill_id = ?', skillId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   /** Gives an agent a skill, or takes it away. A shared agent can only carry shared skills. */
   async setAgentSkill(actorId: Id, agentId: Id, skillId: Id, on: boolean) {
@@ -3376,7 +3392,7 @@ export class Store {
         agentId,
         skillId,
       );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   async skillsOf(agentId: Id) {
     const rows = await this.sql.all(
@@ -3546,7 +3562,7 @@ export class Store {
       await this.initiativeIn(space.id, input.initiativeId),
       'todo',
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [space.id] } });
     return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
   }
   async updateGoal(
@@ -3594,7 +3610,7 @@ export class Store {
         : await this.initiativeIn(row.space_id, patch.initiativeId),
       goalId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
     return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
   }
   /** Moves a goal one place earlier or later among its page's goals, or in the plan. */
@@ -3610,14 +3626,14 @@ export class Store {
       await tx.run('update goals set position = ? where id = ?', other.position, goalId);
       await tx.run('update goals set position = ? where id = ?', order[index].position, other.id);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
   }
   async deleteGoal(actorId: Id, goalId: Id) {
     const row = await this.sql.get('select id from goals where id = ?', goalId);
     if (!row) return;
-    await this.requireGoal(actorId, goalId);
+    const goal = await this.requireGoal(actorId, goalId);
     await this.sql.run('delete from goals where id = ?', goalId);
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [goal.space_id as Id] } });
   }
 
   // ---------- initiatives ----------
@@ -3684,7 +3700,7 @@ export class Store {
       actorId,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [space.id] } });
     return this.toInitiative(
       (await this.sql.get('select * from initiatives where id = ?', initiativeId))!,
     );
@@ -3717,7 +3733,7 @@ export class Store {
         : row.status,
       initiativeId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
     return this.toInitiative(
       (await this.sql.get('select * from initiatives where id = ?', initiativeId))!,
     );
@@ -3740,18 +3756,18 @@ export class Store {
         other.id,
       );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
   }
   /** Removes an initiative. Goals that served it stay, no longer tied to it. */
   async deleteInitiative(actorId: Id, initiativeId: Id) {
     const row = await this.sql.get('select id from initiatives where id = ?', initiativeId);
     if (!row) return;
-    await this.requireInitiative(actorId, initiativeId);
+    const initiative = await this.requireInitiative(actorId, initiativeId);
     await this.sql.transaction(async (tx) => {
       await tx.run('update goals set initiative_id = null where initiative_id = ?', initiativeId);
       await tx.run('delete from initiatives where id = ?', initiativeId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [initiative.space_id as Id] } });
   }
 
   async usageToday() {
@@ -3806,6 +3822,44 @@ export class Store {
       );
     await add('space', spaceId);
     if (personId) await add('person', personId);
+  }
+
+  /**
+   * Agents at work now, as much as this person may know: by the spaces they are in, and the pages
+   * and conversations they can open (the snapshot passes sets; live updates pass checks).
+   */
+  async activityFor(
+    spaceIds: ReadonlySet<Id>,
+    resourceIds: { has(id: Id): boolean | Promise<boolean> },
+    conversationIds: { has(id: Id): boolean | Promise<boolean> },
+  ): Promise<Snapshot['activity']> {
+    const working = (
+      await this.sql.all(
+        `select * from jobs where status in ('queued', 'running', 'awaiting_approval') and kind != 'maintenance' order by created_at desc limit 100`,
+      )
+    )
+      .map(toJob)
+      .filter((j) => spaceIds.has(j.spaceId));
+    const activity: Snapshot['activity'] = [];
+    for (const j of working) {
+      const a = {
+        agentId: j.agentId,
+        spaceId: j.spaceId,
+        resourceId:
+          j.targetResourceId && (await resourceIds.has(j.targetResourceId))
+            ? j.targetResourceId
+            : null,
+        conversationId:
+          j.conversationId && (await conversationIds.has(j.conversationId))
+            ? j.conversationId
+            : null,
+        status: j.status === 'awaiting_approval' ? ('waiting' as const) : ('working' as const),
+        since: j.createdAt,
+      };
+      // Someone else's agent waiting on its owner is not this person's business.
+      if (a.status === 'working' || a.conversationId !== null) activity.push(a);
+    }
+    return activity;
   }
 
   // ---------- snapshot ----------
@@ -3897,25 +3951,7 @@ export class Store {
           spaceIds.has(j.spaceId) && (!j.conversationId || conversationIds.has(j.conversationId)),
       );
     const resourceIds = new Set(resources.map((r) => r.id));
-    const activity = (
-      await this.sql.all(
-        `select * from jobs where status in ('queued', 'running', 'awaiting_approval') and kind != 'maintenance' order by created_at desc limit 100`,
-      )
-    )
-      .map(toJob)
-      .filter((j) => spaceIds.has(j.spaceId))
-      .map((j) => ({
-        agentId: j.agentId,
-        spaceId: j.spaceId,
-        resourceId:
-          j.targetResourceId && resourceIds.has(j.targetResourceId) ? j.targetResourceId : null,
-        conversationId:
-          j.conversationId && conversationIds.has(j.conversationId) ? j.conversationId : null,
-        status: j.status === 'awaiting_approval' ? ('waiting' as const) : ('working' as const),
-        since: j.createdAt,
-      }))
-      // Someone else's agent waiting on its owner is not this person's business.
-      .filter((a) => a.status === 'working' || a.conversationId !== null);
+    const activity = await this.activityFor(spaceIds, resourceIds, conversationIds);
     for (const job of jobs)
       if (job.targetResourceId && !resourceIds.has(job.targetResourceId))
         job.targetResourceId = null;

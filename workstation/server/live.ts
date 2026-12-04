@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
-import type { Change } from '../shared/live.ts';
+import type { Change, Parts } from '../shared/live.ts';
 import type { Id, Snapshot } from '../shared/types.ts';
 import { touchedBy, type Store, type Touched } from './store.ts';
 
@@ -9,7 +9,14 @@ const KEPT = 5000;
 /** Changes are gathered this long, then sent together. */
 const BATCH_MS = 40;
 
-type Seen = { resources: Set<Id>; messages: Set<Id>; conversations: Set<Id> };
+type Seen = {
+  resources: Set<Id>;
+  messages: Set<Id>;
+  conversations: Set<Id>;
+  jobs: Set<Id>;
+  approvals: Set<Id>;
+};
+const KINDS = ['resources', 'messages', 'conversations', 'jobs', 'approvals'] as const;
 /** `from`: the version this stream's browser already has; older changes are not sent to it again. */
 type Stream = { userId: Id; legacy: boolean; from: number };
 
@@ -39,9 +46,12 @@ export class Live {
   /** What each person has been sent, so a record they lose sight of is taken back from them only. */
   private readonly seen = new Map<Id, Seen>();
   private readonly off: () => void;
+  /** A person's small lists as their snapshot has them (`PART_KEYS`), from the app's snapshot. */
+  private readonly parts: ((userId: Id) => Promise<Parts>) | null;
 
-  constructor(store: Store) {
+  constructor(store: Store, options: { parts?: (userId: Id) => Promise<Parts> } = {}) {
     this.store = store;
+    this.parts = options.parts ?? null;
     this.sentUpTo = store.version;
     this.off = store.onChange((event) => {
       const touched = touchedBy(event);
@@ -66,6 +76,8 @@ export class Live {
     for (const r of snapshot.resources) seen.resources.add(r.id);
     for (const m of snapshot.messages) seen.messages.add(m.id);
     for (const c of snapshot.conversations) seen.conversations.add(c.id);
+    for (const j of snapshot.jobs) seen.jobs.add(j.id);
+    for (const a of snapshot.approvals) seen.approvals.add(a.id);
   }
 
   /**
@@ -138,7 +150,13 @@ export class Live {
   private seenBy(userId: Id) {
     let seen = this.seen.get(userId);
     if (!seen) {
-      seen = { resources: new Set(), messages: new Set(), conversations: new Set() };
+      seen = {
+        resources: new Set(),
+        messages: new Set(),
+        conversations: new Set(),
+        jobs: new Set(),
+        approvals: new Set(),
+      };
       this.seen.set(userId, seen);
     }
     return seen;
@@ -186,9 +204,27 @@ export class Live {
   /** What this person may see of what was touched: a change, nothing, or fetch it all again. */
   private async project(userId: Id, touched: Touched): Promise<Change | null | 'resync'> {
     const store = this.store;
-    if (touched.resync) return 'resync';
+    if (touched.resync || touched.users?.includes(userId)) return 'resync';
     for (const spaceId of touched.spaces ?? [])
       if (await store.isMember(userId, spaceId)) return 'resync';
+    // The snapshot's rules, asked one record at a time.
+    let spaces: Set<Id> | null = null;
+    const inSpace = async (spaceId: Id) => {
+      spaces ??= new Set(
+        (await store.sql.all('select space_id from members where user_id = ?', userId)).map(
+          (r) => r.space_id as Id,
+        ),
+      );
+      return spaces.has(spaceId);
+    };
+    const canOpenPage = async (id: Id) => {
+      const page = await store.resource(id);
+      return !!page && (await store.canReadResource(userId, page));
+    };
+    const canOpenChat = async (id: Id) => {
+      const chat = await store.conversation(id);
+      return !!chat && (await store.canReadConversation(userId, chat));
+    };
     const seen = this.seenBy(userId);
     const change: Change = { v: this.sentUpTo };
     const gone: NonNullable<Change['gone']> = {};
@@ -238,10 +274,69 @@ export class Live {
       (change.conversations ??= []).push(conversation);
       seen.conversations.add(id);
     }
+    // A suggestion and the job that made it change together (a decision updates both).
+    const jobIds = new Set(touched.jobs ?? []);
+    const approvalIds = new Set(touched.approvals ?? []);
+    for (const id of touched.jobs ?? [])
+      for (const r of await store.sql.all('select id from approvals where job_id = ?', id))
+        approvalIds.add(r.id as Id);
+    for (const id of touched.approvals ?? []) {
+      const row = await store.sql.get('select job_id from approvals where id = ?', id);
+      if (row) jobIds.add(row.job_id as Id);
+    }
+    const jobs = [];
+    // Agents at work are shown to the people of the job's space only.
+    let atWork = false;
+    for (const id of jobIds) {
+      const job = await store.job(id);
+      if (job && (await inSpace(job.spaceId))) atWork = true;
+      if (
+        !job ||
+        !(await inSpace(job.spaceId)) ||
+        (job.conversationId && !(await canOpenChat(job.conversationId)))
+      ) {
+        take('jobs', id);
+        continue;
+      }
+      if (job.targetResourceId && !(await canOpenPage(job.targetResourceId)))
+        job.targetResourceId = null;
+      jobs.push(job);
+      seen.jobs.add(id);
+    }
+    // Oldest first, so the newest ends up first in the list, as in the snapshot.
+    if (jobs.length) change.jobs = jobs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const approvals = [];
+    for (const id of approvalIds) {
+      const approval = await store.approval(id);
+      const from = approval
+        ? ((await store.sql.get('select conversation_id from jobs where id = ?', approval.jobId))
+            ?.conversation_id as Id | null | undefined)
+        : null;
+      if (!approval || !(await inSpace(approval.spaceId)) || (from && !(await canOpenChat(from)))) {
+        take('approvals', id);
+        continue;
+      }
+      approvals.push(approval);
+      seen.approvals.add(id);
+    }
+    if (approvals.length)
+      change.approvals = approvals.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (atWork)
+      change.activity = await store.activityFor(
+        new Set(
+          (await store.sql.all('select space_id from members where user_id = ?', userId)).map(
+            (r) => r.space_id as Id,
+          ),
+        ),
+        { has: canOpenPage },
+        { has: canOpenChat },
+      );
+    let partsIn = false;
+    for (const spaceId of touched.partsIn ?? []) partsIn ||= await inSpace(spaceId);
+    if (this.parts && (touched.parts || partsIn || touched.partsFor?.includes(userId)))
+      change.parts = await this.parts(userId);
     if (Object.keys(gone).length) change.gone = gone;
-    return change.resources || change.messages || change.conversations || change.gone
-      ? change
-      : null;
+    return Object.keys(change).length > 1 ? change : null;
   }
 }
 
@@ -249,7 +344,8 @@ function merge(all: Touched[]): Touched {
   const out: Touched = {};
   for (const t of all) {
     if (t.resync) out.resync = true;
-    for (const kind of ['resources', 'messages', 'conversations', 'spaces'] as const)
+    if (t.parts) out.parts = true;
+    for (const kind of [...KINDS, 'spaces', 'users', 'partsFor', 'partsIn'] as const)
       if (t[kind]?.length) out[kind] = [...new Set([...(out[kind] ?? []), ...t[kind]!])];
   }
   return out;
