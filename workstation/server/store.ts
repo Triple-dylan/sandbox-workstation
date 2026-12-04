@@ -2909,7 +2909,7 @@ export class Store {
       if (!page.body.includes(approval.proposal.body))
         throw new InputError('The page has changed since; undo it by hand.');
       await this.updateResource(actorId, page.id, {
-        body: page.body.replace(approval.proposal.body, approval.proposal.title),
+        body: page.body.replace(approval.proposal.body, () => approval.proposal.title),
       });
     }
     await this.sql.run(
@@ -3032,10 +3032,12 @@ export class Store {
       const page = await this.resource(approval.proposal.resourceId ?? '');
       if (!page || !(await this.canReadResource(actorId, page)))
         throw new AccessError('Not available.');
-      if (!approval.proposal.title || !page.body.includes(approval.proposal.title))
+      const { title, body, whole } = approval.proposal;
+      if (whole ? page.body !== title : !title || !page.body.includes(title))
         throw new InputError('The page has changed since this was suggested. Ask again.');
       await this.updateResource(approval.agentId, page.id, {
-        body: page.body.replace(approval.proposal.title, approval.proposal.body),
+        // A function, so "$&" or "$$" in the new text is written as is.
+        body: whole ? body : page.body.replace(title, () => body),
       });
       approval.proposal = { ...approval.proposal, undo: approval.proposal.title };
       await this.sql.run(

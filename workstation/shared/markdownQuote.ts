@@ -122,6 +122,11 @@ export function locateQuote(markdown: string, quote: string): { from: number; to
   return { from, to };
 }
 
+/** The words a person sees in a piece of Markdown, whitespace folded: what the editor matches. */
+export function seenText(markdown: string): string {
+  return visible(markdown).text.trim();
+}
+
 /** The exact Markdown on the page that a quoted selection covers, or null if it isn't there. */
 export function exactOnPage(markdown: string, quote: string): string | null {
   const spot = locateQuote(markdown, quote);

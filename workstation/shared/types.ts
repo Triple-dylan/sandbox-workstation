@@ -412,6 +412,8 @@ export type Proposal = {
     | 'create-skill';
   title: string;
   body: string;
+  /** edit-doc: the change replaces the whole page (title is the page as it was suggested against). */
+  whole?: boolean;
   /** edit-doc, edit-cells, sheet-ops and edit-canvas: the page to change. create-doc: the canvas to put the new page on, if any. add-goal: the page the goal is for. */
   resourceId?: Id;
   /** set-goal: the goal whose standing changes (body is todo, doing or done). */
