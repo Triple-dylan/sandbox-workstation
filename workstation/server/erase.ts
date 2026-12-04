@@ -1,5 +1,5 @@
 import { InputError, type Store } from './store.ts';
-import { wipeSpace } from './purge.ts';
+import { lockResources, wipeSpace } from './purge.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
 import type { Id } from '../shared/types.ts';
 
@@ -60,6 +60,7 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
       userId,
     );
     const pageList = list(tx.dialect, pages);
+    await lockResources(tx, pageList);
     const discussions = list(
       tx.dialect,
       await ids(`select id from conversations where resource_id in ${each}`, pageList),

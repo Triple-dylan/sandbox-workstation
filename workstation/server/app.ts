@@ -1212,7 +1212,15 @@ export async function createApp(options: AppOptions) {
     }
   }
 
-  const server = createServer(async (req, res) => {
+  // Requests still being answered, so close() can wait for them before the database goes: a
+  // long poll whose client went away is still reading when the server stops listening.
+  const answering = new Set<Promise<void>>();
+  const server = createServer((req, res) => {
+    const work = respond(req, res).catch((error) => console.error(error));
+    answering.add(work);
+    void work.finally(() => answering.delete(work));
+  });
+  const respond = async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://local').pathname;
     try {
       if (path === '/healthz') {
@@ -1254,7 +1262,7 @@ export async function createApp(options: AppOptions) {
       if (!res.headersSent)
         send(res, status, { error: status === 500 ? 'Server error.' : (error as Error).message });
     }
-  });
+  };
 
   let closed = false;
   return {
@@ -1277,8 +1285,8 @@ export async function createApp(options: AppOptions) {
       closed = true;
       clearInterval(heartbeat);
       clearInterval(purgeTimer);
-      engine.stop();
-      webhooks.stop();
+      await engine.stop();
+      await webhooks.stop();
       asks.stop();
       mcp.stop();
       connectors.close();
@@ -1287,6 +1295,7 @@ export async function createApp(options: AppOptions) {
       await browsers.stop();
       for (const res of streams.keys()) res.end();
       await new Promise((resolve) => server.close(resolve));
+      while (answering.size) await Promise.allSettled([...answering]);
       await purging;
       await store.sql.close();
     },
