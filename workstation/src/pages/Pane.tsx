@@ -18,7 +18,7 @@ import { api } from '../data/client.ts';
 import { Actor, Avatar, Character, agentState } from '../features/agents/Character.tsx';
 import { KindIcon, ago, chatTitle, kindName } from '../app/util.tsx';
 import { useWorkspace, type Target } from '../app/workspace.tsx';
-import { agentLabel, atWork, usedIn } from '../app/scope.ts';
+import { agentLabel, atWork, jobsOutsideRail, usedIn } from '../app/scope.ts';
 import type { Resource, User } from '../../shared/types.ts';
 import { ChatPage } from './ChatPage.tsx';
 import { WhoPage } from './WhoPage.tsx';
@@ -399,7 +399,7 @@ export function Pane({
                   title={`${a.name} looks after this${s.watches.find((w) => w.agentId === a.id && w.resourceId === page.id)?.rule ? `: ${s.watches.find((w) => w.agentId === a.id && w.resourceId === page.id)!.rule}` : ''}. Ask it about this page.`}
                   onClick={() => setUi({ railOpen: true, railText: `@${a.name} ` })}
                 >
-                  <Character agent={a} size={18} state={agentState(a.id, s.jobs)} />
+                  <Character agent={a} size={18} state={agentState(a.id, jobsOutsideRail(s))} />
                   <small>Ask {a.name}</small>
                 </button>
               ))}

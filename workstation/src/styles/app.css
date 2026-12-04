@@ -5,6 +5,14 @@
 *::after {
   box-sizing: border-box;
 }
+/* No scroll bars anywhere: they box areas off and sit between the page and the rail. Everything
+   still scrolls by wheel, trackpad and keyboard. */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
 html,
 body,
 #root {
@@ -2085,7 +2093,6 @@ body.resizing .pane {
   column-gap: 28px;
   padding: 26px 24px 60px;
   align-content: start;
-  scrollbar-gutter: stable;
 }
 .doc-text {
   position: relative;
@@ -3836,9 +3843,6 @@ body,
 }
 .page-feed {
   max-height: none;
-}
-.list-scroll {
-  scrollbar-width: thin;
 }
 
 /* ---------- settings a person can change ---------- */
@@ -7209,7 +7213,6 @@ select:focus-visible {
   gap: 8px;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: none;
   padding: 2px 0;
 }
 .space-tile {

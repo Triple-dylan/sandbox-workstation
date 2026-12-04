@@ -346,13 +346,12 @@ export function Rail({ docked }: { docked: boolean }) {
     .map((t) => (t?.type === 'page' ? resource(t.id) : undefined))
     .find((r) => r?.kind === 'canvas');
   const asking = ui.asking && resource(ui.asking.resourceId) ? ui.asking : null;
-  const status = busy
-    ? 'Working on it'
-    : asking
-      ? 'Looking at your selection'
-      : ui.selection.length
-        ? `Looking at ${ui.selection.length} selected`
-        : 'Only you see this';
+  // While the rail is open, its card below is the one sign of the work you asked for here.
+  const status = asking
+    ? 'Looking at your selection'
+    : ui.selection.length
+      ? `Looking at ${ui.selection.length} selected`
+      : 'Only you see this';
 
   const suggestions =
     ASKS[
@@ -706,11 +705,11 @@ export function Rail({ docked }: { docked: boolean }) {
       }}
     >
       <header className="rail-top">
-        <Character agent={myAgent} size={30} state={state} />
+        <Character agent={myAgent} size={30} state={busy ? 'idle' : state} />
         <span className="rail-title">
           <strong>Your agent</strong>
           <small>
-            <i className={working ? 'on' : ''} />
+            <i className={working && !busy ? 'on' : ''} />
             {status}
             {s.runtime.id === 'none' ? ' · not connected on this server' : ''}
           </small>
