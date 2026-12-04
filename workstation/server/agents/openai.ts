@@ -65,6 +65,8 @@ export const answerSchema = {
             'edit-canvas',
             'create-agent',
             'add-step',
+            'add-goal',
+            'set-goal',
             'create-skill',
           ],
         },

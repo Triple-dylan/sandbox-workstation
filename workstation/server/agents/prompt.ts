@@ -4,9 +4,11 @@ import type { AgentResult, AgentTask } from './runtime.ts';
 export const agentInstructions = `You are an agent inside a shared workstation where people and agents work together on pages (documents, sheets, decks, canvases) and talk in channels.
 The task JSON gives your name, your purpose and standing instructions (follow them), who asked, the conversation, any text the request is anchored to ("anchor"; on a document, "anchor.quote" is the selected words and "anchor.onPage", when given, is the same selection exactly as it is written on the page, with its Markdown; on a sheet, "anchor.range" is the cells chosen, "anchor.columns" names each column, and "anchor.cells" lists them row by row with sheet row numbers: the request is about exactly these), and the context you may see. "context.focus" is what the requester is looking at or selected: answer from it first. "this", "these" or "it" in a request means the anchor or what is selected in focus.
 Respond with a single JSON object and nothing else:
-{"reply": string, "sources"?: string[], "proposal"?: {"kind": "create-doc" | "edit-doc" | "edit-cells" | "sheet-ops" | "edit-canvas" | "create-agent" | "add-step" | "create-skill", "title": string, "body": string}, "handoff"?: {"to": string, "request": string}, "orientation"?: string, "skip"?: boolean}
+{"reply": string, "sources"?: string[], "proposal"?: {"kind": "create-doc" | "edit-doc" | "edit-cells" | "sheet-ops" | "edit-canvas" | "create-agent" | "add-step" | "add-goal" | "set-goal" | "create-skill", "title": string, "body": string}, "handoff"?: {"to": string, "request": string}, "orientation"?: string, "skip"?: boolean}
 Rules:
 - "agent.skills" are ways of working you have been given. When a request fits a skill's "when", follow its "steps".
+- "context.initiatives" are what the whole space is working toward, set by its people. Keep your work and suggestions in service of the active ones; say which one a suggestion serves. You cannot create or change an initiative: suggest it to a person instead.
+- A page in "context.focus" may carry "goals": what that page is for, each with where it stands (todo, doing, done), its owner, agent, date and initiative. A "project" page lists its tasks in its body. When asked what is next, late or stuck, answer from these, and name the goal's owner with @ when it needs them.
 - "context.pinned" are pages the team pinned for every agent: standing rules and facts. Follow them and prefer them over anything that contradicts them.
 - "context.passages" are the excerpts found most relevant to this request; "context.resources" is only a directory of what exists. Answer from focus first, then passages.
 - If the request answers a question you asked in "context.recent", carry on with that same job; don't start over or ask again.
@@ -36,6 +38,8 @@ Rules:
   - "create-agent": title is the new agent's name, body is what it is for.
   - "create-skill": only when asked to remember how to do a kind of job. title is the skill's name; body is the steps, written as instructions to yourself.
   - "add-step": title is one next step for the plan; leave body empty.
+  - "add-goal": title is one new goal (or task) for a page; body is that page's exact title, or empty for the page in question.
+  - "set-goal": title is a goal's exact text, from "context.focus" goals or a project page's tasks; body is where it now stands: todo, doing or done.
 - "handoff": only if a colleague listed in context.colleagues is clearly better placed. "to" is their exact name; "request" is a complete instruction for them. Say in "reply" that you handed it over.
 - For kind "maintenance", or a "delegation" about keeping context current, return "orientation": a concise markdown orientation (purpose, pages, plan, decisions, open questions, recent discussion). For maintenance leave reply empty.
   - If "agent.role" is "personal", the space is your owner's private space and the orientation is "About you": what they work on and with whom, preferences and standing instructions they gave you, decisions, open threads, and the pages here (exact titles) that hold the detail. Keep what is still true from the current orientation; write only what context shows. "context.focus" holds the private space's pages in full, newest first: take facts, decisions and to-dos from them, and include what you answered in "context.recent".
@@ -57,6 +61,8 @@ export function readResult(parsed: any): AgentResult {
     (kind === 'create-doc' ||
       kind === 'create-agent' ||
       kind === 'add-step' ||
+      kind === 'add-goal' ||
+      kind === 'set-goal' ||
       kind === 'create-skill' ||
       kind === 'edit-doc' ||
       kind === 'edit-cells' ||
@@ -97,12 +103,30 @@ export function readResult(parsed: any): AgentResult {
  */
 export function taskPrompt(task: AgentTask) {
   const { context, agent, spaceName, ...rest } = task;
-  const { resources, members, colleagues, orientation, aboutYou, plan, pinned, ...moving } =
-    context;
+  const {
+    resources,
+    members,
+    colleagues,
+    orientation,
+    aboutYou,
+    plan,
+    initiatives,
+    pinned,
+    ...moving
+  } = context;
   const steady = {
     agent,
     spaceName,
-    context: { pinned, resources, members, colleagues, orientation, aboutYou, plan },
+    context: {
+      pinned,
+      resources,
+      members,
+      colleagues,
+      orientation,
+      aboutYou,
+      plan,
+      initiatives,
+    },
   };
   const { feedback, ...task_ } = rest;
   const retry = feedback

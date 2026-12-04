@@ -7,6 +7,18 @@ export function proposalText(p: Proposal, pageTitle?: string) {
     return { title: `Add an agent called “${p.title}”`, yes: 'Add', no: 'Decline' };
   if (p.kind === 'add-step')
     return { title: `Add “${p.title}” to the plan`, yes: 'Add', no: 'Decline' };
+  if (p.kind === 'add-goal')
+    return {
+      title: `Add the goal “${p.title}”${pageTitle ? ` to ${pageTitle}` : ''}`,
+      yes: 'Add',
+      no: 'Decline',
+    };
+  if (p.kind === 'set-goal')
+    return {
+      title: `Mark “${p.title}” as ${{ todo: 'to do', doing: 'doing', done: 'done' }[p.body] ?? p.body}`,
+      yes: 'Mark it',
+      no: 'Decline',
+    };
   if (p.kind === 'edit-cells')
     return {
       title: `Suggested change${pageTitle ? ` to ${pageTitle}` : ''}`,

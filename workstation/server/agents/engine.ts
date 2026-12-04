@@ -14,7 +14,9 @@ import type { ChangeEvent, Store } from '../store.ts';
 import type {
   BrowserBody,
   Conversation,
+  Goal,
   Id,
+  Initiative,
   Job,
   JobKind,
   Message,
@@ -27,6 +29,7 @@ import {
   type AgentLimits,
   type AgentRuntime,
   type AgentTask,
+  type GoalView,
 } from './runtime.ts';
 import { AnswerCache, Retriever } from './retrieve.ts';
 import { VectorIndex, type Embedder } from './embed.ts';
@@ -428,15 +431,38 @@ export class AgentEngine {
 
   /**
    * A page's content as plain text an agent can read, whatever its kind. A canvas is read as its
-   * pieces, by name, from `pieces`: the ones on it that the agent may read.
+   * pieces, by name, from `pieces`: the ones on it that the agent may read. A project page is
+   * read as what it is for, then its tasks.
    */
   private async readable(
-    r: { kind: string; title: string; body: string },
+    r: { id?: Id; kind: string; title: string; body: string },
     pieces?: CanvasPiece[],
     selected: Set<Id> = new Set(),
   ): Promise<string> {
     try {
       if (r.kind === 'canvas' && pieces) return describeCanvas(pieces, selected);
+      // A project page: what it is for, then its tasks (the page's own goals).
+      if (r.kind === 'project' && r.id) {
+        const tasks = await this.goalViews(await this.store.goalsOn(r.id));
+        return `${r.body}\n\nTasks:\n${
+          tasks.length
+            ? tasks
+                .map(
+                  (t) =>
+                    `- [${t.status}] ${t.goal}${[
+                      t.owner,
+                      t.agent,
+                      t.due,
+                      t.initiative && `for ${t.initiative}`,
+                    ]
+                      .filter(Boolean)
+                      .map((x) => ` · ${x}`)
+                      .join('')}`,
+                )
+                .join('\n')
+            : '(none yet)'
+        }`;
+      }
       if (r.kind === 'embed') {
         const target = await this.store.resource(JSON.parse(r.body).resourceId);
         return target ? `${target.title}\n${await this.readable(target)}` : r.title;
@@ -462,6 +488,26 @@ export class AgentEngine {
       return r.title;
     }
     return r.kind === 'pin' || r.kind === 'canvas' ? r.title : r.body;
+  }
+
+  /** Goals as an agent reads them: names, not ids. */
+  private async goalViews(goals: Goal[], initiatives?: Initiative[]): Promise<GoalView[]> {
+    const named = new Map<Id, string>();
+    const name = async (userId: Id | null) => {
+      if (!userId) return null;
+      if (!named.has(userId)) named.set(userId, (await this.store.user(userId))?.name ?? '');
+      return named.get(userId) || null;
+    };
+    const spaces = [...new Set(goals.map((g) => g.spaceId))];
+    const all = initiatives ?? (await each(spaces, (id) => this.store.initiatives(id))).flat();
+    return each(goals, async (g) => ({
+      goal: g.title,
+      status: g.status,
+      owner: await name(g.ownerId),
+      agent: await name(g.agentId),
+      due: g.due,
+      initiative: all.find((i) => i.id === g.initiativeId)?.title ?? null,
+    }));
   }
 
   private async spaceFor(agent: User) {
@@ -658,17 +704,27 @@ export class AgentEngine {
       ]),
       async (r) => r.kind === 'canvas' && (await this.store.canReadResource(agent.id, r)),
     );
+    const initiatives = await this.store.initiatives(spaceId);
+    const seenGoals = await this.store.goalsFor(agent.id, spaceId);
     const focus = await each(
       [...boards, ...inFocus.filter((r) => !boards.some((b) => b.id === r.id))]
         .filter(
           (r) => !chosenPieces.has(r.id) && !['image', 'folder', 'arrow', 'plan'].includes(r.kind),
         )
         .slice(0, 8),
-      async (r) => ({
-        title: r.title,
-        kind: r.kind,
-        body: (await read(r, chosenPieces)).slice(0, 6000),
-      }),
+      async (r) => {
+        const goals = r.kind === 'project' ? [] : await this.store.goalsOn(r.id);
+        return {
+          title: r.title,
+          kind: r.kind,
+          body: (await read(r, chosenPieces)).slice(0, 6000),
+          ...(goals.length
+            ? {
+                goals: await this.goalViews(goals, r.spaceId === spaceId ? initiatives : undefined),
+              }
+            : {}),
+        };
+      },
     );
     // Your agent brings what it keeps about you into your private chats in every workspace.
     const aboutYou =
@@ -760,6 +816,17 @@ export class AgentEngine {
           due: g.due,
           done: g.done,
         })),
+        initiatives: await each(initiatives, async (i) => {
+          const serving = seenGoals.filter((g) => g.initiativeId === i.id);
+          return {
+            name: i.title,
+            detail: i.detail,
+            owner: i.ownerId ? ((await this.store.user(i.ownerId))?.name ?? null) : null,
+            due: i.due,
+            status: i.status,
+            goals: `${serving.filter((g) => g.done).length}/${serving.length}`,
+          };
+        }),
         members: await this.store.membersOf(spaceId),
         pinned: await each(
           resources.filter((r) => r.pinned && r.spaceId === spaceId).slice(0, 6),
@@ -932,8 +999,17 @@ export class AgentEngine {
               ? ((await this.canvasNamed(task, result.proposal.title, trigger))?.id ?? null)
               : result.proposal.kind === 'create-doc'
                 ? canvas?.id
-                : null;
+                : result.proposal.kind === 'add-goal'
+                  ? await this.goalPage(agent, spaceId, result.proposal.body, anchored)
+                  : null;
+      const goalId =
+        result.proposal.kind === 'set-goal'
+          ? await this.goalNamed(agent, spaceId, result.proposal.title, anchored)
+          : null;
+      if (result.proposal.kind === 'set-goal')
+        result.proposal = { ...result.proposal, body: result.proposal.body.trim().toLowerCase() };
       const needsTarget =
+        result.proposal.kind === 'add-goal' ||
         result.proposal.kind === 'edit-doc' ||
         result.proposal.kind === 'edit-cells' ||
         result.proposal.kind === 'sheet-ops' ||
@@ -958,11 +1034,12 @@ export class AgentEngine {
         );
         if (typeof op !== 'string') result.proposal = { ...result.proposal, body: writeOp(op) };
       }
-      if (usable && (!needsTarget || target)) {
+      if (usable && (!needsTarget || target) && (result.proposal.kind !== 'set-goal' || goalId)) {
         approvalId = (
           await this.store.createApproval(job, {
             ...result.proposal,
             ...(target ? { resourceId: target } : {}),
+            ...(goalId ? { goalId } : {}),
           })
         ).id;
         if (waiting && waiting.proposal.kind === result.proposal.kind)
@@ -1061,6 +1138,24 @@ export class AgentEngine {
     return (await this.store.readableIn(agent.id, await this.store.memberSpaces(agent.id))).filter(
       (r) => r.kind === 'sheet' && !r.archived,
     );
+  }
+  /** The page a suggested goal is for: the one it names, or else the page in question. */
+  private async goalPage(agent: User, spaceId: Id, title: string, inQuestion: Id | null) {
+    const pages = (await this.store.readableIn(agent.id, [spaceId])).filter(
+      (r) => isPage(r.kind) && !r.archived,
+    );
+    const wanted = title.trim().toLowerCase();
+    if (!wanted) return pages.find((r) => r.id === inQuestion)?.id ?? null;
+    const named = pages.filter((r) => r.title.toLowerCase() === wanted);
+    return (named.find((r) => r.id === inQuestion) ?? named[0])?.id ?? null;
+  }
+  /** A goal the agent may see, by its exact text; one on the page in question first. */
+  private async goalNamed(agent: User, spaceId: Id, title: string, inQuestion: Id | null) {
+    const wanted = title.trim().toLowerCase();
+    const named = (await this.store.goalsFor(agent.id, spaceId)).filter(
+      (g) => g.title.toLowerCase() === wanted,
+    );
+    return (named.find((g) => g.resourceId === inQuestion) ?? named[0])?.id ?? null;
   }
   private sheetNamed(sheets: Resource[], title: string, inQuestion: Id | null): Id | null {
     const named = sheets.filter((r) => r.title.toLowerCase() === title.trim().toLowerCase());
@@ -1175,6 +1270,9 @@ export class AgentEngine {
         return id ? readSheet(sheets.find((r) => r.id === id)?.body).rows : null;
       },
       chosen: await this.chosenCells(agent, trigger),
+      goals: new Set(
+        (await this.store.goalsFor(agent.id, spaceId)).map((g) => g.title.toLowerCase()),
+      ),
     };
     const named = new Map<string, Awaited<ReturnType<AgentEngine['canvasNamed']>>>();
     for (const p of [first.proposal])

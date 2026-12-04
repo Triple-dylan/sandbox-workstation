@@ -49,10 +49,29 @@ export type AgentTask = {
       due: string | null;
       done: boolean;
     }[];
+    /**
+     * What the whole space is working toward, set by its people: each with what done looks like,
+     * an owner, a date, whether it is active, paused or done, and how many of the goals that serve
+     * it are done ("2/5").
+     */
+    initiatives: {
+      name: string;
+      detail: string;
+      owner: string | null;
+      due: string | null;
+      status: string;
+      goals: string;
+    }[];
     /** Who is in the space: people and agents. */
     members: { name: string; kind: 'human' | 'agent' }[];
     /** What the requester was looking at or had selected, in full. Answer from these first. */
-    focus: { title: string; kind: string; body: string }[];
+    focus: {
+      title: string;
+      kind: string;
+      body: string;
+      /** The page's own goals, if it has any. A project page lists its tasks in its body instead. */
+      goals?: GoalView[];
+    }[];
     /** Pages the team pinned: standing background every agent reads in full. */
     pinned: { title: string; kind: string; body: string }[];
     /** Other agents this agent may hand work to, by name. */
@@ -60,6 +79,16 @@ export type AgentTask = {
     /** A change this agent suggested here that is still waiting: a follow-up revises it. */
     pendingProposal?: { kind: string; title: string; body: string } | null;
   };
+};
+
+/** One goal as an agent reads it. */
+export type GoalView = {
+  goal: string;
+  status: string;
+  owner: string | null;
+  agent: string | null;
+  due: string | null;
+  initiative: string | null;
 };
 
 export type AgentResult = {
