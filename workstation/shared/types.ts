@@ -523,6 +523,8 @@ export type Snapshot = {
   lastRead: Record<Id, string>;
   /** fallback: what answers, labelled, when the usual provider cannot. */
   runtime: { id: string; label: string; model?: string; fallback?: string };
+  /** Which presence change `presence` reflects; `presence` events with a higher number are newer. */
+  presenceSeq?: number;
   /** How people get in: anyone picks a name (local), or by invitation (hosted). */
   signIn?: 'open' | 'invite';
   /** Whether this person may start a new workspace here. */
