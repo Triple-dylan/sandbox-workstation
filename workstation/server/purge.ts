@@ -120,10 +120,8 @@ export async function clearDeadLinks(sql: Sql, now = new Date()) {
  */
 export async function lockResources(tx: Sql, resources: Value) {
   if (tx.dialect !== 'postgres') return;
-  await tx.all(
-    `select id from resources where id in ${oneOf(tx.dialect)} order by id for update`,
-    resources,
-  );
+  const each = oneOf(tx.dialect);
+  await tx.all(`select id from resources where id in ${each} order by id for update`, resources);
 }
 
 /**
