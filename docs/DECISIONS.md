@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-04
+
+- **Live updates send what changed, over the existing event stream.** From the audit (`docs/AUDIT-2026-12-04.md`, first win): each change made every browser refetch its whole snapshot. Now each change goes out as the records it touched, to each person as they may see them, and a full snapshot is fetched only on first load, after a server restart or a gap the server no longer covers, and for changes not yet described. SSE stays (*assumed*: it already carries presence, pointers and signals, and nothing here needs the browser to send on the same line); WebSockets remain a separate choice.
+
 ## 2026-12-03
 
 - **The shared browser service redeploys only when its own code changes.** Every merge to `main` used to redeploy the `browser` service too, because it had no watch paths. On 2026-12-02 it restarted six times in half an hour while in use, freezing open Browser pages. Dylan agreed ("Both (Recommended)") to set its Railway watch paths to `/browser-service/**`, done 2026-12-03. Browser pages also recover by themselves when it does restart: they say so, reconnect, and reopen the tabs they had.

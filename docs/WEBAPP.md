@@ -22,7 +22,7 @@ Where the build stands against what a hosted, multi-team version needs. Updated 
 2. **A hosted database.** The code is ready: with `DATABASE_URL` set to a Postgres URL the server keeps everything there (search vectors in pgvector), and CI runs every test on Postgres as well as SQLite. The live copy still runs on the SQLite file on the Railway volume at `/data` until the switch below is done; creating the Postgres database waits for Dylan's yes, since it costs money.
 3. **Files out of the database.** Pictures are stored inline as text. Move them to object storage and keep a pointer.
 4. **Two people on one slide.** Done 2026-12-03: slides merge edits as people type, as documents do (Yjs, 2026-11-26); sheets save per cell.
-5. **Live updates at scale.** Each change tells every browser to refetch everything it can see. Send changes, not snapshots, and move to WebSockets.
+5. **Live updates at scale.** Pages, messages, conversations and presence go out as changes, scoped to who may see them (STATE 2026-12-04). Still refetched: jobs and suggestions (members of that workspace only), and sharing, membership, agents, goals and skills (everyone). WebSockets are optional.
 6. **Relay for window sharing.** Across office networks, direct browser-to-browser connections often fail; a TURN relay is needed.
 7. **Retrieval at scale.** Keyword ranking is still rebuilt in memory and vectors are compared by brute force, which is fine for thousands of passages; a large corpus wants a vector index (pgvector with Postgres). PDF import is not built.
 8. **Limits and abuse.** Upload size policy. (Agent spend limits per space and per person, and a per-person rate, are done.)
