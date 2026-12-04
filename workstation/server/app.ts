@@ -212,6 +212,8 @@ export async function createApp(options: AppOptions) {
   const cookieFor = (req: IncomingMessage, token: string) =>
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const presence = new Map<Id, Presence>();
+  /** Counts presence changes, so a browser can tell a snapshot's presence from a newer event's. */
+  let presenceSeq = 0;
   const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
   let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -301,7 +303,38 @@ export async function createApp(options: AppOptions) {
       online: false,
     };
     presence.set(userId, { ...current, ...patch });
-    store.changed();
+    presenceSeq++;
+    void sendPresence(userId, presenceSeq).catch((error) =>
+      console.error('Presence not sent:', error),
+    );
+  };
+  /**
+   * Where someone is goes only to the people who may know it, as its own event: moving between
+   * pages is not a change to anyone's data, so it must not make every browser fetch its snapshot
+   * again. The rule is the snapshot's: someone in a space you are not in is not shown at all, and
+   * a page or conversation you can't open is left out.
+   */
+  const presenceSeenBy = async (viewerId: Id, p: Presence): Promise<Presence | null> => {
+    if (p.spaceId && !(await store.isMember(viewerId, p.spaceId))) return null;
+    const page = p.resourceId ? await store.resource(p.resourceId) : null;
+    const chat = p.conversationId ? await store.conversation(p.conversationId) : null;
+    return {
+      ...p,
+      resourceId: page && (await store.canReadResource(viewerId, page)) ? page.id : null,
+      conversationId: chat && (await store.canReadConversation(viewerId, chat)) ? chat.id : null,
+    };
+  };
+  const sendPresence = async (userId: Id, seq: number) => {
+    const current = presence.get(userId);
+    if (!current) return;
+    const viewers = new Map<Id, ServerResponse[]>();
+    for (const [stream, viewerId] of streams)
+      if (viewerId !== userId) viewers.set(viewerId, [...(viewers.get(viewerId) ?? []), stream]);
+    for (const [viewerId, open] of viewers) {
+      const seen = await presenceSeenBy(viewerId, current);
+      const data = JSON.stringify({ seq, userId, presence: seen });
+      for (const stream of open) stream.write(`event: presence\ndata: ${data}\n\n`);
+    }
   };
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -465,9 +498,11 @@ export async function createApp(options: AppOptions) {
     }
     if (path === '/api/snapshot' && method === 'GET') {
       const block = await startWorkspaceBlock(me.id);
+      const seq = presenceSeq;
       const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
       return send(res, 200, {
         ...snap,
+        presenceSeq: seq,
         seatPresence: await seats.presence(
           snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
         ),
