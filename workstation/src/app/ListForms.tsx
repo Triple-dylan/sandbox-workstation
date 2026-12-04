@@ -3,7 +3,12 @@ import { Copy, Link2, Lock, Plus, Upload, X } from 'lucide-react';
 import { api } from '../data/client.ts';
 import { Actor, Character } from '../features/agents/Character.tsx';
 import { AGENT_FORMS, PAGE_KINDS, type PageKind, type User } from '../../shared/types.ts';
-import { AGENT_TEMPLATES, agentTemplate } from '../../shared/agentTemplates.ts';
+import {
+  AGENT_TEMPLATES,
+  OUTSIDE_PRESETS,
+  agentTemplate,
+  outsidePreset,
+} from '../../shared/agentTemplates.ts';
 import { KindIcon, kindName } from './util.tsx';
 import { useWorkspace } from './workspace.tsx';
 import { inviteFrom } from './invite.ts';
@@ -378,17 +383,21 @@ export function NewAgent() {
     ws.ui.making === 'seat' ? 'elsewhere' : 'here',
   );
   const outside = where === 'elsewhere' && space.kind === 'project';
+  // What it starts from: a template here, or a preset for the tool it runs in elsewhere.
   const [templateId, setTemplateId] = useState<string | null>(null);
+  const [presetId, setPresetId] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const template = outside ? undefined : agentTemplate(templateId);
-  const shown = agentTemplate(hover) ?? template;
+  const preset = outside ? outsidePreset(presetId) : undefined;
+  const shown = outside ? undefined : (agentTemplate(hover) ?? template);
+  const picked = outside ? preset : template;
   const pick = (id: string | null) => {
-    const next = agentTemplate(id);
+    const next = outside ? outsidePreset(id) : agentTemplate(id);
     // The name and purpose follow the pick, unless they were typed over.
-    const before = agentTemplate(templateId);
-    if (!name.trim() || name === before?.name) setName(next?.name ?? '');
-    if (!purpose.trim() || purpose === before?.purpose) setPurpose(next?.purpose ?? '');
-    setTemplateId(next?.id ?? null);
+    if (!name.trim() || name === picked?.name) setName(next?.name ?? '');
+    if (!purpose.trim() || purpose === picked?.purpose) setPurpose(next?.purpose ?? '');
+    if (outside) setPresetId(next?.id ?? null);
+    else setTemplateId(next?.id ?? null);
   };
   const form =
     template?.form ??
@@ -479,36 +488,46 @@ export function NewAgent() {
         aria-label="What it's for"
         onChange={(e) => setPurpose(e.target.value)}
       />
-      {!outside && (
-        <>
-          <div
-            className="list-new-templates"
-            role="radiogroup"
-            aria-label="Start from"
-            onMouseLeave={() => setHover(null)}
+      <div
+        className="list-new-templates"
+        role="radiogroup"
+        aria-label={outside ? 'Runs in' : 'Start from'}
+        onMouseLeave={() => setHover(null)}
+      >
+        {(outside
+          ? [null, ...OUTSIDE_PRESETS.map((p) => ({ ...p, role: 'Setup line first' }))]
+          : [null, ...AGENT_TEMPLATES]
+        ).map((t) => (
+          <button
+            type="button"
+            key={t?.id ?? 'blank'}
+            role="radio"
+            aria-checked={(t?.id ?? null) === (picked?.id ?? null)}
+            onMouseEnter={() => setHover(t?.id ?? null)}
+            onFocus={() => setHover(t?.id ?? null)}
+            onClick={() => pick(t?.id ?? null)}
           >
-            {[null, ...AGENT_TEMPLATES].map((t) => (
-              <button
-                type="button"
-                key={t?.id ?? 'blank'}
-                role="radio"
-                aria-checked={(t?.id ?? null) === (template?.id ?? null)}
-                onMouseEnter={() => setHover(t?.id ?? null)}
-                onFocus={() => setHover(t?.id ?? null)}
-                onClick={() => pick(t?.id ?? null)}
-              >
-                <b>{t?.name ?? 'Blank'}</b>
-                {!t ? <span>Start empty</span> : t.role && <span>{t.role}</span>}
-              </button>
-            ))}
+            <b>{t?.name ?? (outside ? 'Other' : 'Blank')}</b>
+            {!t ? (
+              <span>{outside ? 'Any MCP client' : 'Start empty'}</span>
+            ) : (
+              t.role && <span>{t.role}</span>
+            )}
+          </button>
+        ))}
+      </div>
+      {outside ? (
+        <div className="list-new-says">
+          Its edits wait for someone to accept them, and it sees nothing of your private space,
+          until you allow more on its page.
+        </div>
+      ) : (
+        shown && (
+          <div className="list-new-says">
+            {shown.role ? `${shown.name} · ${shown.role}` : shown.name}. Comes with{' '}
+            {shown.skills.map((k) => k.name).join(', ')}, and {APPROVAL_SAYS[shown.approvals]}.
           </div>
-          {shown && (
-            <div className="list-new-says">
-              {shown.role ? `${shown.name} · ${shown.role}` : shown.name}. Comes with{' '}
-              {shown.skills.map((k) => k.name).join(', ')}, and {APPROVAL_SAYS[shown.approvals]}.
-            </div>
-          )}
-        </>
+        )
       )}
     </ListForm>
   );
