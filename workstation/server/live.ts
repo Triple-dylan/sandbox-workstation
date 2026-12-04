@@ -331,6 +331,15 @@ export class Live {
         { has: canOpenPage },
         { has: canOpenChat },
       );
+    if (touched.reads?.includes(userId))
+      change.lastRead = Object.fromEntries(
+        (
+          await store.sql.all(
+            'select conversation_id, last_read_at from reads where user_id = ?',
+            userId,
+          )
+        ).map((r) => [r.conversation_id, r.last_read_at]),
+      );
     let partsIn = false;
     for (const spaceId of touched.partsIn ?? []) partsIn ||= await inSpace(spaceId);
     if (this.parts && (touched.parts || partsIn || touched.partsFor?.includes(userId)))
@@ -345,7 +354,7 @@ function merge(all: Touched[]): Touched {
   for (const t of all) {
     if (t.resync) out.resync = true;
     if (t.parts) out.parts = true;
-    for (const kind of [...KINDS, 'spaces', 'users', 'partsFor', 'partsIn'] as const)
+    for (const kind of [...KINDS, 'spaces', 'users', 'partsFor', 'partsIn', 'reads'] as const)
       if (t[kind]?.length) out[kind] = [...new Set([...(out[kind] ?? []), ...t[kind]!])];
   }
   return out;

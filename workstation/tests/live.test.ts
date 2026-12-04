@@ -210,6 +210,9 @@ test('live: changes rebuild exactly what a fresh snapshot shows, for each person
   // Goals, initiatives and a new teammate's agent: the small lists.
   await store.createGoal(maya.id, { spaceId: launch.id, title: 'Ship by Friday' });
   await store.createInitiative(dylan.id, { spaceId: launch.id, title: 'Spring launch' });
+  // Dylan opens #design and reads it; Maya says something in #general, so she has read it.
+  await store.markRead(dylan.id, room.id);
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'Read up to here' });
   await settle();
 
   for (const b of [d, m, s]) {

@@ -233,6 +233,17 @@ export async function createApp(options: AppOptions) {
     },
   });
   const heartbeat = setInterval(() => live.ping(), 25_000);
+  // An outside agent turns from connected to idle with time alone: say so when it happens.
+  let quietCheckedAt = Date.now();
+  const quietCheck = setInterval(() => {
+    const from = quietCheckedAt;
+    quietCheckedAt = Date.now();
+    void seats
+      .wentQuiet(from, quietCheckedAt)
+      .then((quiet) => quiet && store.changed({ type: 'other', touched: { parts: true } }))
+      .catch((error) => console.error('Seat check failed:', error));
+  }, 60_000);
+  quietCheck.unref();
   // Deleted workspaces and pages are purged for good once their grace period is over, and dead
   // invite and sign-in links are cleared out: now, then every few hours.
   let purging: Promise<void> = Promise.resolve();
@@ -1343,6 +1354,7 @@ export async function createApp(options: AppOptions) {
       if (closed) return;
       closed = true;
       clearInterval(heartbeat);
+      clearInterval(quietCheck);
       live.close();
       clearInterval(purgeTimer);
       await engine.stop();

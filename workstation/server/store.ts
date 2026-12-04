@@ -422,6 +422,8 @@ export type Touched = {
   spaces?: Id[];
   /** …and these people fetch their whole snapshot again. */
   users?: Id[];
+  /** These people read a conversation: their own read marks go to them. */
+  reads?: Id[];
 };
 export type ChangeEvent = (
   | { type: 'message'; message: Message }
@@ -2562,7 +2564,12 @@ export class Store {
       if (actor.kind === 'human') await tx.run(READ, actorId, conversation.id, now());
       return toMessage((await tx.get('select * from messages where id = ?', messageId))!);
     });
-    this.changed({ type: 'message', message });
+    this.changed({
+      type: 'message',
+      message,
+      // A person who says something has read the conversation up to it.
+      ...(actor.kind === 'human' ? { touched: { messages: [message.id], reads: [actorId] } } : {}),
+    });
     return message;
   }
   /** Takes back something you said: only its author can, and only for a few minutes. */
@@ -2656,6 +2663,7 @@ export class Store {
     if (!conversation || !(await this.canReadConversation(userId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run(READ, userId, conversationId, now());
+    this.changed({ type: 'other', touched: { reads: [userId] } });
   }
 
   // ---------- agent work ----------

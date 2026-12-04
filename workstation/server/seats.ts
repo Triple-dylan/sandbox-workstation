@@ -164,6 +164,20 @@ export class Seats {
     return out;
   }
 
+  /**
+   * Whether any seat went quiet (its last call passed the connected window) between `from` and
+   * `to`. Nothing else announces that, so the app checks now and then and tells browsers.
+   */
+  async wentQuiet(from: number, to: number) {
+    const rows = await this.all(
+      'select max(last_used_at) as seen from agent_tokens where revoked = 0 group by agent_id',
+    );
+    return rows.some((r) => {
+      const quietAt = r.seen ? Date.parse(String(r.seen)) + LIVE_MS : NaN;
+      return quietAt > from && quietAt <= to;
+    });
+  }
+
   /** The seat, if this person owns it. */
   private async owned(actorId: Id, agentId: Id) {
     const agent = await this.store.user(agentId);

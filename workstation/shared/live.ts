@@ -46,6 +46,8 @@ export type Change = {
   conversations?: Conversation[];
   jobs?: Job[];
   approvals?: Approval[];
+  /** This person's read marks, whole, after they read something. */
+  lastRead?: Snapshot['lastRead'];
   /** Agents at work now, whole (it is short). */
   activity?: Snapshot['activity'];
   /** Every small list, whole, when one of them changed. */
@@ -115,6 +117,7 @@ export function applyChange(snapshot: Snapshot, change: Change): Snapshot {
       APPROVALS_KEPT,
     ),
     ...(change.activity ? { activity: change.activity } : {}),
+    ...(change.lastRead ? { lastRead: change.lastRead } : {}),
   };
   if (change.parts) {
     const parts = change.parts as Record<string, unknown>;
