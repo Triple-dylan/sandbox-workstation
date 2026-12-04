@@ -10,7 +10,8 @@ const KEPT = 5000;
 const BATCH_MS = 40;
 
 type Seen = { resources: Set<Id>; messages: Set<Id>; conversations: Set<Id> };
-type Stream = { userId: Id; legacy: boolean };
+/** `from`: the version this stream's browser already has; older changes are not sent to it again. */
+type Stream = { userId: Id; legacy: boolean; from: number };
 
 /**
  * Live updates. Each change says what it touched (`Touched`); every open browser is sent those
@@ -28,7 +29,7 @@ export class Live {
   readonly epoch = randomUUID().slice(0, 8);
   private readonly store: Store;
   private readonly kept: { v: number; touched: Touched }[] = [];
-  private pending: Touched[] = [];
+  private pending: { v: number; touched: Touched }[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Everything goes out in order: one batch, reconnect or ping at a time. */
   private chain: Promise<void> = Promise.resolve();
@@ -46,7 +47,7 @@ export class Live {
       const touched = touchedBy(event);
       this.kept.push({ v: store.version, touched });
       if (this.kept.length > KEPT) this.kept.splice(0, this.kept.length - KEPT);
-      this.pending.push(touched);
+      this.pending.push({ v: store.version, touched });
       this.timer ??= setTimeout(() => {
         this.timer = null;
         this.enqueue(() => this.flush());
@@ -76,18 +77,21 @@ export class Live {
     this.enqueue(async () => {
       if (res.destroyed || res.writableEnded) return;
       const legacy = since === null;
+      const at = Number(since?.split(':')[1]);
+      // A snapshot taken before the next batch goes out already holds what that batch has up to it.
+      const from = Math.max(this.sentUpTo, Number.isInteger(at) && !legacy ? at : 0);
       if (legacy) res.write(`data: ${this.sentUpTo}\n\n`);
       else {
         const missed = this.missedSince(since);
         if (missed === 'resync') this.write(res, 'resync', String(this.sentUpTo));
         else {
-          const change = missed && (await this.project(userId, missed));
+          const change = missed ? await this.project(userId, missed) : null;
           if (change === 'resync') this.write(res, 'resync', String(this.sentUpTo));
           else if (change) this.write(res, 'change', JSON.stringify(change));
           else this.write(res, 'v', String(this.sentUpTo));
         }
       }
-      this.streams.set(res, { userId, legacy });
+      this.streams.set(res, { userId, legacy, from });
     });
     res.on('close', () => this.streams.delete(res));
   }
@@ -121,7 +125,9 @@ export class Live {
   }
 
   private enqueue(work: () => Promise<void>) {
-    this.chain = this.chain.then(work).catch((error) => console.error('Live update failed:', error));
+    this.chain = this.chain
+      .then(work)
+      .catch((error) => console.error('Live update failed:', error));
   }
 
   private write(res: ServerResponse, event: string, data: string) {
@@ -142,24 +148,33 @@ export class Live {
   private missedSince(since: string): Touched | null | 'resync' {
     const [epoch, raw] = since.split(':');
     const v = Number(raw);
-    if (epoch !== this.epoch || !Number.isInteger(v) || v > this.sentUpTo) return 'resync';
-    if (v === this.sentUpTo) return null;
+    if (epoch !== this.epoch || !Number.isInteger(v) || v > this.store.version) return 'resync';
+    // Up to date, or ahead of what has gone out (a snapshot taken before the next batch): that
+    // batch reaches this stream too.
+    if (v >= this.sentUpTo) return null;
     const oldest = this.kept[0]?.v ?? Infinity;
     if (v < oldest - 1) return 'resync';
     return merge(this.kept.filter((k) => k.v > v && k.v <= this.sentUpTo).map((k) => k.touched));
   }
 
   private async flush() {
-    const batch = merge(this.pending.splice(0));
+    const batch = this.pending.splice(0);
     this.sentUpTo = this.store.version;
-    // Worked out once for each person, however many tabs they have open.
-    const byUser = new Map<Id, ServerResponse[]>();
+    // Worked out once for each person (and starting point), however many tabs they have open.
+    const groups = new Map<string, { userId: Id; from: number; open: ServerResponse[] }>();
     for (const [res, stream] of this.streams) {
       if (stream.legacy) res.write(`data: ${this.sentUpTo}\n\n`);
-      else byUser.set(stream.userId, [...(byUser.get(stream.userId) ?? []), res]);
+      else {
+        const key = `${stream.userId}:${stream.from}`;
+        const group = groups.get(key) ?? { userId: stream.userId, from: stream.from, open: [] };
+        group.open.push(res);
+        groups.set(key, group);
+      }
+      stream.from = this.sentUpTo;
     }
-    for (const [userId, open] of byUser) {
-      const change = await this.project(userId, batch);
+    for (const { userId, from, open } of groups.values()) {
+      const touched = merge(batch.filter((b) => b.v > from).map((b) => b.touched));
+      const change = await this.project(userId, touched);
       for (const res of open)
         if (change === 'resync') this.write(res, 'resync', String(this.sentUpTo));
         // Nothing they may see changed: only the version, so they know they are up to date.
@@ -170,14 +185,16 @@ export class Live {
 
   /** What this person may see of what was touched: a change, nothing, or fetch it all again. */
   private async project(userId: Id, touched: Touched): Promise<Change | null | 'resync'> {
-    if (touched.resync) return 'resync';
     const store = this.store;
+    if (touched.resync) return 'resync';
+    for (const spaceId of touched.spaces ?? [])
+      if (await store.isMember(userId, spaceId)) return 'resync';
     const seen = this.seenBy(userId);
     const change: Change = { v: this.sentUpTo };
     const gone: NonNullable<Change['gone']> = {};
-    const take = <K extends keyof NonNullable<Change['gone']>>(kind: K, id: Id) => {
+    const take = (kind: keyof Seen, id: Id) => {
       if (!seen[kind].delete(id)) return;
-      (gone[kind] ??= []).push(id);
+      gone[kind] = [...(gone[kind] ?? []), id];
     };
     for (const id of touched.resources ?? []) {
       const resource = await store.resource(id);
@@ -232,7 +249,7 @@ function merge(all: Touched[]): Touched {
   const out: Touched = {};
   for (const t of all) {
     if (t.resync) out.resync = true;
-    for (const kind of ['resources', 'messages', 'conversations'] as const)
+    for (const kind of ['resources', 'messages', 'conversations', 'spaces'] as const)
       if (t[kind]?.length) out[kind] = [...new Set([...(out[kind] ?? []), ...t[kind]!])];
   }
   return out;
