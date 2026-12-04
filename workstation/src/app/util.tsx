@@ -1,6 +1,7 @@
 import {
   FileText,
   Folder,
+  FolderKanban,
   Globe,
   Hash,
   Paperclip,
@@ -40,6 +41,7 @@ export const kindName: Record<string, string> = {
   canvas: 'Canvas',
   browser: 'Browser',
   asset: 'Asset',
+  project: 'Project',
   folder: 'Folder',
 };
 
@@ -47,6 +49,7 @@ export function KindIcon({ kind, size = 14 }: { kind: ResourceKind | 'channel'; 
   if (kind === 'sheet') return <Sheet size={size} aria-hidden="true" />;
   if (kind === 'deck') return <Presentation size={size} aria-hidden="true" />;
   if (kind === 'canvas') return <LayoutDashboard size={size} aria-hidden="true" />;
+  if (kind === 'project') return <FolderKanban size={size} aria-hidden="true" />;
   if (kind === 'browser') return <Globe size={size} aria-hidden="true" />;
   if (kind === 'folder') return <Folder size={size} aria-hidden="true" />;
   if (kind === 'channel') return <Hash size={size} aria-hidden="true" />;

@@ -109,6 +109,7 @@ const KIND_SAYS: Record<string, string> = {
   deck: 'Deck · slides to present',
   canvas: 'Canvas · a board to lay things out',
   browser: 'Browser · the web, shared with your team',
+  project: 'Project · tasks with owners and dates, toward the space’s initiatives',
   link: 'Linked · a Google Sheet, an Excel workbook, or a GitHub issue or pull request',
   file: 'From a file · .xlsx, .csv, .docx, .pptx and more',
 };

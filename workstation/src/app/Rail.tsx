@@ -34,7 +34,16 @@ type Ask = { label: string; ask: string };
 
 /** The few things worth doing with what is on screen, one click each. */
 const ASKS: Record<
-  'selection' | 'cells' | 'pieces' | 'doc' | 'sheet' | 'deck' | 'canvas' | 'chat' | 'space',
+  | 'selection'
+  | 'cells'
+  | 'pieces'
+  | 'doc'
+  | 'sheet'
+  | 'deck'
+  | 'project'
+  | 'canvas'
+  | 'chat'
+  | 'space',
   Ask[]
 > = {
   selection: [
@@ -120,6 +129,16 @@ const ASKS: Record<
       ask: 'Which slides are too long or unclear? Suggest shorter wording for each.',
     },
     { label: 'Speaker notes', ask: 'Draft short speaker notes for each slide.' },
+  ],
+  project: [
+    {
+      label: 'What is slipping',
+      ask: 'Which tasks and goals in this project are late or stuck, and what would unblock each?',
+    },
+    {
+      label: 'Plan the next week',
+      ask: 'Suggest the next tasks for this project, each tied to an initiative, with an owner and a date.',
+    },
   ],
   canvas: [
     {
