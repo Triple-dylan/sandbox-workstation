@@ -164,35 +164,56 @@ export const agentTemplate = (id: string | null | undefined) =>
  * edits wait for someone to accept them, it sees none of its owner's private space, and it has the
  * usual daily allowance for asking Sandbox's agents, until its owner changes that on its page.
  */
-export type OutsidePreset = { id: string; name: string; purpose: string };
+export type OutsidePreset = {
+  id: string;
+  name: string;
+  purpose: string;
+  /**
+   * How it signs in. browser: it opens a Sandbox page where its owner allows it, so no token is
+   * made or pasted; its setup line is the address alone. token: it has no browser sign-in (a bot
+   * on an API, or a tool without it), so it gets a token with its setup line.
+   */
+  signIn: 'browser' | 'token';
+};
 
 export const OUTSIDE_PRESETS: readonly OutsidePreset[] = [
   {
     id: 'claude-code',
     name: 'Claude Code',
     purpose: 'Works in code on my computer, and reads and reports back here.',
+    signIn: 'browser',
   },
   {
     id: 'codex',
     name: 'Codex',
     purpose: 'Works in code on my computer, and reads and reports back here.',
+    signIn: 'browser',
   },
   {
     id: 'grok-build',
     name: 'Grok Build',
     purpose: 'Builds with Grok, and reads and reports back here.',
+    signIn: 'browser',
   },
   {
     id: 'hermes',
     name: 'Hermes',
     purpose: 'My Hermes agent: reads what the workspace shares and helps where asked.',
+    signIn: 'browser',
   },
   {
     id: 'grok-bot',
     name: 'Grok bot',
     purpose: 'A Grok bot on the xAI API that reads and posts here.',
+    signIn: 'token',
   },
 ];
 
 export const outsidePreset = (id: string | null | undefined) =>
   OUTSIDE_PRESETS.find((p) => p.id === id);
+
+/** The preset an outside agent was most likely made from, by its name ("Claude Code", "My Codex"). */
+export const presetFor = (seatName: string) => {
+  const named = seatName.trim().toLowerCase();
+  return OUTSIDE_PRESETS.find((p) => named.includes(p.name.toLowerCase()));
+};
