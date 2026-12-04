@@ -7148,6 +7148,11 @@ select:focus-visible {
   color: #666;
   font-size: 13px;
 }
+/* Over the last picture the browser sent, so it reads as paused, not live. */
+.browser-wait.over {
+  background: rgb(255 255 255 / 0.78);
+  color: #333;
+}
 .browser-pointer {
   position: absolute;
   pointer-events: none;
