@@ -1,5 +1,4 @@
 import { brotliCompress, constants, gzip } from 'node:zlib';
-import { promisify } from 'node:util';
 
 /**
  * Response compression. JSON from `send()` is compressed as it goes out, off the main thread;
@@ -27,9 +26,6 @@ export function pickEncoding(accept: string | string[] | undefined): Encoding | 
   return null;
 }
 
-const brotli = promisify(brotliCompress);
-const gzipAsync = promisify(gzip);
-
 /**
  * Compresses a response body. Measured on a 4.3 MB snapshot: brotli quality 4 gives 373 KB in
  * 62 ms, smaller and faster than quality 5; gzip level 4 gives 1.21 MB in 83 ms where level 6
@@ -37,15 +33,23 @@ const gzipAsync = promisify(gzip);
  * per request.
  */
 export function compress(body: Buffer, encoding: Encoding): Promise<Buffer> {
-  return encoding === 'br'
-    ? brotli(body, {
+  // Plain callbacks rather than promisify: the in-page build has no zlib, and must not touch it
+  // until something is compressed, which there never happens.
+  return new Promise((resolve, reject) => {
+    const done = (error: Error | null, out: Buffer) => (error ? reject(error) : resolve(out));
+    if (encoding === 'gzip') return gzip(body, { level: 4 }, done);
+    brotliCompress(
+      body,
+      {
         params: {
           [constants.BROTLI_PARAM_QUALITY]: 4,
           [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
           [constants.BROTLI_PARAM_SIZE_HINT]: body.length,
         },
-      })
-    : gzipAsync(body, { level: 4 });
+      },
+      done,
+    );
+  });
 }
 
 /** File types worth compressing; images and fonts already are. */
