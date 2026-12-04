@@ -883,6 +883,7 @@ export async function createApp(options: AppOptions) {
           purpose: str('purpose'),
           instructions: str('instructions'),
           spaceId: str('spaceId') || null,
+          template: str('template') || null,
         }),
       );
     if (path === '/api/skills' && method === 'POST')

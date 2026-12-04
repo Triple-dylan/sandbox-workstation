@@ -6154,6 +6154,35 @@ select:focus-visible {
   background: var(--wash-2);
   border-color: var(--ink-3);
 }
+.list-new-templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 4px;
+}
+.list-new-templates button {
+  display: grid;
+  gap: 1px;
+  padding: 5px 7px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.25;
+}
+.list-new-templates button b {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.list-new-templates button:hover {
+  color: var(--ink);
+  background: var(--wash);
+}
+.list-new-templates button[aria-checked='true'] {
+  color: var(--ink);
+  background: var(--wash-2);
+  border-color: var(--ink-3);
+}
 .list-new-says {
   color: var(--ink-3);
   font-size: 12px;

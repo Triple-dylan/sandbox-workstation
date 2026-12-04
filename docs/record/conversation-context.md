@@ -520,3 +520,9 @@ On the agent dropdown: "Idk if the agent drop down makes a ton of sense. I think
 2026-11-26, correcting a one-page "personal context" plan: "it shouldnt be a personal context page holy shit man. how do you think this harness is supposed to work? comsmolidates context, raw sources provided, the existing pages, and hte graph view to explore that context." Then: "or maybe there are pages the agent uses but please do not confuse things", and: "I need you to pause and take a step back and make it clear to me you know how agetns and use context are managed. this is a core pillar of the whole product"
 
 2026-11-27, on agent looks: "Lets look at making our own custom animations and designs for our agents. we can begin thinking about moving away from the spheres and something original to us". After seeing Trace, Tiles and Bloom side by side: "the tiles seem ok. still want to potentially explore others, but this is good. lets use the tiles for now. bloom stinks, trace could have some juice but hte shapes you used stink, drop orbs entierly"
+
+2026-12-02, on agents: "We also want to think about pre-built templates agents to pick from". On the template plan: "I like it, I think we could have more fun names for some of these agents - sci fi, medieval, or mystical feeling. Everything else looks good"
+
+2026-12-02, after seeing the template names mapped to roles: "Eh let's do normal names. Except loremaster".
+
+2026-12-02, on the templates: "Loremaster should be the context manager. Let's look at custom skills for all these and what we can do to further optimize".
