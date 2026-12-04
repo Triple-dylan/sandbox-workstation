@@ -9,7 +9,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=300000 tests/*.test.ts",
     "test:e2e": "node --disable-warning=ExperimentalWarning --test tests/e2e/*.test.ts",
     "format": "prettier --write src server shared sync tests evals scripts connector vite.config.ts",
     "format:check": "prettier --check src server shared sync tests evals scripts connector vite.config.ts",

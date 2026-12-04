@@ -1277,7 +1277,7 @@ export async function createApp(options: AppOptions) {
       closed = true;
       clearInterval(heartbeat);
       clearInterval(purgeTimer);
-      engine.stop();
+      await engine.stop();
       webhooks.stop();
       asks.stop();
       mcp.stop();
