@@ -19,7 +19,7 @@ import { sameTarget, useWorkspace, type Target } from './workspace.tsx';
 import { DRAG, atWork, waitingOn } from './scope.ts';
 import { seenAt } from './saved.ts';
 import { agentChat, talkTo } from './agentChat.ts';
-import { seatSays } from '../features/agents/presence.ts';
+import { seatSays, seatState } from '../features/agents/presence.ts';
 import {
   JoinWorkspace,
   NewAgent,
@@ -104,7 +104,6 @@ export function Sidebar() {
       return page ? `in ${page.title}` : 'working';
     }
     if (agentState(a.id, s.jobs) === 'waiting') return 'needs a yes';
-    if (a.role === 'outside') return seatSays(s, a.id);
     const watched = s.watches
       .filter((w) => w.agentId === a.id)
       .map((w) => resource(w.resourceId)?.title)
@@ -205,6 +204,9 @@ export function Sidebar() {
 
   const agentRow = (a: User) => {
     const status = agentStatus(a);
+    // One that runs elsewhere: a dot for whether it is connected, the words on hover, so the
+    // narrow list keeps its name readable.
+    const seat = a.role === 'outside' && !status ? seatState(s, a.id).state : null;
     return (
       <button
         key={a.id}
@@ -230,7 +232,14 @@ export function Sidebar() {
           state={status && !status.startsWith('watching') ? 'working' : agentState(a.id, s.jobs)}
         />
         <span className="truncate">{a.name}</span>
-        {status ? (
+        {seat ? (
+          <small
+            className={`seat-dot ${seat}`}
+            role="img"
+            aria-label={seatSays(s, a.id)}
+            title={seatSays(s, a.id)}
+          />
+        ) : status ? (
           <small>{status}</small>
         ) : (
           a.role === 'personal' &&
