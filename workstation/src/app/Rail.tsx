@@ -3,6 +3,7 @@ import { IncomingRequests, OutgoingRequests, SendDraft, draftFor } from './Agent
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
+  AtSign,
   ChevronDown,
   ChevronsRight,
   Copy,
@@ -21,13 +22,14 @@ import {
 } from 'lucide-react';
 import { api } from '../data/client.ts';
 import { Character, agentState } from '../features/agents/Character.tsx';
-import { ApprovalCard, SourceChips } from '../features/feed/Feed.tsx';
+import { ApprovalCard } from '../features/feed/Feed.tsx';
 import { ShareMenu, type Shared } from '../features/share/Share.tsx';
-import { Md, chatTitle, scopeOf } from './util.tsx';
+import { KindIcon, Md, chatTitle, scopeOf } from './util.tsx';
 import { useWorkspace } from './workspace.tsx';
 import { DRAG } from './scope.ts';
 import { bringIn } from '../features/import/bringIn.ts';
 import { addressed, useMentions } from '../features/feed/mentions.tsx';
+import { NO_ANSWER } from '../../shared/types.ts';
 import type { Id, Message, Resource } from '../../shared/types.ts';
 
 type Ask = { label: string; ask: string };
@@ -209,6 +211,8 @@ export function Rail({ docked }: { docked: boolean }) {
   const seesButton = useRef<HTMLButtonElement>(null);
   useClickAway(menu === 'sees', () => setMenu(null), seesMenu, seesButton);
   const [sharing, setSharing] = useState<{ id: Id; text: string } | null>(null);
+  // Which hand-off answers show the question your agent passed on (folded by default).
+  const [showAsked, setShowAsked] = useState<Id | null>(null);
   const [picked, setPicked] = useState<{ id: Id; text: string; top: number; left: number } | null>(
     null,
   );
@@ -346,13 +350,12 @@ export function Rail({ docked }: { docked: boolean }) {
     .map((t) => (t?.type === 'page' ? resource(t.id) : undefined))
     .find((r) => r?.kind === 'canvas');
   const asking = ui.asking && resource(ui.asking.resourceId) ? ui.asking : null;
-  const status = busy
-    ? 'Working on it'
-    : asking
-      ? 'Looking at your selection'
-      : ui.selection.length
-        ? `Looking at ${ui.selection.length} selected`
-        : 'Only you see this';
+  // While the rail is open, its card below is the one sign of the work you asked for here.
+  const status = asking
+    ? 'Looking at your selection'
+    : ui.selection.length
+      ? `Looking at ${ui.selection.length} selected`
+      : 'Only you see this';
 
   const suggestions =
     ASKS[
@@ -510,21 +513,84 @@ export function Rail({ docked }: { docked: boolean }) {
     thread.at(-1)?.authorId === s.me.id;
   const latest = earlier ? thread : thread.slice(Math.max(0, lastAsk - 1)).slice(-6);
 
+  /** What an answer read and drew on, as one quiet line: the pages it used first. */
+  const sources = (m: Message) => {
+    const used = m.sourceIds.map((id) => resource(id)).filter((r): r is Resource => !!r);
+    const read = m.read.filter((t) => !used.some((r) => r.title === t.replace(/ \(pinned\)$/, '')));
+    if (!used.length && !read.length) return null;
+    return (
+      <p className="rail-read">
+        <span>Read</span>
+        {used.map((r) => (
+          <button
+            key={r.id}
+            onClick={() => open({ type: 'page', id: r.id }, true)}
+            title="Open beside"
+          >
+            <KindIcon kind={r.kind} size={11} /> {r.title}
+          </button>
+        ))}
+        {read.map((title) => {
+          const page = s.resources.find(
+            (r) => r.title === title.replace(/ \(pinned\)$/, '') && r.kind !== 'folder',
+          );
+          return page ? (
+            <button key={title} onClick={() => open({ type: 'page', id: page.id }, true)}>
+              {title}
+            </button>
+          ) : (
+            <i key={title}>{title}</i>
+          );
+        })}
+        <button
+          className="rail-read-add"
+          aria-label="Give it another page to read"
+          title="Give it another page to read next time"
+          onClick={() =>
+            pick({
+              title: 'Add a page for your agent to read',
+              onPick: (t) => {
+                if (t.type !== 'page') return;
+                setUi({ barExtras: [...new Set([...ui.barExtras, t.id])].slice(0, 6) });
+                notify(`It will read ${resource(t.id)?.title ?? 'that page'} too.`);
+              },
+            })
+          }
+        >
+          <Plus size={11} />
+        </button>
+      </p>
+    );
+  };
+
   const answer = (m: Message) => {
     const about = aboutOf(m);
+    // An answer that failed has nothing worth sharing or sending.
+    const failed =
+      s.jobs.find((j) => j.id === m.jobId)?.status === 'failed' || m.text === NO_ANSWER;
     const aboutPage = about && resource(about.resourceId);
     const done = shared[m.id];
     return (
       <div key={m.id} className="rail-answer" data-answer={m.id}>
         <p className="rail-who">
           <Character agent={user(m.authorId) ?? myAgent} size={18} />
-          {user(m.authorId)?.id === myAgent.id
-            ? 'Your agent'
-            : m.sharedFrom
-              ? `${user(m.authorId)?.name} · sent by ${user(m.sharedFrom.ownerId)?.name}`
-              : m.asked
-                ? `${user(m.authorId)?.name} answered ${user(m.asked.agentId)?.id === myAgent.id ? 'your agent' : user(m.asked.agentId)?.name}`
-                : `${user(m.authorId)?.name} · only you see this`}
+          {user(m.authorId)?.id === myAgent.id ? (
+            'Your agent'
+          ) : m.sharedFrom ? (
+            `${user(m.authorId)?.name} · sent by ${user(m.sharedFrom.ownerId)?.name}`
+          ) : m.asked ? (
+            <button
+              className="rail-asked-toggle"
+              aria-expanded={showAsked === m.id}
+              title="What it was asked"
+              onClick={() => setShowAsked(showAsked === m.id ? null : m.id)}
+            >
+              {`${user(m.authorId)?.name} answered ${user(m.asked.agentId)?.id === myAgent.id ? 'your agent' : user(m.asked.agentId)?.name}`}
+              <ChevronDown size={12} />
+            </button>
+          ) : (
+            `${user(m.authorId)?.name} · only you see this`
+          )}
           {m.runtime === 'scripted' && <span className="tag">scripted stand-in</span>}
           {m.runtime === 'nous' && (
             <span className="tag" title="OpenAI could not answer, so Claude Sonnet 5.5 did">
@@ -532,7 +598,7 @@ export function Rail({ docked }: { docked: boolean }) {
             </span>
           )}
         </p>
-        {m.asked && (
+        {m.asked && showAsked === m.id && (
           <p className="rail-asked">
             {user(m.asked.agentId)?.id === myAgent.id
               ? 'Your agent asked'
@@ -554,39 +620,6 @@ export function Rail({ docked }: { docked: boolean }) {
         <div className={done ? 'rail-text was-shared' : 'rail-text'}>
           <Md text={m.text} />
         </div>
-        {m.read.length > 0 && (
-          <p className="rail-read">
-            <span>Read</span>
-            {m.read.map((title) => {
-              const page = s.resources.find(
-                (r) => r.title === title.replace(/ \(pinned\)$/, '') && r.kind !== 'folder',
-              );
-              return page ? (
-                <button key={title} onClick={() => open({ type: 'page', id: page.id }, true)}>
-                  {title}
-                </button>
-              ) : (
-                <i key={title}>{title}</i>
-              );
-            })}
-            <button
-              className="rail-read-add"
-              title="Give it another page to read next time"
-              onClick={() =>
-                pick({
-                  title: 'Add a page for your agent to read',
-                  onPick: (t) => {
-                    if (t.type !== 'page') return;
-                    setUi({ barExtras: [...new Set([...ui.barExtras, t.id])].slice(0, 6) });
-                    notify(`It will read ${resource(t.id)?.title ?? 'that page'} too.`);
-                  },
-                })
-              }
-            >
-              <Plus size={11} /> page
-            </button>
-          </p>
-        )}
         {m.id === lastAnswerId && m.replies.length > 0 && !m.approvalId && (
           <p className="rail-replies">
             {m.replies.map((r) => (
@@ -604,75 +637,101 @@ export function Rail({ docked }: { docked: boolean }) {
           const failed = s.jobs.find((j) => j.id === m.jobId)?.status === 'failed';
           return <SendDraft request={request} text={failed ? '' : m.text} />;
         })()}
-        {m.asked && user(m.authorId)?.role === 'project' && (
-          <button
-            className="link rail-direct"
-            onClick={() => {
-              setText(`@${user(m.authorId)!.name} `);
-              box.current?.focus();
-            }}
-          >
-            Ask {user(m.authorId)!.name} directly
-          </button>
-        )}
-        {done ? (
-          <p className="rail-shared">
-            <Share size={11} /> Shared to <b>{done.label}</b>
-            {Date.now() - done.at < 10 * 60_000 && (
-              <button className="link" onClick={() => void takeBack(m)}>
-                Undo
-              </button>
-            )}
-          </p>
-        ) : (
-          <p className="rail-actions">
-            <button
-              onClick={() => setSharing(sharing?.id === m.id ? null : { id: m.id, text: m.text })}
-              aria-expanded={sharing?.id === m.id}
-            >
-              <Share size={12} /> Share
-            </button>
-            {about && aboutPage?.kind === 'doc' && (
-              <button
-                onClick={() =>
-                  void ask('Suggest an edit to this line based on what you just said.', {
-                    anchor: about,
-                  })
-                }
-              >
-                <Sparkles size={12} /> Suggest an edit
-              </button>
-            )}
-            {canvas && (
-              <button onClick={() => void putOnBoard(m, canvas)}>
-                <LayoutDashboard size={12} /> Put on the board
-              </button>
-            )}
-            {replyKey && !m.approvalId && (
-              <button
-                title={`Put this in the reply box for ${replyName}. You send it.`}
-                onClick={() => {
-                  setUi((old) => ({ drafts: { ...old.drafts, [replyKey]: m.text } }));
-                  notify(
-                    `Drafted in the reply box for ${replyName}. Nothing is sent until you send it.`,
-                  );
-                }}
-              >
-                <MessageSquareReply size={12} /> Use as my reply
-              </button>
-            )}
-            {!m.approvalId && (
-              <button onClick={(e) => sendTo(m, e)} title="Draft it to a teammate; you send it">
-                <Send size={12} /> Send to…
-              </button>
-            )}
-            {!m.approvalId && pageLength(m.text) && (
-              <button onClick={() => void saveAsPage(m)}>
-                <FilePlus2 size={12} /> Save as a page
-              </button>
-            )}
-          </p>
-        )}
+        <div className="rail-foot">
+          {sources(m)}
+          {done ? (
+            <p className="rail-shared">
+              <Share size={11} /> Shared to <b>{done.label}</b>
+              {Date.now() - done.at < 10 * 60_000 && (
+                <button className="link" onClick={() => void takeBack(m)}>
+                  Undo
+                </button>
+              )}
+            </p>
+          ) : (
+            !failed && (
+              // Quiet until you point at the answer: one row of small icons, not a row of buttons.
+              <p className="rail-actions">
+                <button
+                  aria-label="Share"
+                  title="Share"
+                  onClick={() =>
+                    setSharing(sharing?.id === m.id ? null : { id: m.id, text: m.text })
+                  }
+                  aria-expanded={sharing?.id === m.id}
+                >
+                  <Share size={13} />
+                </button>
+                {about && aboutPage?.kind === 'doc' && (
+                  <button
+                    aria-label="Suggest an edit"
+                    title="Suggest an edit to this line"
+                    onClick={() =>
+                      void ask('Suggest an edit to this line based on what you just said.', {
+                        anchor: about,
+                      })
+                    }
+                  >
+                    <Sparkles size={13} />
+                  </button>
+                )}
+                {canvas && (
+                  <button
+                    aria-label="Put on the board"
+                    title="Put on the board"
+                    onClick={() => void putOnBoard(m, canvas)}
+                  >
+                    <LayoutDashboard size={13} />
+                  </button>
+                )}
+                {replyKey && !m.approvalId && (
+                  <button
+                    aria-label="Use as my reply"
+                    title={`Use as my reply to ${replyName}. You send it.`}
+                    onClick={() => {
+                      setUi((old) => ({ drafts: { ...old.drafts, [replyKey]: m.text } }));
+                      notify(
+                        `Drafted in the reply box for ${replyName}. Nothing is sent until you send it.`,
+                      );
+                    }}
+                  >
+                    <MessageSquareReply size={13} />
+                  </button>
+                )}
+                {!m.approvalId && (
+                  <button
+                    aria-label="Send to…"
+                    title="Send to a teammate: you send it"
+                    onClick={(e) => sendTo(m, e)}
+                  >
+                    <Send size={13} />
+                  </button>
+                )}
+                {!m.approvalId && pageLength(m.text) && (
+                  <button
+                    aria-label="Save as a page"
+                    title="Save as a page"
+                    onClick={() => void saveAsPage(m)}
+                  >
+                    <FilePlus2 size={13} />
+                  </button>
+                )}
+                {m.asked && user(m.authorId)?.role === 'project' && (
+                  <button
+                    aria-label={`Ask ${user(m.authorId)!.name} directly`}
+                    title={`Ask ${user(m.authorId)!.name} directly`}
+                    onClick={() => {
+                      setText(`@${user(m.authorId)!.name} `);
+                      box.current?.focus();
+                    }}
+                  >
+                    <AtSign size={13} />
+                  </button>
+                )}
+              </p>
+            )
+          )}
+        </div>
         {sharing?.id === m.id && (
           <ShareMenu
             m={m}
@@ -682,7 +741,6 @@ export function Rail({ docked }: { docked: boolean }) {
             onClose={() => setSharing(null)}
           />
         )}
-        <SourceChips ids={m.sourceIds} />
       </div>
     );
   };
@@ -706,11 +764,11 @@ export function Rail({ docked }: { docked: boolean }) {
       }}
     >
       <header className="rail-top">
-        <Character agent={myAgent} size={30} state={state} />
+        <Character agent={myAgent} size={30} state={busy ? 'idle' : state} />
         <span className="rail-title">
           <strong>Your agent</strong>
           <small>
-            <i className={working ? 'on' : ''} />
+            <i className={working && !busy ? 'on' : ''} />
             {status}
             {s.runtime.id === 'none' ? ' · not connected on this server' : ''}
           </small>
@@ -730,42 +788,6 @@ export function Rail({ docked }: { docked: boolean }) {
           <ChevronsRight size={15} />
         </button>
       </header>
-
-      <div className="rail-do" aria-label="Quick asks">
-        <small>
-          {asking
-            ? 'For your selection'
-            : chat
-              ? 'For this conversation'
-              : page?.kind === 'canvas'
-                ? 'For this board'
-                : page
-                  ? 'For this page'
-                  : 'For this space'}
-        </small>
-        <div>
-          {suggestions.map((sug, i) => (
-            <button
-              key={sug.label}
-              className={i === 0 ? 'first' : ''}
-              onClick={() => void put(sug.ask)}
-              disabled={!!busy}
-            >
-              {sug.label}
-            </button>
-          ))}
-          {skills.slice(0, 3).map((k) => (
-            <button
-              key={k.id}
-              title={k.description}
-              onClick={() => void put(`Use your skill "${k.name}" on what I am looking at.`)}
-              disabled={!!busy}
-            >
-              <Zap size={11} /> {k.name}
-            </button>
-          ))}
-        </div>
-      </div>
 
       <div className="rail-body" ref={body} onScroll={() => picked && setPicked(null)}>
         <IncomingRequests />
@@ -843,6 +865,44 @@ export function Rail({ docked }: { docked: boolean }) {
               </button>
             </p>
             <span className="rail-progress" />
+          </div>
+        )}
+        {/* Quick asks sit after the conversation, not pinned over it, and step aside while it works. */}
+        {!busy && (
+          <div className="rail-do" aria-label="Quick asks">
+            <small>
+              {asking
+                ? 'For your selection'
+                : chat
+                  ? 'For this conversation'
+                  : page?.kind === 'canvas'
+                    ? 'For this board'
+                    : page
+                      ? 'For this page'
+                      : 'For this space'}
+            </small>
+            <div>
+              {suggestions.map((sug, i) => (
+                <button
+                  key={sug.label}
+                  className={i === 0 ? 'first' : ''}
+                  onClick={() => void put(sug.ask)}
+                  disabled={!!busy}
+                >
+                  {sug.label}
+                </button>
+              ))}
+              {skills.slice(0, 3).map((k) => (
+                <button
+                  key={k.id}
+                  title={k.description}
+                  onClick={() => void put(`Use your skill "${k.name}" on what I am looking at.`)}
+                  disabled={!!busy}
+                >
+                  <Zap size={11} /> {k.name}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
