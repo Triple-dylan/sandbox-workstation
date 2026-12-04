@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '../data/client.ts';
 import { Actor, Avatar, Character, agentState } from '../features/agents/Character.tsx';
-import { KindIcon, ago, chatTitle, kindName } from '../app/util.tsx';
+import { KindIcon, chatTitle, kindName } from '../app/util.tsx';
 import { useWorkspace, type Target } from '../app/workspace.tsx';
 import { agentLabel, atWork, jobsOutsideRail, usedIn } from '../app/scope.ts';
 import type { Resource, User } from '../../shared/types.ts';
@@ -405,8 +405,8 @@ export function Pane({
               ))}
           {working.map((a) => (
             <span key={a.id} className="at-work" title={`${agentLabel(s, a.id)} is working here`}>
+              {/* A quiet presence: the tile alone, its name in the tooltip, so the title keeps its room. */}
               <Character agent={a} size={20} state="working" />
-              <small>{a.name} is working</small>
             </span>
           ))}
           {others.map((u) => (
@@ -452,11 +452,7 @@ export function Pane({
                     <Avatar key={u.id} user={u} size={16} />
                   ))}
               </span>
-              {said} said ·{' '}
-              {ago(
-                s.messages.filter((m) => m.conversationId === feed!.id && !m.anchor).at(-1)!
-                  .createdAt,
-              )}
+              {said}
             </button>
           )}
           {page && page.kind !== 'doc' && (

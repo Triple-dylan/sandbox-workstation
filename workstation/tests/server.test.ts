@@ -488,6 +488,34 @@ test('openai runtime: waits and retries when rate limited, then says so plainly'
   assert.equal(broke.calls(), 1);
 });
 
+test('openai runtime: a whole-page draft has room, and one cut off at the limit says so', async () => {
+  const sent: { max_completion_tokens: number }[] = [];
+  let calls = 0;
+  const runtime = createOpenAIRuntime({
+    apiKey: PLACEHOLDER_KEY,
+    dailyTokenLimit: 1e9,
+    usageToday: () => 0,
+    addUsage: () => {},
+    fetch: (async (_url: string, init: RequestInit) => {
+      calls++;
+      sent.push(JSON.parse(String(init.body)));
+      // What gpt-6-luna sent back on 2026-12-03 when its reasoning used up the allowance.
+      return new Response(
+        JSON.stringify({
+          usage: { total_tokens: 900 },
+          choices: [{ finish_reason: 'length', message: { content: '' } }],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch,
+  });
+  const result = await runtime.run({ request: 'restructure this page', context: {} } as never);
+  assert.ok(sent[0].max_completion_tokens >= 4000, 'room for a page rewritten as a suggestion');
+  assert.match(result.reply ?? '', /ran past its length limit/);
+  assert.equal(result.malformed, undefined, 'not retried: a retry would be cut off the same way');
+  assert.equal(calls, 1);
+});
+
 test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, labelled and counted', async () => {
   const answer = (reply: string, extra: Record<string, unknown> = {}) =>
     new Response(

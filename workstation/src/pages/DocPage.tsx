@@ -770,7 +770,11 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
           </span>
         )}
         {github ? <GitHubStatus page={page} /> : null}
-        <span className="doc-meta">
+        {/* Who saved it is in the tooltip; the line itself stays short so the tools never spill. */}
+        <span
+          className="doc-meta"
+          title={by ? `Last changed by ${by.name}, ${ago(page.updatedAt)}` : undefined}
+        >
           {github
             ? 'Follows GitHub'
             : locked
@@ -778,7 +782,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
               : state === 'saving'
                 ? 'Saving…'
                 : 'Saved'}
-          {by ? ` · ${by.name}, ${ago(page.updatedAt)}` : ''}
+          {by ? ` · ${ago(page.updatedAt)}` : ''}
         </span>
         <button
           aria-expanded={!!revisions}
