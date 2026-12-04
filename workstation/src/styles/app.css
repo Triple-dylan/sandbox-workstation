@@ -271,7 +271,9 @@ button.danger {
   touch-action: none;
   user-select: none;
   pointer-events: none;
-  transition: opacity 0.25s;
+  transition:
+    opacity 0.25s,
+    gap 0.4s;
 }
 .graph-node > * {
   pointer-events: auto;
@@ -379,25 +381,39 @@ button.danger {
   position: absolute;
   pointer-events: none;
 }
-/* Agents at work circle the node they are working on; each keeps its place on the ring. */
+/* Agents at work circle the node they are working on, evenly spaced, turning together as one ring. */
 .graph-orbit {
+  --ring: 30px;
+  --plate: 36px;
+  --orbit-period: 18s;
   position: absolute;
   width: 0;
   height: 0;
   z-index: 6;
+  animation: graph-orbit-in 0.4s ease-out;
 }
-/* The path they travel: faint, so a node with work going on reads at a glance. */
-.graph-orbit::before {
-  content: '';
+/* One quiet track per node, however many agents travel it. */
+.graph-orbit-track {
   position: absolute;
   left: calc(var(--ring) * -1);
   top: calc(var(--ring) * -1);
   width: calc(var(--ring) * 2);
   height: calc(var(--ring) * 2);
   border-radius: 50%;
-  border: 1px dashed var(--ink-3);
-  opacity: 0.55;
+  border: 1px solid var(--ink-3);
+  opacity: 0.28;
   pointer-events: none;
+  transition:
+    width 0.5s,
+    height 0.5s,
+    left 0.5s,
+    top 0.5s;
+}
+.graph-orbit-spin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  animation: graph-orbit-spin var(--orbit-period) linear infinite;
 }
 .graph-orbit-arm {
   position: absolute;
@@ -405,7 +421,8 @@ button.danger {
   top: 0;
   transform-origin: 0 0;
   transform: rotate(calc(var(--turn) * 1turn));
-  animation: graph-orbit 14s linear infinite;
+  /* When an agent joins or leaves, the others glide to their new places. */
+  transition: transform 0.6s ease;
 }
 .graph-orbiter {
   position: absolute;
@@ -418,49 +435,79 @@ button.danger {
   cursor: pointer;
   display: grid;
   border-radius: 50%;
+  transition: left 0.5s;
+  animation: graph-orbit-in 0.4s ease-out;
 }
 .graph-orbiter:focus-visible {
   outline: 1.5px solid var(--ink);
   outline-offset: 2px;
 }
+/* Undo the arm's own angle, then the ring's turn, so every mark stays upright. */
 .graph-orbiter-upright {
   display: grid;
+  transform: rotate(calc(var(--turn) * -1turn));
+  transition: transform 0.6s ease;
+}
+.graph-orbiter-face {
+  display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: var(--plate);
+  height: var(--plate);
   border-radius: 50%;
   background: var(--paper);
-  box-shadow: var(--shadow);
-  transform: rotate(calc(var(--turn) * -1turn));
-  animation: graph-orbit-upright 14s linear infinite;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+  animation: graph-orbit-upright var(--orbit-period) linear infinite;
+  transition:
+    width 0.5s,
+    height 0.5s,
+    box-shadow 0.18s;
 }
-.graph-orbit.held .graph-orbit-arm,
-.graph-orbit.held .graph-orbiter-upright {
+.graph-orbiter:hover .graph-orbiter-face,
+.graph-orbiter:focus-visible .graph-orbiter-face {
+  box-shadow: var(--shadow);
+}
+.graph-orbit-more {
+  cursor: default;
+}
+.graph-orbit-more .graph-orbiter-face {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+/* Reading one agent stops the whole ring, so the spacing never drifts. */
+.graph-orbit.held .graph-orbit-spin,
+.graph-orbit.held .graph-orbiter-face {
   animation-play-state: paused;
 }
 .graph-doing {
   z-index: 9;
   width: 240px;
 }
-@keyframes graph-orbit {
+/* A node with agents around it moves its label below their track. */
+.graph-node.has-orbit {
+  gap: var(--orbit-gap);
+}
+@keyframes graph-orbit-in {
   from {
-    transform: rotate(calc(var(--turn) * 1turn));
+    opacity: 0;
   }
+}
+@keyframes graph-orbit-spin {
   to {
-    transform: rotate(calc((var(--turn) + 1) * 1turn));
+    transform: rotate(1turn);
   }
 }
 @keyframes graph-orbit-upright {
-  from {
-    transform: rotate(calc(var(--turn) * -1turn));
-  }
   to {
-    transform: rotate(calc((var(--turn) + 1) * -1turn));
+    transform: rotate(-1turn);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .graph-orbit-arm,
-  .graph-orbiter-upright {
+  .graph-orbit-spin,
+  .graph-orbiter-face,
+  .graph-orbit,
+  .graph-orbiter {
     animation: none;
   }
 }
@@ -905,6 +952,59 @@ button.danger {
 @keyframes tile-blink {
   50% {
     opacity: 0.15;
+  }
+}
+/* Alive (sign-in): no fixed pattern; light passes through all nine tiles alike, in the mark's own rhythm.
+   --phase orders the tiles; three periods and start offsets keep the marks out of step. */
+.agent-mark.alive .tile.on,
+.agent-mark.alive .tile.off {
+  --lo: 0.2;
+  --hi: 0.95;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tile-alive var(--period) ease-in-out infinite;
+  animation-delay: calc(var(--phase) * var(--gap) - var(--offset));
+}
+.agent-mark.motion-ripple {
+  --period: 4.8s;
+  --gap: 0.8s;
+  --offset: 0s;
+}
+.agent-mark.motion-ripple .tile {
+  --phase: var(--dist);
+}
+.agent-mark.motion-wave {
+  --period: 6.2s;
+  --gap: 0.6s;
+  --offset: 2.1s;
+}
+.agent-mark.motion-wave .tile {
+  --phase: calc(var(--row) + var(--col));
+}
+.agent-mark.motion-orbit {
+  --period: 7.4s;
+  --gap: 0.46s;
+  --offset: 4.3s;
+}
+.agent-mark.motion-orbit .tile {
+  --phase: var(--step);
+}
+.agent-mark.motion-orbit .tile.mid {
+  --phase: 9;
+}
+@keyframes tile-alive {
+  0%,
+  100% {
+    opacity: var(--lo);
+    transform: scale(1);
+  }
+  22% {
+    opacity: var(--hi);
+    transform: scale(1.08);
+  }
+  60% {
+    opacity: var(--lo);
+    transform: scale(1);
   }
 }
 /* Reduced motion: each state holds still, and still reads differently. */
@@ -7284,6 +7384,42 @@ select:focus-visible {
   font-size: 12px;
   color: var(--ink-3);
 }
+.graph-preview-link {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: -4px 16px 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+  text-decoration: none;
+  min-width: 0;
+}
+.graph-preview-link:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.graph-preview-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: -4px 16px 10px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.graph-preview-context button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.graph-preview-context button:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
 .graph-preview-body {
   flex: 1;
   min-height: 0;
@@ -7529,4 +7665,507 @@ select:focus-visible {
 }
 .seat-check-line.bad::before {
   background: var(--danger);
+}
+
+/* ---------- the library: what a space keeps as context ---------- */
+.library-page {
+  position: relative;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+}
+.library-page.is-dropping .library-main {
+  background: var(--wash);
+}
+.library-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px 24px 40px;
+  container-type: inline-size;
+}
+.library-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.library-add > button,
+.library-link button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.library-add > button:hover,
+.library-link button:hover {
+  background: var(--wash);
+}
+.library-link {
+  flex: 1 1 260px;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.library-link input,
+.library-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+.library-link button {
+  padding: 3px 9px;
+  color: var(--ink);
+}
+.library-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 18px 0 8px;
+}
+.library-search {
+  flex: 1 1 240px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: var(--r-s);
+  background: var(--wash);
+  color: var(--ink-3);
+}
+.library-shelves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.library-shelves button {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.library-shelves button[aria-checked='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.library-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  border-radius: var(--r-s);
+}
+.library-list li:hover,
+.library-list li.is-chosen {
+  background: var(--wash);
+}
+.library-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  text-align: left;
+  color: var(--ink-2);
+}
+.library-item > svg {
+  margin-top: 2px;
+  flex: none;
+}
+.library-item-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.library-item-text strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.library-item-text small {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.library-item-said {
+  font-size: 12.5px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.library-item-tools {
+  display: flex;
+  gap: 2px;
+  padding: 8px 6px 0 0;
+  opacity: 0;
+}
+.library-list li:hover .library-item-tools,
+.library-list li.is-chosen .library-item-tools,
+.library-item-tools:focus-within {
+  opacity: 1;
+}
+.library-item-tools button {
+  padding: 5px;
+  border-radius: 6px;
+  color: var(--ink-3);
+}
+.library-item-tools button:hover {
+  color: var(--ink);
+  background: var(--bg-2);
+}
+.library-empty {
+  max-width: 52ch;
+  margin: 28px 10px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+@media (hover: none) {
+  .library-item-tools {
+    opacity: 1;
+  }
+}
+
+/* Connections: a row per connection with what it does, and how to turn on one that is off. */
+.connections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.connection {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.connection-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.connection-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.connection-text small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.connection-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.connection-state small {
+  font-size: 12px;
+}
+.connection-state small.connection-warn {
+  color: var(--danger);
+}
+.connection-state .plain {
+  text-decoration: underline;
+  color: var(--ink-2);
+}
+.connection-setup {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.connection-setup summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  text-decoration: underline;
+  width: fit-content;
+}
+.connection-setup ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.connection-setup code,
+.connection-copy code {
+  font-size: 11.5px;
+  word-break: break-all;
+}
+.connection-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.connection-copy .plain {
+  display: inline-flex;
+  color: var(--ink-2);
+}
+
+/* A page's goals, along its top. No frame: a quiet heading and the same rows as the plan. */
+.page-goals {
+  flex: none;
+  max-height: 38%;
+  overflow-y: auto;
+  padding: 4px 18px 8px;
+}
+.page-goals > header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  padding: 2px 0 2px;
+}
+.page-goals > header button {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+.page-goals > header button:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.page-goals .plan li {
+  padding: 5px 0;
+}
+.page-goals .plan-add {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+/* A project page: what it is for, the space's initiatives, a task board and the goals on other
+   pages. Sections are set apart by headings and space, not boxes. */
+.project-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.project-inner {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 12px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+.project-about {
+  width: 100%;
+  border: 0;
+  background: none;
+  outline: none;
+  resize: none;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.project-page h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+.project-page h2 small,
+.project-page h3 small {
+  font-weight: 400;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.project-page h3 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 0 0 6px;
+}
+.initiatives ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.initiative {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.initiative-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.initiative-title {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 14px;
+  font-weight: 500;
+}
+.initiative.is-done .initiative-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.initiative.is-paused .initiative-title {
+  color: var(--ink-2);
+}
+.initiative-count {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.initiative-detail {
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  padding: 0;
+}
+.initiative .plan-meta {
+  margin-left: 0;
+}
+.board-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.board-col {
+  min-height: 80px;
+  border-radius: 8px;
+  transition: background 0.12s;
+}
+.board-col.can-drop:hover {
+  background: var(--wash);
+}
+.board-col ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.task {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  cursor: grab;
+}
+.task-title {
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 13.5px;
+  padding: 0;
+}
+.task.done .task-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.task .plan-meta {
+  margin-left: 0;
+  flex-wrap: wrap;
+}
+.task-moves {
+  display: flex;
+  margin-left: auto;
+}
+.task .plan-meta .task-moves button:last-child {
+  margin-left: 0;
+}
+.board-col .plan-add {
+  border-top: 0;
+}
+.across ul {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.across li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.across li.done .across-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.across-title {
+  flex: 1;
+  min-width: 0;
+}
+.across-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.across-page:hover {
+  background: var(--wash);
+}
+.across small {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.goal-status {
+  font-size: 11px;
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: var(--wash);
+  color: var(--ink-2);
+}
+.goal-status.is-doing {
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (max-width: 760px) {
+  .board-cols {
+    grid-template-columns: 1fr;
+  }
 }

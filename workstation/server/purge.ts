@@ -93,6 +93,7 @@ async function wipeResources(tx: Sql, resourceIds: Id[]) {
     [`delete from doc_states where resource_id in ${each}`, resources],
     [`delete from github_items where resource_id in ${each}`, resources],
     [`delete from watches where resource_id in ${each}`, resources],
+    [`delete from goals where resource_id in ${each}`, resources],
     [`delete from resources where id in ${each}`, resources],
   ];
   for (const [query, ...args] of steps) await tx.run(query, ...args);
@@ -168,6 +169,7 @@ export async function wipeSpace(tx: Sql, spaceId: Id) {
     ['delete from routines where space_id = ?', spaceId],
     ['delete from agent_requests where space_id = ?', spaceId],
     ['delete from goals where space_id = ?', spaceId],
+    ['delete from initiatives where space_id = ?', spaceId],
     ['delete from browser_states where space_id = ?', spaceId],
     ['delete from github_installs where space_id = ?', spaceId],
     [`delete from agent_usage where scope = 'space' and key = ?`, spaceId],

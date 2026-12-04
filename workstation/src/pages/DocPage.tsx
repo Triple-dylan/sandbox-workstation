@@ -35,6 +35,7 @@ import TableRow from '@tiptap/extension-table-row';
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import { Markdown } from 'tiptap-markdown';
+import { MAX_QUOTE } from '../../shared/types.ts';
 import Collaboration from '@tiptap/extension-collaboration';
 import { ySyncPluginKey } from 'y-prosemirror';
 import { useCollab, type CollabDoc } from '../features/collab/useCollab.ts';
@@ -325,7 +326,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
       const box = sheet.current.getBoundingClientRect();
       const start = editor.view.coordsAtPos(from);
       setSelection({
-        quote: quote.slice(0, 280),
+        quote: quote.slice(0, MAX_QUOTE),
         top: start.top - box.top,
         left: Math.max(0, Math.min(start.left - box.left, box.width - 440)),
       });

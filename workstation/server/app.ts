@@ -32,7 +32,8 @@ import { OAuth } from './oauth.ts';
 import { SharedBrowsers, type BrowserInput } from './browser/index.ts';
 import type { Provider } from './connectors/providers.ts';
 import type { AgentRuntime } from './agents/runtime.ts';
-import type { Embedder } from './agents/embed.ts';
+import { VectorIndex, type Embedder } from './agents/embed.ts';
+import { libraryOf, saveLink, searchLibrary } from './library.ts';
 import { agentLimits, selectEmbedder, selectRuntime } from './env.ts';
 import {
   backupHealth,
@@ -45,9 +46,11 @@ import {
 import { handOverProject } from './handover.ts';
 import { CANVAS_KINDS, PAGE_KINDS } from '../shared/types.ts';
 import { readRange, readSheet } from '../shared/sheet.ts';
-import type { Id, Presence, User } from '../shared/types.ts';
+import type { GoalStatus, Id, InitiativeStatus, Presence, User } from '../shared/types.ts';
 
 const COOKIE = 'sw_session';
+/** How often a person's stay in one space is noted again (see `/api/presence`). */
+const VISIT_EVERY_MS = 5 * 60 * 1000;
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -70,6 +73,8 @@ export type AppOptions = {
   env?: NodeJS.ProcessEnv;
   /** Hosts the shared browser may reach although they are private (tests use a local page). */
   browserHosts?: string[];
+  /** Hosts a saved link may be read from although they are private (tests use a local page). */
+  linkHosts?: string[];
   /** The browser service to use instead of BROWSER_SERVICE_URL (tests start their own). */
   browserService?: string;
   /** Where linked spreadsheets live. Tests pass stand-ins; by default Google Sheets and Excel. */
@@ -110,16 +115,21 @@ export async function createApp(options: AppOptions) {
   const mode: 'open' | 'invite' = env.SIGN_IN === 'invite' ? 'invite' : 'open';
   const store = await Store.open(await openSql(options.database), { closed: mode === 'invite' });
   const runtime = options.runtime ?? selectRuntime(options.env ?? process.env, store);
+  const embedder =
+    options.embedder === undefined
+      ? options.runtime
+        ? undefined
+        : selectEmbedder(env)
+      : (options.embedder ?? undefined);
   const engine = new AgentEngine(store, runtime, {
     maintenanceDelayMs: options.maintenanceDelayMs,
     limits: agentLimits(env),
-    embedder:
-      options.embedder === undefined
-        ? options.runtime
-          ? undefined
-          : selectEmbedder(env)
-        : (options.embedder ?? undefined),
+    embedder,
   });
+  // The library searches by meaning with the same stored vectors agents use.
+  const libraryVectors = embedder ? new VectorIndex(store, embedder) : null;
+  const linkTries = new Map<Id, { n: number; at: number }>();
+  const linkHosts = new Set((options.linkHosts ?? []).map((h) => h.toLowerCase()));
   const connectors = new Connectors(store, env, options.providers);
   const github = new GitHub(store, env, options.github);
   const collab = new Collab(store);
@@ -202,6 +212,7 @@ export async function createApp(options: AppOptions) {
   const cookieFor = (req: IncomingMessage, token: string) =>
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const presence = new Map<Id, Presence>();
+  const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
   let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
   const broadcast = () => {
@@ -335,10 +346,12 @@ export async function createApp(options: AppOptions) {
       let user = await store.googleUser(account.subject);
       // Anyone with a verified Google account may sign up; what they can reach is still only
       // their own space and the workspaces they start or are invited to.
+      const created = !user;
       if (!user) user = await store.createGoogleUser(account.subject, account.name, account.email);
       if (invite) await store.acceptInvite(user.id, invite);
       const token = await store.createSession(user.id);
-      return send(res, 200, { ok: true }, { 'set-cookie': cookieFor(req, token) });
+      // `created` tells the app to welcome a new account rather than greet someone coming back.
+      return send(res, 200, { ok: true, created }, { 'set-cookie': cookieFor(req, token) });
     }
     if (segments0(path) === 'invite' && method === 'GET') {
       slowDown(req);
@@ -357,6 +370,7 @@ export async function createApp(options: AppOptions) {
       const input = await body(req);
       slowDown(req);
       let user: User | null = null;
+      let created = false;
       if (typeof input.signin === 'string') user = await store.useSignInLink(input.signin);
       else if (googleClientId) throw new AccessError('Sign in with Google.');
       else if (mode === 'invite') {
@@ -368,6 +382,7 @@ export async function createApp(options: AppOptions) {
             accessCode ? 'That setup code is not right.' : 'You need an invite link to join.',
           );
         user = await store.createHuman(String(input.name ?? ''));
+        created = true;
         if (invite) await store.acceptInvite(user.id, invite);
       } else {
         if (accessCode && String(input.code ?? '').trim() !== accessCode)
@@ -378,6 +393,7 @@ export async function createApp(options: AppOptions) {
         const returning = accessCode
           ? (await store.profiles()).find((p) => p.name.toLowerCase() === named)
           : undefined;
+        created = !input.userId && !returning;
         user = input.userId
           ? await store.user(String(input.userId))
           : (returning ?? (await store.createHuman(String(input.name ?? ''))));
@@ -386,7 +402,7 @@ export async function createApp(options: AppOptions) {
       }
       if (!user || user.kind !== 'human') throw new InputError('Unknown person.');
       const token = await store.createSession(user.id);
-      return send(res, 200, { ok: true }, { 'set-cookie': cookieFor(req, token) });
+      return send(res, 200, { ok: true, created }, { 'set-cookie': cookieFor(req, token) });
     }
     const me: User | null = await store.userForToken(cookie(req));
     if (!me) return send(res, 401, { error: 'Sign in first.' });
@@ -546,6 +562,15 @@ export async function createApp(options: AppOptions) {
     const askResult = await seatAsksApi(asks, me, method, segments, input);
     if (askResult !== undefined) return send(res, 200, askResult);
     if (path === '/api/presence' && method === 'POST') {
+      const spaceId = str('spaceId');
+      // Remember where each person is, for their next sign-in anywhere: when they move to another
+      // space, and every few minutes while they stay, not on every presence beat.
+      const last = visits.get(me.id);
+      if (spaceId && (last?.spaceId !== spaceId || Date.now() - last.at > VISIT_EVERY_MS)) {
+        visits.set(me.id, { spaceId, at: Date.now() });
+        if (visits.size > 5000) visits.clear();
+        await store.markVisited(me.id, spaceId);
+      }
       setPresence(me.id, {
         spaceId: str('spaceId') || null,
         resourceId: str('resourceId') || null,
@@ -898,6 +923,8 @@ export async function createApp(options: AppOptions) {
           spaceId: str('spaceId'),
           title: str('title'),
           sourceMessageId: str('sourceMessageId') || null,
+          resourceId: str('resourceId') || null,
+          initiativeId: str('initiativeId') || null,
         }),
       );
     if (segments[0] === 'goals' && segments[1] && method === 'PATCH')
@@ -910,6 +937,10 @@ export async function createApp(options: AppOptions) {
           ...('agentId' in input ? { agentId: input.agentId ? String(input.agentId) : null } : {}),
           ...('due' in input ? { due: input.due ? String(input.due) : null } : {}),
           ...(typeof input.done === 'boolean' ? { done: input.done } : {}),
+          ...(typeof input.status === 'string' ? { status: input.status as GoalStatus } : {}),
+          ...('initiativeId' in input
+            ? { initiativeId: input.initiativeId ? String(input.initiativeId) : null }
+            : {}),
         }),
       );
     if (segments[0] === 'goals' && segments[1] && segments[2] === 'move' && method === 'POST') {
@@ -920,6 +951,42 @@ export async function createApp(options: AppOptions) {
       return send(res, 200, await store.retireAgent(me.id, segments[1]));
     if (segments[0] === 'goals' && segments[1] && method === 'DELETE') {
       await store.deleteGoal(me.id, segments[1]);
+      return send(res, 200, { ok: true });
+    }
+    if (path === '/api/initiatives' && method === 'POST')
+      return send(
+        res,
+        200,
+        await store.createInitiative(me.id, {
+          spaceId: str('spaceId'),
+          title: str('title'),
+          detail: str('detail'),
+          due: str('due') || null,
+        }),
+      );
+    if (segments[0] === 'initiatives' && segments[1] && !segments[2] && method === 'PATCH')
+      return send(
+        res,
+        200,
+        await store.updateInitiative(me.id, segments[1], {
+          ...(typeof input.title === 'string' ? { title: input.title } : {}),
+          ...(typeof input.detail === 'string' ? { detail: input.detail } : {}),
+          ...('ownerId' in input ? { ownerId: input.ownerId ? String(input.ownerId) : null } : {}),
+          ...('due' in input ? { due: input.due ? String(input.due) : null } : {}),
+          ...(typeof input.status === 'string' ? { status: input.status as InitiativeStatus } : {}),
+        }),
+      );
+    if (
+      segments[0] === 'initiatives' &&
+      segments[1] &&
+      segments[2] === 'move' &&
+      method === 'POST'
+    ) {
+      await store.moveInitiative(me.id, segments[1], input.direction === 'up' ? 'up' : 'down');
+      return send(res, 200, { ok: true });
+    }
+    if (segments[0] === 'initiatives' && segments[1] && !segments[2] && method === 'DELETE') {
+      await store.deleteInitiative(me.id, segments[1]);
       return send(res, 200, { ok: true });
     }
     if (segments[0] === 'agents' && segments[1] && method === 'PATCH')
@@ -957,6 +1024,40 @@ export async function createApp(options: AppOptions) {
           parentId: str('parentId') || null,
         }),
       );
+    // A space's library: what is kept there as context, a link saved with its text, a search.
+    if (path === '/api/library' && method === 'GET') {
+      const query = new URL(req.url ?? '/', 'http://local').searchParams;
+      const spaceId = query.get('spaceId') ?? '';
+      const q = query.get('q')?.trim() ?? '';
+      if (q)
+        return send(res, 200, {
+          hits: await searchLibrary(store, me.id, spaceId, q.slice(0, 500), libraryVectors),
+        });
+      return send(res, 200, {
+        pageIds: (await libraryOf(store, me.id, spaceId)).map((r) => r.id),
+      });
+    }
+    if (path === '/api/library/link' && method === 'POST') {
+      // Each saved link is a request from this server to someone else's: a few a minute each.
+      const seen = linkTries.get(me.id);
+      const fresh = !seen || Date.now() - seen.at > 60_000;
+      linkTries.set(me.id, fresh ? { n: 1, at: Date.now() } : { n: seen.n + 1, at: seen.at });
+      if (!fresh && seen.n >= 20) throw new InputError('Too many links at once. Wait a minute.');
+      return send(
+        res,
+        200,
+        await saveLink(
+          store,
+          me.id,
+          {
+            spaceId: str('spaceId'),
+            url: str('url'),
+            visibility: input.visibility === 'private' ? 'private' : 'space',
+          },
+          (host) => linkHosts.has(host),
+        ),
+      );
+    }
     if (path === '/api/resources' && method === 'POST')
       return send(
         res,
@@ -974,6 +1075,7 @@ export async function createApp(options: AppOptions) {
             input.source && typeof input.source.name === 'string'
               ? { name: input.source.name, type: String(input.source.type ?? 'file') }
               : null,
+          library: input.library === true,
         }),
       );
     if (
@@ -1010,6 +1112,7 @@ export async function createApp(options: AppOptions) {
             ...('parentId' in input ? { parentId: str('parentId') || null } : {}),
             ...(typeof input.archived === 'boolean' ? { archived: input.archived } : {}),
             ...(typeof input.pinned === 'boolean' ? { pinned: input.pinned } : {}),
+            ...(typeof input.library === 'boolean' ? { library: input.library } : {}),
             ...('name' in input ? { name: str('name') || null } : {}),
             ...('fields' in input ? { fields: input.fields as [string, string][] | null } : {}),
             ...(input.visibility === 'private' || input.visibility === 'space'
