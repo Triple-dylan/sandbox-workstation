@@ -232,6 +232,66 @@ export async function seedExample(store, meId: string) {
   });
   await step('Launch day', { ownerId: jon.id, due: '2027-06-10' });
 
+  // ---- What the whole space works toward, goals on pages, and a project page that runs launch week
+  const dayOne = await store.createInitiative(meId, {
+    spaceId,
+    title: 'New teammates useful on day one',
+    detail: 'Time to first unassisted reply under five days',
+    due: '2027-06-30',
+  });
+  await store.updateInitiative(meId, dayOne.id, { ownerId: jon.id });
+  const pipeline = await store.createInitiative(meId, {
+    spaceId,
+    title: '40 teams on 2.0 in the first month',
+    detail: 'Counted from launch day',
+    due: '2027-07-10',
+  });
+  await store.updateInitiative(meId, pipeline.id, { ownerId: maya.id });
+  const goal = async (on, title, initiative, patch = {}) => {
+    const made = await store.createGoal(meId, {
+      spaceId,
+      resourceId: on.id,
+      title,
+      initiativeId: initiative.id,
+    });
+    await store.updateGoal(meId, made.id, patch);
+  };
+  const prd = (await store.resourcesIn(spaceId)).find((r) => r.title === 'Relay 2.0 PRD');
+  if (prd) {
+    await goal(prd, 'Suggested replies out of beta', dayOne, {
+      status: 'doing',
+      ownerId: jon.id,
+      due: '2027-05-27',
+    });
+    await goal(prd, 'Handoff notes on for every team', dayOne, { status: 'done', ownerId: jon.id });
+  }
+  const launchWeek = await page(
+    meId,
+    'project',
+    marketing.id,
+    'Launch week',
+    'Everything that has to happen between June 3 and launch day on June 10, and who has it.',
+  );
+  await goal(launchWeek, 'Send the announcement email', pipeline, {
+    ownerId: maya.id,
+    agentId: editor.id,
+    due: '2027-06-10',
+  });
+  await goal(launchWeek, 'Book three customer webinars', pipeline, {
+    status: 'doing',
+    ownerId: meId,
+    due: '2027-06-06',
+  });
+  await goal(launchWeek, 'Record the queue view demo', dayOne, {
+    ownerId: jon.id,
+    due: '2027-06-05',
+  });
+  await goal(launchWeek, 'Pricing page live', pipeline, {
+    status: 'done',
+    ownerId: meId,
+    agentId: scout.id,
+  });
+
   // ---- The launch board: one canvas that ties the three areas together
   const board = await page(meId, 'canvas', null, 'Launch board', '');
   const on = (who, kind, body, placement, style) =>

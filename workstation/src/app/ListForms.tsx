@@ -115,6 +115,7 @@ const KIND_SAYS: Record<string, string> = {
   deck: 'Deck · slides to present',
   canvas: 'Canvas · a board to lay things out',
   browser: 'Browser · the web, shared with your team',
+  project: 'Project · tasks with owners and dates, toward the space’s initiatives',
   link: 'Linked · a Google Sheet, an Excel workbook, or a GitHub issue or pull request',
   file: 'From a file · .xlsx, .csv, .docx, .pptx and more',
 };
@@ -225,7 +226,16 @@ export function NewPage() {
             'A spreadsheet stays in sync both ways; an issue or pull request follows GitHub.'
           ) : github ? (
             !s.github?.ready ? (
-              'GitHub is not set up on this server yet.'
+              <>
+                GitHub isn&rsquo;t turned on for this site yet.{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setUi({ creating: false, dialog: 'connections' })}
+                >
+                  How to turn it on
+                </button>
+              </>
             ) : githubHere ? (
               `Through the ${githubHere.account} GitHub app. It follows GitHub as it changes.`
             ) : space.ownerId === s.me.id ? (
@@ -242,12 +252,21 @@ export function NewPage() {
                 on the repositories you choose. You come back to it.
               </>
             ) : (
-              `GitHub isn't added to ${space.name} yet. Its owner can add it in Settings.`
+              `GitHub isn't added to ${space.name} yet. Its owner can add it in Connections.`
             )
           ) : !provider ? (
             'That is not a Google Sheets, Excel or GitHub issue or pull request link.'
           ) : !provider.ready ? (
-            `${provider.name} is not set up on this server yet.`
+            <>
+              {provider.name} isn&rsquo;t turned on for this site yet.{' '}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setUi({ creating: false, dialog: 'connections' })}
+              >
+                How to turn it on
+              </button>
+            </>
           ) : needsSignIn ? (
             <>
               <button
@@ -360,7 +379,9 @@ export function NewAgent() {
   const [purpose, setPurpose] = useState('');
   const [mine, setMine] = useState(space.kind !== 'project');
   // Elsewhere: an agent like Claude Code or Codex that runs on your machine and signs in here.
-  const [where, setWhere] = useState<'here' | 'elsewhere'>('here');
+  const [where, setWhere] = useState<'here' | 'elsewhere'>(
+    ws.ui.making === 'seat' ? 'elsewhere' : 'here',
+  );
   const outside = where === 'elsewhere' && space.kind === 'project';
   // What it starts from: a template here, or a preset for the tool it runs in elsewhere.
   const [templateId, setTemplateId] = useState<string | null>(null);

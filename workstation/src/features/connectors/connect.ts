@@ -60,3 +60,22 @@ export function linkedSays(made: { title: string; tabs?: number }[]) {
     return `Linked the first ${made.length} of ${tabs} tabs as sheets; one spreadsheet links at most ${made.length}.`;
   return `Linked ${made.length} tabs as ${made.length} sheets.`;
 }
+
+/**
+ * GitHub's new-app form, filled in through its URL: this site's callback, sign-in on install, no
+ * webhook (pages poll), and read-only issues, pull requests, checks and metadata.
+ */
+export function githubAppForm(origin: string) {
+  const q = new URLSearchParams({
+    url: origin,
+    description: 'Issues and pull requests as live pages in Sandbox.',
+    'callback_urls[]': `${origin}/api/github/callback`,
+    request_oauth_on_install: 'true',
+    webhook_active: 'false',
+    issues: 'read',
+    pull_requests: 'read',
+    checks: 'read',
+    metadata: 'read',
+  });
+  return `https://github.com/settings/apps/new?${q}`;
+}
