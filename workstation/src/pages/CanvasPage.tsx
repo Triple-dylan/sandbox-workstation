@@ -32,6 +32,7 @@ import { PlanList } from '../features/plan/Plan.tsx';
 import { usePageFeed } from './PageFeed.tsx';
 import { CANVAS_KINDS, SHAPES, STICKY_COLORS, isPage } from '../../shared/types.ts';
 import type { Id, PinBody, Placement, Resource } from '../../shared/types.ts';
+import { isPictureBody } from '../../shared/files.ts';
 
 type Tool = 'select' | 'note' | 'sticky' | 'shape' | 'frame' | 'arrow' | 'comment';
 const WIDTH = 4800;
@@ -207,7 +208,7 @@ function EmbedCard({ piece }: { piece: Resource }) {
             </tbody>
           </table>
         </div>
-      ) : target.kind === 'asset' && target.body.startsWith('data:') ? (
+      ) : target.kind === 'asset' && isPictureBody(target.body) ? (
         <img className="embed-picture" src={target.body} alt={target.title} draggable={false} />
       ) : target.kind === 'deck' ? (
         <div className="window-body slide-window">

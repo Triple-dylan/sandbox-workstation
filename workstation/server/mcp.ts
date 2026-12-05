@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isFileBody } from '../shared/files.ts';
 import { AccessError, InputError, type Store } from './store.ts';
 import { inLibrary } from '../shared/library.ts';
 import type { Seats } from './seats.ts';
@@ -386,7 +387,7 @@ export class Mcp {
       };
     }
     if (page.kind === 'doc') return { format: 'markdown', text: page.body };
-    if (page.kind === 'asset' && page.body.startsWith('data:'))
+    if (page.kind === 'asset' && isFileBody(page.body))
       return { format: 'binary', text: '(A picture or file; its contents are not text.)' };
     return { format: 'json', text: page.body.slice(0, 200_000) };
   }
@@ -618,8 +619,7 @@ export class Mcp {
           )
             .map((r) => {
               const title = r.title.toLowerCase();
-              const body =
-                r.kind === 'asset' && r.body.startsWith('data:') ? '' : r.body.toLowerCase();
+              const body = r.kind === 'asset' && isFileBody(r.body) ? '' : r.body.toLowerCase();
               const score = words.reduce(
                 (n, w) => n + (title.includes(w) ? 3 : 0) + (body.includes(w) ? 1 : 0),
                 0,
