@@ -5,7 +5,6 @@ _Re-checked 2026-12-04 against `main` at #189; done items removed._ One line per
 ## Next, in order
 
 1. **Re-run the agent evals against the live model.** `evals/run.ts` has nine cases; the last recorded live run was 6/6 on 2026-11-24, before the sheet, hand-off and privacy cases were added. Fix whatever fails before building more on agents. *Check, may not need a PR.*
-2. **Email sign-in** for someone who has lost their device, through an email service such as Resend (WEBAPP 1). (#186)
 3. **Live updates that send changes**, not a full refetch (WEBAPP 2).
 4. **Error reporting.** Nothing reports server or browser errors today.
 5. **One "Waiting for you" place** for every proposal waiting on you (audit C2). Today each page shows how many are waiting on you; there is no single list.

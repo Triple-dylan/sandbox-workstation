@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Backups } from './Backups.tsx';
 import { Copy, Link2, X } from 'lucide-react';
 import { api } from '../data/client.ts';
@@ -188,6 +188,7 @@ export function Settings() {
         (v) => set({ shareCursor: v === 'on' }),
       )}
       <DeviceLink />
+      <SignInEmail />
       <Backups />
       <div className="setting">
         <span>Connections</span>
@@ -272,6 +273,87 @@ function copy(text: string, notify: (t: string) => void, what: string) {
   void navigator.clipboard?.writeText(text).then(
     () => notify(`${what} copied.`),
     () => notify('Copy did not work here. Select the link and copy it.'),
+  );
+}
+
+/**
+ * The address a sign-in link can be emailed to if this device is lost: the Google one, or one
+ * confirmed here. Hidden when this server cannot send email.
+ */
+function SignInEmail() {
+  const { notify } = useWorkspace();
+  type Emails = { available: boolean; emails: { email: string; from: 'google' | 'confirmed' }[] };
+  const [state, setState] = useState<Emails | null>(null);
+  const [email, setEmail] = useState('');
+  const [sentTo, setSentTo] = useState('');
+  const load = () => api<Emails>('/me/emails').then(setState, () => setState(null));
+  useEffect(() => {
+    void load();
+  }, []);
+  if (!state?.available) return null;
+  const confirmed = state.emails.find((e) => e.from === 'confirmed');
+  const google = state.emails.find((e) => e.from === 'google');
+  return (
+    <div className="setting stack">
+      <span>Email for signing in</span>
+      {state.emails.length > 0 && (
+        <small>
+          If you lose this device, ask for a sign-in link at{' '}
+          {state.emails.map((e, i) => (
+            <span key={e.email}>
+              {i > 0 && ' or '}
+              <b>{e.email}</b>
+              {e.from === 'google' && ' (Google)'}
+            </span>
+          ))}{' '}
+          on the sign-in page.
+        </small>
+      )}
+      {sentTo ? (
+        <small role="status">
+          Open the link we sent to <b>{sentTo}</b> to confirm it. It works once, for 15 minutes.
+        </small>
+      ) : (
+        <form
+          className="link-out"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void api<{ email: string }>('/me/emails', { body: { email } }).then(
+              (r) => {
+                setSentTo(r.email);
+                setEmail('');
+              },
+              (err) => notify((err as Error).message),
+            );
+          }}
+        >
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder={confirmed || google ? 'Use another address' : 'you@example.com'}
+            aria-label="Email for signing in"
+            autoComplete="email"
+          />
+          <button className="primary" type="submit" disabled={!email.trim()}>
+            Confirm
+          </button>
+        </form>
+      )}
+      {confirmed && (
+        <button
+          className="plain"
+          onClick={() =>
+            void api('/me/emails', { method: 'DELETE' }).then(
+              () => load(),
+              (e) => notify((e as Error).message),
+            )
+          }
+        >
+          Stop using {confirmed.email}
+        </button>
+      )}
+    </div>
   );
 }
 

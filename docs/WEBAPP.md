@@ -11,6 +11,7 @@ Where the build stands against what a hosted, multi-team version needs. Updated 
 - **Data lifecycle.** A person can download their data or delete it, and deleted workspaces and pages are purged for good after `PURGE_AFTER_DAYS` (default 30).
 - **Sign-in by invitation** (`SIGN_IN=invite`, set in the container). New people join only through a space's invite link (good for 14 days, replaceable) or, for the first people in, the setup code in `ACCESS_CODE`. Someone signs in on another device with a one-time link they make in Settings (15 minutes). Session and sign-in tokens are stored only as hashes. People outside your spaces are not visible and cannot be messaged. The doors in are rate limited.
 - **Google sign-in** (set `GOOGLE_CLIENT_ID`). Anyone with a verified Google account can sign up; the same Google account always comes back as the same person. Someone in no workspace yet chooses to start one they own or join one with an invite link; both stay in the space switcher, and a person can be in any number of workspaces. `WORKSPACE_CREATORS` (emails and/or `@domain`s, comma-separated) limits who may start workspaces; unset, anyone signed in may. `WORKSPACES_PER_PERSON` is the shared-workspace cap: the most workspaces one person may own at once (unset, no cap); at the cap they can still join others, and deleting or handing over one of theirs frees a place. What anyone can see is still only their private space and the workspaces they start or are invited to. With Google on, joining by name alone is turned off and no setup code is needed. Device sign-in links still work.
+- **Email sign-in** (for a lost device; built 2026-12-03, off on the live copy until Resend is set up, steps below). On the sign-in page, "Lost your device? Email me a sign-in link" sends a one-time link (15 minutes, stored only as a hash) to an address on an account: the Google one, or one the person confirmed in Settings, Email for signing in (also by a one-time link, so people who joined by invite without Google can use it). The answer is the same whether or not the address has an account, and the email goes out after the answer, so neither the words nor the timing tell. Five emails an hour per address and twenty per network address. Links are built on `PUBLIC_URL`, never on the request's address. Resend is the real service (`RESEND_API_KEY`, read only on the server); with no key a development server prints each email to its log, and a production server hides the option.
 - **Safe defaults for a public address:** a content security policy, no framing, session cookies that are `HttpOnly`, `SameSite=Lax` and `Secure` behind HTTPS, a request header check on every write, fingerprinted files cached for a year and the page itself never cached.
 - **Installable:** a web manifest and icon, so it can be added to a dock or home screen.
 - **One access check** in `server/store.ts` governs every read by a person or an agent. Hosting does not change it.
@@ -25,7 +26,7 @@ Where the build stands against what a hosted, multi-team version needs. Updated 
 
 Done from this list: the hosted database (Postgres, 2026-12-01), backups and purging deleted data, two people on one slide (slides merge edits as people type, #189; sheets save per cell), and files out of the database with an upload size limit (#187; the live copy keeps files on its volume until a bucket is made, which waits for Dylan's yes). The rest, in suggested order; a number in brackets is an open pull request, not yet on `main`.
 
-1. **Email sign-in.** Invite and device links work without email. Signing in by email (for a lost device) needs an email service such as Resend; not built. (#186)
+1. **Email sign-in.** Built (#186, see "Ready now"); it is switched on once Resend is set up ("Turning on email sign-in" below).
 2. **Live updates at scale.** Done: every change goes out as the records it touched, scoped to who may see them (STATE 2026-12-04). A full snapshot is fetched on load, after a server restart or a long gap, and by the people concerned when who may see what changes. WebSockets are optional.
 3. **Error reporting.** Nothing reports server or browser errors today.
 4. **Relay for window sharing.** Across office networks, direct browser-to-browser connections often fail; a TURN relay is needed.
@@ -63,7 +64,8 @@ In the service, **Variables**, add:
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | optional; turn on linking Excel workbooks in OneDrive or SharePoint. An app registration in Microsoft Entra with delegated `Files.ReadWrite`, `User.Read` and `offline_access`, and the redirect URI `https://<your address>/api/connect/microsoft/callback` |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | optional; turn on GitHub issues and pull requests as live pages. Register a GitHub App (Settings → Developer settings → GitHub Apps) with read-only **Issues**, **Pull requests**, **Checks** and **Metadata** permissions, the callback URL `https://<your address>/api/github/callback`, and **Request user authorization (OAuth) during installation** ticked. The slug is the app's name in its public link (`github.com/apps/<slug>`); the private key is the `.pem` it gives you, pasted whole (newlines may be written as `\n`). A workspace owner then adds GitHub to their workspace in Connections and chooses its repositories. Connections → GitHub → How to turn it on opens GitHub's form with these filled in for your address; Google and Excel show their redirect addresses there too |
 | `BROWSER_SERVICE_URL` | optional; turns on shared browser pages. See "The shared browser service" below |
-| `PUBLIC_URL` | optional; the address people use, if sign-in redirects should not be worked out from the request |
+| `PUBLIC_URL` | the address people use (for example `https://sandbox-workstation-production.up.railway.app`). Needed for email sign-in, whose links are built on it; also used for sign-in redirects instead of working them out from the request |
+| `RESEND_API_KEY`, `EMAIL_FROM` | optional; turn on email sign-in. See "Turning on email sign-in" below. Both and `PUBLIC_URL` are needed; with any missing the option is hidden |
 | `WORKSPACE_CREATORS` | optional; emails and/or `@domain`s allowed to start workspaces. Unset, anyone signed in may |
 | `WORKSPACES_PER_PERSON` | optional; the shared-workspace cap, the most workspaces one person may own at once (a whole number). Unset, there is no cap |
 | `OPENAI_API_KEY` | your OpenAI key. Without it, agents say they are not connected and answer nothing |
@@ -86,6 +88,16 @@ Railway redeploys when variables change.
 1. Open the Railway address and **Continue with Google**.
 2. Start a workspace, then share its invite link (good for 14 days). Invited people only need **Continue with Google**.
 3. Check `https://<your address>/healthz` returns `{"ok":true,...}` if anything looks wrong, and read the service's **Deploy Logs** in Railway.
+
+### Turning on email sign-in
+
+Email sign-in is built and waits on a Resend account (Dylan's to create). Until then the sign-in page doesn't offer it.
+
+1. Sign up at resend.com. The free plan sends 3,000 emails a month, 100 a day.
+2. **Domains → Add domain**: a domain you own (for example `mail.yourdomain.com`). Add the DNS records Resend shows (SPF, DKIM) where the domain's DNS lives, then **Verify**. Without a verified domain Resend only delivers to your own address.
+3. **API Keys → Create API key**, permission **Sending access**, limited to that domain. Copy it (it starts `re_`); it is shown once.
+4. In the Railway app service's **Variables**, add `RESEND_API_KEY` (the key), `EMAIL_FROM` (for example `Sandbox <signin@mail.yourdomain.com>`, on the verified domain) and, if it isn't set yet, `PUBLIC_URL` (the Railway address, no trailing slash).
+5. After the redeploy, open the sign-in page in a private window: **Lost your device? Email me a sign-in link** shows. Ask for a link to your Google address; it arrives within a minute and signs you in once. If nothing arrives, the service's **Deploy Logs** say `email failed` with Resend's reason (an unverified domain, a wrong key).
 
 ### The shared browser service
 

@@ -102,14 +102,18 @@ async function wipeResources(tx: Sql, resourceIds: Id[]) {
 
 /**
  * Clears out invite links and sign-in links that can never be used again: expired ones, replaced
- * invites and used sign-in links. Nothing reads them once they are dead, and someone opening one
+ * invites, and used sign-in links and email confirmations. Nothing reads them once they are dead, and someone opening one
  * is told it has expired whether or not its row is still there. Returns how many it removed.
  */
 export async function clearDeadLinks(sql: Sql, now = new Date()) {
   const at = now.toISOString();
   const invites = await sql.run('delete from invites where revoked = 1 or expires_at <= ?', at);
   const signIns = await sql.run('delete from signin_links where used = 1 or expires_at <= ?', at);
-  return { invites: invites.changes, signIns: signIns.changes };
+  const emails = await sql.run(
+    'delete from email_confirmations where used = 1 or expires_at <= ?',
+    at,
+  );
+  return { invites: invites.changes, signIns: signIns.changes, emails: emails.changes };
 }
 
 /**

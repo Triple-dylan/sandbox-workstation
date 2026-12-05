@@ -85,6 +85,14 @@ export const workspaceCapNote = (cap: number) =>
 const now = () => new Date().toISOString();
 const hash = (token: string) => createHash('sha256').update(token).digest('base64url');
 const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+/** How long an emailed sign-in or confirmation link works. */
+export const EMAIL_LINK_MINUTES = 15;
+export const normalEmail = (email: string) =>
+  String(email ?? '')
+    .trim()
+    .toLowerCase();
+export const validEmail = (email: string) =>
+  email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 const id = () => randomUUID();
 const fileUrl = (file: { id: string; key: string }) =>
   `/api/files/${file.id}.${file.key.split('.').pop()}`;
@@ -546,10 +554,35 @@ export class Store {
     const row = await sql.get('select * from users where id = ?', userId);
     return row ? toUser(row) : null;
   }
-  /** The Google email a person signed in with, if they used Google. */
+  /** A person's verified email: the Google one they signed in with, else one they confirmed. */
   async emailOf(userId: Id) {
-    const row = await this.sql.get('select email from identities where user_id = ?', userId);
+    const row = await this.sql.get(
+      `select email from identities where user_id = ? and email is not null
+       order by case when subject like 'email:%' then 1 else 0 end limit 1`,
+      userId,
+    );
     return row?.email ? String(row.email) : null;
+  }
+  /** Every verified address a person can be sent a sign-in link at, Google's first. */
+  async signInEmails(userId: Id) {
+    const rows = await this.sql.all(
+      `select subject, email from identities where user_id = ? and email is not null
+       order by case when subject like 'email:%' then 1 else 0 end, email`,
+      userId,
+    );
+    return rows.map((r) => ({
+      email: String(r.email),
+      from: String(r.subject).startsWith('email:') ? ('confirmed' as const) : ('google' as const),
+    }));
+  }
+  /** The person a verified address belongs to, if any. Addresses match without regard to case. */
+  async userByEmail(email: string) {
+    const row = await this.sql.get(
+      `select i.user_id from identities i join users u on u.id = i.user_id
+       where lower(i.email) = ? and u.kind = 'human' order by i.rowid limit 1`,
+      normalEmail(email),
+    );
+    return row ? await this.user(String(row.user_id)) : null;
   }
   /** The person who signed in with this Google account before, if any. */
   async googleUser(subject: string) {
@@ -840,6 +873,71 @@ export class Store {
       throw new AccessError('This sign-in link has been used or has expired. Make a new one.');
     await this.sql.run('update signin_links set used = 1 where token_hash = ?', row.token_hash);
     return (await this.user(row.user_id))!;
+  }
+  /**
+   * A link that confirms an address is theirs before it can be used to sign in. One use,
+   * `EMAIL_LINK_MINUTES`. Confirming replaces any address they confirmed before.
+   */
+  async emailConfirmation(userId: Id, rawEmail: string) {
+    const email = normalEmail(rawEmail);
+    if (!validEmail(email)) throw new InputError('That does not look like an email address.');
+    const token = randomBytes(24).toString('base64url');
+    await this.sql.run(
+      'insert into email_confirmations (token_hash, user_id, email, expires_at, used) values (?, ?, ?, ?, 0)',
+      hash(token),
+      userId,
+      email,
+      later(EMAIL_LINK_MINUTES * 60_000),
+    );
+    return { token, email };
+  }
+  /** Uses a confirmation link: the address becomes one they can be sent sign-in links at. */
+  async confirmEmail(token: string) {
+    const row = await this.sql.get(
+      'select * from email_confirmations where token_hash = ? and used = 0 and expires_at > ?',
+      hash(String(token ?? '')),
+      now(),
+    );
+    if (!row)
+      throw new AccessError(
+        'This link has been used or has expired. Ask for a new one in Settings.',
+      );
+    const userId = String(row.user_id);
+    const email = String(row.email);
+    await this.sql.transaction(async (sql) => {
+      await sql.run('update email_confirmations set used = 1 where token_hash = ?', row.token_hash);
+      const owner = await sql.get(
+        'select user_id from identities where lower(email) = ? and user_id <> ?',
+        email,
+        userId,
+      );
+      // Only someone who holds this mailbox gets here, so saying it is taken tells nobody else.
+      if (owner) throw new InputError('That address already signs in to another account.');
+      await sql.run(`delete from identities where user_id = ? and subject like 'email:%'`, userId);
+      if (
+        !(await sql.get(
+          'select 1 from identities where user_id = ? and lower(email) = ?',
+          userId,
+          email,
+        ))
+      )
+        await sql.run(
+          'insert into identities (subject, user_id, email) values (?, ?, ?)',
+          `email:${email}`,
+          userId,
+          email,
+        );
+    });
+    this.changed();
+    return { email };
+  }
+  /** Stops sending sign-in links to the address they confirmed. A Google address stays. */
+  async removeConfirmedEmail(userId: Id) {
+    await this.sql.run(
+      `delete from identities where user_id = ? and subject like 'email:%'`,
+      userId,
+    );
+    this.changed();
   }
 
   // ---------- access ----------
