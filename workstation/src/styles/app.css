@@ -6138,6 +6138,21 @@ button.space-people:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.list-row.agent small.seat-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-3);
+}
+.list-row.agent small.seat-dot.connected {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.list-row.agent small.seat-dot.idle {
+  background: var(--ink-3);
+}
 /* ---------- popups: one frame ---------- */
 input:focus-visible,
 textarea:focus-visible,
@@ -7689,6 +7704,54 @@ select:focus-visible {
 .seat-new-token {
   display: flex;
   gap: 6px;
+}
+/* Connecting one that signs in with its browser: paste a line, allow it, and watch it connect. */
+.seat-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 12px 12px 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.seat-steps .seat-line {
+  margin-top: 6px;
+}
+.seat-live {
+  list-style: none;
+  margin-left: -18px;
+  color: var(--ink-2);
+}
+.seat-live::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-3);
+  vertical-align: 0;
+}
+.seat-live.connected {
+  color: var(--ink);
+}
+.seat-live.connected::before {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.seat-more summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.seat-more[open] summary {
+  margin-bottom: 8px;
+}
+.seat-more .seat-line + .seat-line {
+  margin-top: 10px;
 }
 .seat-new-token input {
   flex: 1;

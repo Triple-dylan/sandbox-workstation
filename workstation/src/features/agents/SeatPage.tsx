@@ -5,11 +5,13 @@ import { useWorkspace } from '../../app/workspace.tsx';
 import { Choice } from '../../app/Choice.tsx';
 import { ago } from '../../app/util.tsx';
 import { Character } from './Character.tsx';
+import { seatState } from './presence.ts';
+import { presetFor } from '../../../shared/agentTemplates.ts';
 import type { Id, User } from '../../../shared/types.ts';
 
 /**
  * An agent seat's page: an agent that runs somewhere else (Claude Code, Codex, Hermes, a Grok bot)
- * and signs in to Sandbox's MCP server with a token. Its owner brings it into workspaces, makes and
+ * and signs in to Sandbox's MCP server, from its browser or with a token. Its owner brings it into workspaces, makes and
  * revokes tokens, and retires it. Everyone else sees whose it is and how to reach it.
  */
 
@@ -30,6 +32,39 @@ export function showOnce(agentId: Id, token: NewToken) {
 }
 
 const mcpUrl = () => `${location.origin}/mcp`;
+
+/**
+ * For a tool that signs in with its browser: the line that adds Sandbox to it, with no token, and
+ * what happens next. Its sign-in opens Sandbox's own page, where its owner picks this agent.
+ */
+export function browserSetup(presetId: string, seatName: string) {
+  const url = mcpUrl();
+  const allow = `A Sandbox page opens in the browser you use Sandbox in: choose ${seatName} and Allow.`;
+  switch (presetId) {
+    case 'claude-code':
+      return {
+        line: `claude mcp add --transport http sandbox ${url}`,
+        then: `Then type /mcp in Claude Code, pick sandbox and choose Authenticate. ${allow}`,
+      };
+    case 'codex':
+      return {
+        line: `codex mcp add sandbox --url ${url}\ncodex mcp login sandbox`,
+        then: `The second line signs it in. ${allow}`,
+      };
+    case 'grok-build':
+      return {
+        line: `grok mcp add --transport http sandbox ${url}`,
+        then: `It signs in the first time it uses Sandbox. ${allow}`,
+      };
+    case 'hermes':
+      return {
+        line: `# ~/.hermes/config.yaml\nmcp_servers:\n  sandbox:\n    url: "${url}"\n    auth: oauth`,
+        then: `Then start Hermes. ${allow}`,
+      };
+    default:
+      return null;
+  }
+}
 
 /**
  * The lines to paste into each agent, with this Sandbox's address and the token filled in. Those
@@ -73,6 +108,29 @@ export function connectLines(token: string, seatName = '') {
   return [...lines.filter(first), ...lines.filter((line) => !first(line))];
 }
 
+/** One setup line to copy. */
+function SetupLine({
+  name,
+  text,
+  copy,
+}: {
+  name: string;
+  text: string;
+  copy: (text: string, what: string) => void;
+}) {
+  return (
+    <div className="seat-line">
+      <span>
+        {name}
+        <button className="plain" onClick={() => copy(text, name)}>
+          <Copy size={12} /> Copy
+        </button>
+      </span>
+      <pre>{text}</pre>
+    </div>
+  );
+}
+
 export function SeatPage({ who }: { who: User }) {
   const { s, run, notify, ui, closePane } = useWorkspace();
   const owner = s.users.find((u) => u.id === who.ownerId);
@@ -81,6 +139,9 @@ export function SeatPage({ who }: { who: User }) {
   const [shown, setShown] = useState<NewToken | null>(() => fresh.get(who.id) ?? null);
   const [label, setLabel] = useState('');
   const [retiring, setRetiring] = useState(false);
+  const live = seatState(s, who.id);
+  const preset = presetFor(who.name);
+  const setup = preset?.signIn === 'browser' ? browserSetup(preset.id, who.name) : null;
   const load = useCallback(async () => {
     const all = await api<Seat[]>('/seats').catch(() => [] as Seat[]);
     setSeat(all.find((x) => x.agent.id === who.id) ?? null);
@@ -88,7 +149,8 @@ export function SeatPage({ who }: { who: User }) {
   useEffect(() => {
     fresh.delete(who.id);
     if (mine) void load();
-  }, [mine, load, who.id]);
+    // Again when it signs in or drops off, so its tokens and connection read as they are now.
+  }, [mine, load, who.id, live.state, live.seenAt]);
 
   const copy = (text: string, what: string) =>
     void navigator.clipboard?.writeText(text).then(
@@ -104,11 +166,11 @@ export function SeatPage({ who }: { who: User }) {
   const header = (
     <p className="agent-reach">
       {who.name} runs outside Sandbox{owner ? `, on ${owner.name}'s machine or server` : ''}, and
-      signs in with a token. In its workspaces it is a member like a person: it reads what they
-      share, never anyone's private pages, and its page changes wait for someone to accept them
-      unless its owner gave it edit access. Tag <b>@{who.name}</b> in a chat and it sees the message
-      next time it checks its inbox, or at once if it runs Sandbox's connector on its owner's
-      computer.
+      signs in from its browser or with a token. In its workspaces it is a member like a person: it
+      reads what they share, never anyone's private pages, and its page changes wait for someone to
+      accept them unless its owner gave it edit access. Tag <b>@{who.name}</b> in a chat and it sees
+      the message next time it checks its inbox, or at once if it runs Sandbox's connector on its
+      owner's computer.
     </p>
   );
   if (!mine)
@@ -151,21 +213,43 @@ export function SeatPage({ who }: { who: User }) {
                   <Copy size={13} /> Copy
                 </button>
               </span>
-              {connectLines(shown.token, who.name).map((line) => (
-                <div key={line.name} className="seat-line">
-                  <span>
-                    {line.name}
-                    <button className="plain" onClick={() => copy(line.text, line.name)}>
-                      <Copy size={12} /> Copy
-                    </button>
-                  </span>
-                  <pre>{line.text}</pre>
-                </div>
-              ))}
+              {(() => {
+                const lines = connectLines(shown.token, who.name);
+                const own = preset ? lines.slice(0, 1) : [];
+                const rest = lines.slice(own.length);
+                return (
+                  <>
+                    {own.map((line) => (
+                      <SetupLine key={line.name} {...line} copy={copy} />
+                    ))}
+                    <details className="seat-more" open={!own.length}>
+                      <summary>{own.length ? 'Setup for other tools' : 'Setup lines'}</summary>
+                      {rest.map((line) => (
+                        <SetupLine key={line.name} {...line} copy={copy} />
+                      ))}
+                    </details>
+                  </>
+                );
+              })()}
               <button className="plain" onClick={() => setShown(null)}>
                 Done, I've copied it
               </button>
             </div>
+          ) : setup && preset ? (
+            <ol className="seat-steps">
+              <li>
+                Paste this into a terminal where {preset.name} runs. No token to copy.
+                <SetupLine name={preset.name} text={setup.line} copy={copy} />
+              </li>
+              <li>{setup.then}</li>
+              <li className={`seat-live ${live.state}`} aria-live="polite">
+                {live.state === 'connected'
+                  ? `Connected. ${who.name} signed in ${ago(live.seenAt!)}.`
+                  : live.state === 'idle' && live.seenAt
+                    ? `It has signed in before, last ${ago(live.seenAt)}, but isn't connected now.`
+                    : 'Waiting for it to sign in. This changes by itself when it does.'}
+              </li>
+            </ol>
           ) : (
             <p className="muted">
               Its address is <code>{mcpUrl()}</code>. An agent that signs in with a browser, like
@@ -175,10 +259,16 @@ export function SeatPage({ who }: { who: User }) {
             </p>
           )}
 
-          <SeatCheckPanel agentId={who.id} name={who.name} version={seat} />
+          <SeatCheckPanel agentId={who.id} name={who.name} version={seat} browser={!!setup} />
 
           <h3>Tokens</h3>
-          {seat?.tokens.length === 0 && <p className="feed-empty">None. It can't sign in.</p>}
+          {seat?.tokens.length === 0 && (
+            <p className="feed-empty">
+              {setup
+                ? 'None yet. It gets one when it signs in from its browser, named for it.'
+                : "None. It can't sign in."}
+            </p>
+          )}
           {seat?.tokens.map((t) => (
             <p key={t.id} className="who-line">
               <span>
@@ -217,7 +307,9 @@ export function SeatPage({ who }: { who: User }) {
               <input
                 value={label}
                 maxLength={60}
-                placeholder="Where it runs, like Laptop"
+                placeholder={
+                  setup ? 'Or a token, for where it has no browser' : 'Where it runs, like Laptop'
+                }
                 aria-label="Token name"
                 onChange={(e) => setLabel(e.target.value)}
               />
@@ -464,12 +556,13 @@ type Check = {
 };
 
 /** One sentence for where its connection stands, with what to do when it can't sign in. */
-function verdict(c: Check, name: string) {
+function verdict(c: Check, name: string, browser: boolean) {
   const seen = c.lastSeen ? `${ago(c.lastSeen.at)} with ${c.lastSeen.label}` : '';
   switch (c.state) {
     case 'retired':
       return `${name} is retired, so it can't sign in.`;
     case 'no-tokens':
+      if (browser) return `${name} hasn't signed in from its browser yet.`;
       return `${name} has no live token. Make one below, or sign it in from its browser.`;
     case 'refused':
       return `Its last sign-in was turned away ${ago(c.lastRefused!.at)}. ${c.lastRefused!.detail} Give it a new token.`;
@@ -496,10 +589,13 @@ function SeatCheckPanel({
   agentId,
   name,
   version,
+  browser,
 }: {
   agentId: Id;
   name: string;
   version: unknown;
+  /** It signs in with its browser, so having no token yet is expected, not a fault. */
+  browser: boolean;
 }) {
   const [check, setCheck] = useState<Check | null>(null);
   const [token, setToken] = useState('');
@@ -529,8 +625,10 @@ function SeatCheckPanel({
       <h3>Connection</h3>
       {check && (
         <>
-          <p className={`seat-check-line ${good ? 'ok' : check.state === 'never' ? '' : 'bad'}`}>
-            {verdict(check, name)}
+          <p
+            className={`seat-check-line ${good ? 'ok' : check.state === 'never' || (browser && check.state === 'no-tokens') ? '' : 'bad'}`}
+          >
+            {verdict(check, name, browser)}
           </p>
           {check.lastCall && (
             <p className="muted">

@@ -26,6 +26,10 @@ export type SeatToken = {
   createdAt: string;
   lastUsedAt: string | null;
 };
+/** What a new seat starts with. */
+type NewSeat = { name: string; purpose?: string; spaceId?: Id | null };
+type NewToken = ReturnType<typeof tokenRow>['token'];
+
 export type Seat = {
   agent: User;
   /** The shared workspaces it has joined. */
@@ -187,7 +191,19 @@ export class Seats {
   }
 
   /** A new seat and its first token. The token is returned once and only its hash is kept. */
-  async create(actorId: Id, input: { name: string; purpose?: string; spaceId?: Id | null }) {
+  /**
+   * A new seat, with a first token unless `token` is false: an agent that signs in with its browser
+   * gets its token then, and one made here would only sit unused.
+   */
+  async create(
+    actorId: Id,
+    input: NewSeat & { token?: true },
+  ): Promise<{ seat: Seat; token: NewToken }>;
+  async create(
+    actorId: Id,
+    input: NewSeat & { token: boolean },
+  ): Promise<{ seat: Seat; token: NewToken | null }>;
+  async create(actorId: Id, input: NewSeat & { token?: boolean }) {
     const actor = await this.store.user(actorId);
     if (!actor || actor.kind !== 'human') throw new AccessError('Only people make agent seats.');
     const name = String(input.name ?? '')
@@ -203,6 +219,7 @@ export class Seats {
         agentId,
       );
       if (input.spaceId) await tx.run(JOIN, input.spaceId, agentId, 'agent');
+      if (input.token === false) return { agentId, token: null };
       const { token, row } = tokenRow(agentId, 'First token');
       await tx.run(...row);
       return { agentId, token };
@@ -576,6 +593,7 @@ export async function seatsApi(
       name: str('name'),
       purpose: str('purpose'),
       spaceId: str('spaceId') || null,
+      token: input.token !== false,
     });
   if (agentId && part === 'spaces' && !partId && method === 'POST') {
     await seats.join(me.id, agentId, str('spaceId'));

@@ -391,6 +391,7 @@ export function NewAgent() {
   const preset = outside ? outsidePreset(presetId) : undefined;
   const shown = outside ? undefined : (agentTemplate(hover) ?? template);
   const picked = outside ? preset : template;
+  const browser = preset?.signIn === 'browser';
   const pick = (id: string | null) => {
     const next = outside ? outsidePreset(id) : agentTemplate(id);
     // The name and purpose follow the pick, unless they were typed over.
@@ -413,14 +414,15 @@ export function NewAgent() {
   const create = async () => {
     if (outside) {
       const seat = await run(async () => {
-        const made = await api<{ seat: { agent: User }; token: NewToken }>('/seats', {
-          body: { name: name.trim(), purpose, spaceId: space.id },
+        // One that signs in with its browser gets its token then; the rest get one now.
+        const made = await api<{ seat: { agent: User }; token: NewToken | null }>('/seats', {
+          body: { name: name.trim(), purpose, spaceId: space.id, token: !browser },
         });
         await api(`/agents/${made.seat.agent.id}`, { method: 'PATCH', body: { form } });
         return made;
       });
       if (!seat) return;
-      showOnce(seat.seat.agent.id, seat.token);
+      if (seat.token) showOnce(seat.seat.agent.id, seat.token);
       close();
       open({ type: 'who', id: seat.seat.agent.id });
       return;
@@ -451,7 +453,7 @@ export function NewAgent() {
       onClose={close}
       onSubmit={() => void create()}
       ready={!!name.trim()}
-      submit={outside ? 'Create and get a token' : 'Create'}
+      submit={outside && !browser ? 'Create and get a token' : 'Create'}
       foot={
         <span>
           {space.kind === 'project' && (
@@ -495,7 +497,13 @@ export function NewAgent() {
         onMouseLeave={() => setHover(null)}
       >
         {(outside
-          ? [null, ...OUTSIDE_PRESETS.map((p) => ({ ...p, role: 'Setup line first' }))]
+          ? [
+              null,
+              ...OUTSIDE_PRESETS.map((p) => ({
+                ...p,
+                role: p.signIn === 'browser' ? 'Signs in with its browser' : 'Gets a token',
+              })),
+            ]
           : [null, ...AGENT_TEMPLATES]
         ).map((t) => (
           <button
