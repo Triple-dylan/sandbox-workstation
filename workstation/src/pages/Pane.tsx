@@ -1,5 +1,5 @@
 import { useClickAway } from '../app/clickAway.ts';
-import { Suspense, lazy, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   Columns2,
@@ -24,6 +24,14 @@ import { ChatPage } from './ChatPage.tsx';
 import { WhoPage } from './WhoPage.tsx';
 import { agentsIn } from '../features/feed/Feed.tsx';
 import { PageGoals, goalCount } from '../features/plan/PageGoals.tsx';
+import { PageChat } from './PageChat.tsx';
+import {
+  CHAT_BESIDE_MIN,
+  PAGE_CHAT_KINDS,
+  chatShown,
+  rememberChatShown,
+  unreadCount,
+} from './pageChat.ts';
 
 // Each kind of page loads when one is first opened, so a first visit downloads only what a chat
 // needs: the editor, canvas, graph and sheet code stay out of the opening download.
@@ -224,7 +232,8 @@ export function Pane({
   /** Its share of the width when two pages are side by side. */
   grow?: number;
 }) {
-  const { s, setUi, space, resource, run, open, closePane, pick, user, columns } = useWorkspace();
+  const { s, ui, setUi, space, resource, run, open, closePane, pick, user, columns } =
+    useWorkspace();
   const [popover, setPopover] = useState<'share' | 'menu' | null>(null);
   // A page's goals show along its top when it has any; the Goals button hides or shows them.
   const [goalsShown, setGoalsShown] = useState<boolean | null>(null);
@@ -254,6 +263,52 @@ export function Pane({
       (await run(() => api<{ id: string }>('/discussions', { body: { resourceId: page!.id } })));
     if (chatFor) open({ type: 'chat', id: chatFor.id }, true);
   };
+  // A page's chat, docked on its right where the page kind has one. Shown or hidden as this
+  // person last chose for that kind of page; a pane too narrow for it beside the page folds it
+  // away, and opening it there shows it in the page's place. It shares the right-hand side with
+  // your agent's rail rather than stacking beside it: opening your agent folds the chat, and
+  // opening the chat, or arriving on a page with it shown, puts the rail away.
+  const hasChat = !!page && PAGE_CHAT_KINDS.includes(page.kind);
+  const body = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = body.current;
+    if (!el || !hasChat) return;
+    const fit = () => setNarrow(el.clientWidth < CHAT_BESIDE_MIN);
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [hasChat]);
+  const [keptShown, setKeptShown] = useState(() => (page ? chatShown(s.me.id, page.kind) : false));
+  useEffect(() => {
+    if (page) setKeptShown(chatShown(s.me.id, page.kind));
+  }, [page?.kind, s.me.id]);
+  // Arriving on a page whose chat you keep shown, the chat takes the right-hand side.
+  useEffect(() => {
+    if (hasChat && chatShown(s.me.id, page!.kind)) setUi({ railOpen: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page?.id]);
+  const [narrowShown, setNarrowShown] = useState(false);
+  const drafted = !!page && !!ui.drafts[`page:${page.id}`];
+  const chatOpen = hasChat && !ui.railOpen && (narrow ? narrowShown : keptShown || drafted);
+  const showChat = (next: boolean) => {
+    if (next && ui.railOpen) setUi({ railOpen: false });
+    if (narrow) return setNarrowShown(next);
+    setKeptShown(next);
+    rememberChatShown(s.me.id, page!.kind, next);
+  };
+  // Your agent's words put in this page's reply box ("Use as my reply") bring the chat out in the
+  // rail's place, so the draft is seen where it would be sent.
+  const wasDrafted = useRef(drafted);
+  useEffect(() => {
+    if (hasChat && drafted && !wasDrafted.current) {
+      if (ui.railOpen) setUi({ railOpen: false });
+      setNarrowShown(true);
+    }
+    wasDrafted.current = drafted;
+  }, [drafted, hasChat, ui.railOpen, setUi]);
+  const unread = hasChat && !chatOpen ? unreadCount(s, feed?.id) : 0;
   const locked = page?.role === 'orientation';
   const goals = page ? goalCount(s.goals, page.id) : '';
   const showGoals = !!page && page.kind !== 'project' && (goalsShown ?? !!goals);
@@ -455,7 +510,26 @@ export function Pane({
               {said}
             </button>
           )}
-          {page && page.kind !== 'doc' && (
+          {hasChat && (
+            <button
+              className={unread ? 'chat-toggle unread' : 'chat-toggle'}
+              aria-label={chatOpen ? 'Hide chat' : 'Show chat'}
+              aria-pressed={chatOpen}
+              title={
+                chatOpen
+                  ? 'Hide the chat on this page'
+                  : ui.railOpen
+                    ? 'Show the chat on this page in place of your agent'
+                    : unread
+                      ? `${unread} new in the chat on this page`
+                      : 'Show the chat on this page'
+              }
+              onClick={() => showChat(!chatOpen)}
+            >
+              <MessagesSquare size={14} /> <span>{unread || said || 'Chat'}</span>
+            </button>
+          )}
+          {page && page.kind !== 'doc' && !hasChat && (
             <button
               aria-label="Talk about this page"
               title="The conversation that belongs to this page"
@@ -515,7 +589,10 @@ export function Pane({
       {page && showGoals && (
         <PageGoals page={page} adding={goalsShown === true} close={() => setGoalsShown(false)} />
       )}
-      <div className="pane-body">
+      <div
+        ref={body}
+        className={`pane-body${chatOpen ? (narrow ? ' chat-only' : ' with-chat') : ''}`}
+      >
         <Suspense fallback={null}>
           {page?.kind === 'doc' && <DocPage key={page.id} page={page} />}
           {page?.kind === 'sheet' && <SheetPage key={page.id} page={page} />}
@@ -529,6 +606,7 @@ export function Pane({
           {target.type === 'library' && <LibraryPage />}
           {who && <WhoPage key={who.id} who={who} />}
         </Suspense>
+        {chatOpen && page && <PageChat page={page} onHide={() => showChat(false)} />}
       </div>
     </section>
   );

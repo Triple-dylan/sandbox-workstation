@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-05
+
+- **A Browser page has a live chat on its right, built in and hideable.** Dylan: "browser needs to have a live chat feed on the right. some other page types might need this as well - built in and hideable on the page perhaps". It is the page's own conversation (the one every page already had), so nothing new is stored and the same people see it. *Assumed:* it shares the right-hand side with your agent's rail rather than stacking two side columns: the page chat is the page's shared talk, the rail is yours and private, and only one is open beside a page at a time. Arriving on a page whose chat you keep shown puts the rail away; ⌘J or the rail's tab folds the chat. Shown until a person hides it; the choice is kept per person and per kind of page, in that browser. An agent's working sign shows once, under the message it answers.
+
 ## 2026-12-04
 
 - **Live updates send what changed, over the existing event stream.** From the audit (`docs/AUDIT-2026-12-04.md`, first win): each change made every browser refetch its whole snapshot. Now each change goes out as the records it touched, to each person as they may see them, and a full snapshot is fetched only on first load, after a server restart or a gap the server no longer covers, and for changes not yet described. SSE stays (*assumed*: it already carries presence, pointers and signals, and nothing here needs the browser to send on the same line); WebSockets remain a separate choice.
