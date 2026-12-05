@@ -397,12 +397,35 @@ const toApproval = (r: Row): Approval => ({
   createdAt: r.created_at,
 });
 
-export type ChangeEvent =
+/**
+ * What a change touched, so open browsers are sent those records (as each reader may see them)
+ * instead of fetching everything again. A change that says nothing makes every browser fetch its
+ * snapshot again (`server/live.ts`).
+ */
+export type Touched = {
+  resources?: Id[];
+  messages?: Id[];
+  conversations?: Id[];
+  /** Who may see what changed in ways a record can't say (sharing, membership): fetch it all. */
+  resync?: true;
+  /** Something in these spaces changed that no record above says yet: their members fetch it all. */
+  spaces?: Id[];
+};
+export type ChangeEvent = (
   | { type: 'message'; message: Message }
   | { type: 'resource'; resource: Resource; actorId: Id }
   /** A message was marked Decided, or unmarked: the workspace summary lists decisions. */
   | { type: 'decided'; spaceId: Id }
-  | { type: 'other' };
+  | { type: 'other' }
+) & { touched?: Touched };
+
+/** The records a change touched, from what it says, or nothing known (everyone refetches). */
+export function touchedBy(event: ChangeEvent): Touched {
+  if (event.touched) return event.touched;
+  if (event.type === 'message') return { messages: [event.message.id] };
+  if (event.type === 'resource') return { resources: [event.resource.id] };
+  return { resync: true };
+}
 
 export class Store {
   version = 0;
@@ -1660,6 +1683,7 @@ export class Store {
     change: (resource: Resource) => ResourcePatch,
     from?: 'github',
   ) {
+    let shared = false;
     const folder = await this.sql.transaction(async (tx) => {
       const row = await tx.get(
         lockingRead(tx, 'select * from resources where id = ? and deleted = 0'),
@@ -1682,6 +1706,7 @@ export class Store {
         await tx.run('update resources set title = ? where id = ?', title, resourceId);
         return true;
       }
+      shared = !!patch.visibility && patch.visibility !== resource.visibility;
       if (patch.visibility && patch.visibility !== resource.visibility) {
         if (resource.ownerId !== actorId)
           throw new AccessError('Only the owner can change sharing.');
@@ -1797,8 +1822,15 @@ export class Store {
       return false;
     });
     const updated = (await this.resource(resourceId))!;
-    if (folder) this.changed();
-    else this.changed({ type: 'resource', resource: updated, actorId });
+    if (folder) this.changed({ type: 'other', touched: { resources: [resourceId] } });
+    else
+      this.changed({
+        type: 'resource',
+        resource: updated,
+        actorId,
+        // Sharing changed: what depends on who may open the page (goals, jobs, presence) changes too.
+        ...(shared ? { touched: { resync: true } } : {}),
+      });
     return updated;
   }
   async deleteResource(actorId: Id, resourceId: Id) {
@@ -2167,7 +2199,7 @@ export class Store {
         conversationId,
         resourceId,
       );
-    this.changed();
+    this.changed({ type: 'other', touched: { conversations: [conversationId] } });
   }
   /** Marks a comment dealt with, or reopens it. Anyone who can read the conversation may. */
   async resolveMessage(actorId: Id, messageId: Id, resolved: boolean) {
@@ -2180,8 +2212,11 @@ export class Store {
       resolved ? 1 : 0,
       messageId,
     );
+    const touched = { messages: [messageId] };
     this.changed(
-      conversation.spaceId ? { type: 'decided', spaceId: conversation.spaceId } : undefined,
+      conversation.spaceId
+        ? { type: 'decided', spaceId: conversation.spaceId, touched }
+        : { type: 'other', touched },
     );
   }
   /** The stored context of a message: what its sender was looking at. */
@@ -2240,7 +2275,7 @@ export class Store {
     const conversationId = await this.sql.transaction((tx) =>
       this.addConversation(tx, 'channel', spaceId, title, null, []),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { conversations: [conversationId] } });
     return (await this.conversation(conversationId))!;
   }
   /** A one-to-one chat with someone: the one there already is, or a new one. */
@@ -2306,7 +2341,7 @@ export class Store {
       );
       return { id: made, made: true };
     });
-    if (opened.made) this.changed();
+    if (opened.made) this.changed({ type: 'other', touched: { conversations: [opened.id] } });
     return (await this.conversation(opened.id))!;
   }
   /** Agents that may be addressed in this conversation. */
@@ -2520,6 +2555,13 @@ export class Store {
     if (!row || row.author_id !== actorId) throw new AccessError('Not available.');
     if (Date.now() - Date.parse(String(row.created_at)) > 10 * 60_000)
       throw new InputError('It has been up too long to take back. Reply instead.');
+    const gone = (
+      await this.sql.all(
+        'select id from messages where id = ? or reply_to = ?',
+        messageId,
+        messageId,
+      )
+    ).map((r) => r.id as Id);
     await this.sql.transaction(async (tx) => {
       await tx.run(
         'delete from reactions where message_id in (select id from messages where id = ? or reply_to = ?)',
@@ -2528,7 +2570,7 @@ export class Store {
       );
       await tx.run('delete from messages where id = ? or reply_to = ?', messageId, messageId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { messages: gone } });
   }
   async messages(conversationId: Id, limit = 300) {
     const messages = (
@@ -2538,6 +2580,14 @@ export class Store {
         limit,
       )
     ).map(toMessage);
+    return this.withReactions(messages);
+  }
+  /** One message as the snapshot carries it (reactions included), or null when it is gone. */
+  async message(messageId: Id) {
+    const row = await this.sql.get('select * from messages where id = ?', messageId);
+    return row ? (await this.withReactions([toMessage(row)]))[0] : null;
+  }
+  private async withReactions(messages: Message[]) {
     // Every reaction to these messages in one read, in the order they were made.
     const byMessage = new Map<Id, Map<string, Id[]>>();
     const each = oneOf(this.sql.dialect);
@@ -2583,7 +2633,7 @@ export class Store {
           emoji,
         );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { messages: [messageId] } });
   }
   async markRead(userId: Id, conversationId: Id) {
     const conversation = await this.conversation(conversationId);
@@ -2620,7 +2670,7 @@ export class Store {
       at,
       at,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [input.spaceId] } });
     return (await this.job(jobId))!;
   }
   async job(jobId: Id) {
@@ -2641,7 +2691,7 @@ export class Store {
       now(),
       jobId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [job.spaceId] } });
   }
   /** Stops work in hand: whoever asked can, and anyone in the space for its shared work. */
   async stopJob(actorId: Id, jobId: Id) {
@@ -2825,7 +2875,7 @@ export class Store {
       'pending',
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [job.spaceId] } });
     return (await this.approval(approvalId))!;
   }
   // ---------- pages agents look after ----------
@@ -3771,6 +3821,8 @@ export class Store {
     presence: Presence[],
     runtime: Snapshot['runtime'],
   ): Promise<Snapshot> {
+    // The version before anything is read: changes after it are sent again, never missed.
+    const version = this.version;
     const me = (await this.user(userId))!;
     const spaces: Space[] = [];
     for (const r of await this.sql.all(
@@ -3927,7 +3979,7 @@ export class Store {
           p.conversationId && conversationIds.has(p.conversationId) ? p.conversationId : null,
       }));
     return {
-      version: this.version,
+      version,
       me,
       users,
       spaces,

@@ -4,6 +4,7 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
 ## 2026-12-04
 
+- **Live updates send what changed, over the existing event stream.** From the audit (`docs/AUDIT-2026-12-04.md`, first win): each change made every browser refetch its whole snapshot. Now each change goes out as the records it touched, to each person as they may see them, and a full snapshot is fetched only on first load, after a server restart or a gap the server no longer covers, and for changes not yet described. SSE stays (*assumed*: it already carries presence, pointers and signals, and nothing here needs the browser to send on the same line); WebSockets remain a separate choice.
 - **An agent can suggest a whole page rewritten.** Dylan reported that asking his agent to restructure a page looked broken; it never produced a suggestion. An edit used to have to quote the exact text it replaces, the page was cut at 6,000 characters, and answers were capped at 900 tokens. Now the page in question reaches the agent whole (up to 40,000 characters; other pages in view keep 6,000), an answer has room for 8,000 tokens, and an edit may name `(whole page)` to replace all of it. *Assumed*: Accept still refuses if the page changed after the suggestion, and Undo puts the old page back. The rail shows a whole-page suggestion as the new page rendered, shortened until "Show the whole page"; other edits show what goes and what replaces it, rendered.
 
 ## 2026-12-03

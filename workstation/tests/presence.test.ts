@@ -92,6 +92,9 @@ test('presence: a move goes out as its own event, to whom may know it, and nobod
   const samHears = await listen(base, samCookie);
   await mayaHears.until(() => mayaHears.got.length > 0);
   await samHears.until(() => samHears.got.length > 0);
+  // What setting up changed has gone out before counting.
+  await app.live.settled();
+  await new Promise((r) => setTimeout(r, 30));
   const moves = (heard: typeof mayaHears) =>
     heard.got
       .filter((e) => e.event === 'presence')
