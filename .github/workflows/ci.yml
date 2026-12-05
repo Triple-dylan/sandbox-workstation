@@ -52,15 +52,6 @@ jobs:
         run: npm test
         env:
           TEST_STORE: postgres
-      - name: Repeat the shared-browser tests on each store (temporary)
-        shell: bash
-        run: |
-          for store in sqlite postgres; do
-            for i in $(seq 40); do
-              TEST_STORE=$([ $store = postgres ] && echo postgres || true) node --disable-warning=ExperimentalWarning --test --test-reporter=tap tests/browser.test.ts > run.tap || { grep -E 'not ok|error:' run.tap; exit 1; }
-              echo "$store run $i: $(grep -E '^# (pass|fail|skipped) ' run.tap | tr '\n' ' ')"
-            done
-          done
       - run: npm run build
       - run: npm run build:inpage
       - run: npm run test:e2e
