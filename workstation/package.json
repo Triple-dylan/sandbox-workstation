@@ -16,6 +16,7 @@
     "build:inpage": "vite build -c inpage/vite.config.ts && node inpage/assemble.mjs",
     "eval": "node --disable-warning=ExperimentalWarning evals/run.ts",
     "db:copy": "node --disable-warning=ExperimentalWarning scripts/db-copy.ts",
+    "files:move": "node --disable-warning=ExperimentalWarning scripts/files-move.ts",
     "restore": "node --disable-warning=ExperimentalWarning server/restore.ts",
     "lint": "oxlint --deny-warnings src",
     "sync": "node --disable-warning=ExperimentalWarning sync/cli.ts"
@@ -33,6 +34,7 @@
     "@tiptap/pm": "^2.27.3",
     "@tiptap/react": "^2.27.3",
     "@tiptap/starter-kit": "^2.27.3",
+    "aws4fetch": "^1.0.20",
     "d3-force": "3.0.0",
     "fflate": "^0.8.2",
     "google-auth-library": "^10.9.1",

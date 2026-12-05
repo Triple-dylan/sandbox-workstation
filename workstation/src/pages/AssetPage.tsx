@@ -3,11 +3,13 @@ import { api } from '../data/client.ts';
 import { useWorkspace } from '../app/workspace.tsx';
 import { Md } from '../app/util.tsx';
 import type { Resource } from '../../shared/types.ts';
+import { isFileBody, isPictureBody } from '../../shared/files.ts';
 
 /** Something brought in and kept as it is: a picture, or the text of a file. It can go on any canvas. */
 export function AssetPage({ page }: { page: Resource }) {
   const { pick, run, open, notify } = useWorkspace();
-  const picture = page.body.startsWith('data:');
+  const picture = isPictureBody(page.body);
+  const file = !picture && isFileBody(page.body);
   const place = () =>
     pick({
       title: 'Put it on which canvas?',
@@ -41,7 +43,15 @@ export function AssetPage({ page }: { page: Resource }) {
             <LayoutDashboard size={13} /> Put on a canvas
           </button>
         </p>
-        {picture ? <img src={page.body} alt={page.title} /> : <Md text={page.body} />}
+        {picture ? (
+          <img src={page.body} alt={page.title} />
+        ) : file ? (
+          <a href={page.body} download={page.source?.name ?? page.title}>
+            Download {page.source?.name ?? page.title}
+          </a>
+        ) : (
+          <Md text={page.body} />
+        )}
       </div>
     </div>
   );

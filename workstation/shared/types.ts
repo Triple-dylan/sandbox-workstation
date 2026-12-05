@@ -441,6 +441,8 @@ export type Proposal = {
     | 'create-skill';
   title: string;
   body: string;
+  /** edit-doc: the change replaces the whole page (title is the page as it was suggested against). */
+  whole?: boolean;
   /** edit-doc, edit-cells, sheet-ops and edit-canvas: the page to change. create-doc: the canvas to put the new page on, if any. add-goal: the page the goal is for. */
   resourceId?: Id;
   /** set-goal: the goal whose standing changes (body is todo, doing or done). */
@@ -554,6 +556,8 @@ export type Snapshot = {
   runtime: { id: string; label: string; model?: string; fallback?: string };
   /** Which presence change `presence` reflects; `presence` events with a higher number are newer. */
   presenceSeq?: number;
+  /** The server's run: changes are numbered within it (`shared/live.ts`). */
+  epoch?: string;
   /** How people get in: anyone picks a name (local), or by invitation (hosted). */
   signIn?: 'open' | 'invite';
   /** Whether this person may start a new workspace here. */

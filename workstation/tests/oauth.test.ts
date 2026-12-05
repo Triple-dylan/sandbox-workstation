@@ -237,3 +237,39 @@ test('oauth: a wrong verifier, or Cancel, gives no token', async () => {
   assert.equal(cancelled.location.searchParams.get('error'), 'access_denied');
   assert.equal(cancelled.location.searchParams.get('code'), null);
 });
+
+test('oauth: a browser can send the Allow form and be sent back to the client', async () => {
+  const { register, pkce, authorizeUrl, cookie } = await setup();
+  const client = (await (await register()).json()) as { client_id: string };
+  const page = await fetch(authorizeUrl(client.client_id, pkce().challenge), {
+    headers: { cookie },
+  });
+  // With no-referrer, browsers post the form with "Origin: null", which the Origin check refuses.
+  assert.equal(page.headers.get('referrer-policy'), 'same-origin');
+  // Browsers check form-action on the redirect after the post, so the client's origin is allowed.
+  assert.match(
+    page.headers.get('content-security-policy') ?? '',
+    /form-action 'self' http:\/\/127\.0\.0\.1:43123(;|$)/,
+  );
+});
+
+test('oauth: the agent waiting for this sign-in is chosen to start with', async () => {
+  const { app, dylan, launch, register, pkce, authorizeUrl, consent } = await setup();
+  const used = await app.seats.create(dylan.id, { name: 'Codex at work', spaceId: launch.id });
+  // An older seat that has signed in is not the one waiting.
+  await app.seats.agentForToken(used.token.token);
+  await app.seats.create(dylan.id, { name: 'Helper', spaceId: launch.id, token: false });
+  const waiting = await app.seats.create(dylan.id, {
+    name: 'My Codex',
+    spaceId: launch.id,
+    token: false,
+  });
+  assert.equal(waiting.token, null);
+  assert.equal(waiting.seat.tokens.length, 0);
+  const client = (await (await register()).json()) as { client_id: string };
+  const { html } = await consent(authorizeUrl(client.client_id, pkce().challenge), {
+    decision: 'deny',
+  });
+  const checked = /value="([^"]+)" checked/.exec(html)?.[1];
+  assert.equal(checked, waiting.seat.agent.id, 'the newest waiting seat named like the client');
+});
