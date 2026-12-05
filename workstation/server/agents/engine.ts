@@ -926,6 +926,39 @@ export class AgentEngine {
       runtime: this.runtime.id,
     });
     await this.store.setJob(job.id, 'running');
+    try {
+      await this.carryOut(
+        job,
+        agent,
+        conversation,
+        kind,
+        request,
+        trigger,
+        spaceId,
+        relay,
+        focusOn,
+      );
+    } catch (error) {
+      // Whatever goes wrong once a job has started ends it, so it never shows as working forever.
+      if ((await this.store.job(job.id))?.status === 'running')
+        await this.store.setJob(job.id, 'failed', {
+          error: error instanceof Error ? error.message : 'Unknown error',
+        });
+      throw error;
+    }
+  }
+
+  private async carryOut(
+    job: Job,
+    agent: User,
+    conversation: Conversation | null,
+    kind: JobKind,
+    request: string,
+    trigger: Message | null,
+    spaceId: Id,
+    relay: boolean | { askedBy: Id },
+    focusOn: Id[],
+  ) {
     const task = await this.buildTask(
       agent,
       kind,
@@ -1017,6 +1050,11 @@ export class AgentEngine {
     }
     // Someone stopped it while it was thinking: say nothing, change nothing.
     if ((await this.store.job(job.id))?.status === 'failed') return;
+    // The question was taken back while the agent was thinking: say nothing, change nothing.
+    if (trigger && !(await this.store.message(trigger.id))) {
+      await this.store.setJob(job.id, 'failed', { error: 'The message it answered was deleted.' });
+      return;
+    }
     if (result.orientation)
       await this.store.agentWriteOrientation(agent.id, spaceId, result.orientation);
     if (result.skip || (!result.reply && !result.proposal)) {
