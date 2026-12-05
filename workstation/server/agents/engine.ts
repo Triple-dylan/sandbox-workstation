@@ -736,7 +736,8 @@ export class AgentEngine {
         return {
           title: r.title,
           kind: r.kind,
-          body: (await read(r, chosenPieces)).slice(0, 6000),
+          // The page in question is read whole, so the agent can restructure or rewrite all of it.
+          body: (await read(r, chosenPieces)).slice(0, r.id === focusIds[0] ? 40_000 : 6000),
           ...(goals.length
             ? {
                 goals: await this.goalViews(goals, r.spaceId === spaceId ? initiatives : undefined),

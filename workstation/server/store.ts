@@ -405,12 +405,49 @@ const toApproval = (r: Row): Approval => ({
   createdAt: r.created_at,
 });
 
-export type ChangeEvent =
+/**
+ * What a change touched, so open browsers are sent those records (as each reader may see them)
+ * instead of fetching everything again. A change that says nothing makes every browser fetch its
+ * snapshot again (`server/live.ts`).
+ */
+export type Touched = {
+  resources?: Id[];
+  messages?: Id[];
+  conversations?: Id[];
+  /** Who may see what changed in ways a record can't say (sharing, membership): fetch it all. */
+  resync?: true;
+  jobs?: Id[];
+  approvals?: Id[];
+  /**
+   * The small lists changed (people, agents, members, goals, skills, requests, connectors…):
+   * everyone (`parts`) or these people (`partsFor`) are sent them again, as their snapshot has them.
+   */
+  parts?: true;
+  partsFor?: Id[];
+  /** …or the members of these spaces. */
+  partsIn?: Id[];
+  /** Who may see what changed in ways no record says (membership, sharing): these spaces' members… */
+  spaces?: Id[];
+  /** …and these people fetch their whole snapshot again. */
+  users?: Id[];
+  /** These people read a conversation: their own read marks go to them. */
+  reads?: Id[];
+};
+export type ChangeEvent = (
   | { type: 'message'; message: Message }
   | { type: 'resource'; resource: Resource; actorId: Id }
   /** A message was marked Decided, or unmarked: the workspace summary lists decisions. */
   | { type: 'decided'; spaceId: Id }
-  | { type: 'other' };
+  | { type: 'other' }
+) & { touched?: Touched };
+
+/** The records a change touched, from what it says, or nothing known (everyone refetches). */
+export function touchedBy(event: ChangeEvent): Touched {
+  if (event.touched) return event.touched;
+  if (event.type === 'message') return { messages: [event.message.id] };
+  if (event.type === 'resource') return { resources: [event.resource.id] };
+  return { resync: true };
+}
 
 type StoreOptions = { closed?: boolean; files?: FileStore | null; uploadLimit?: number };
 
@@ -580,7 +617,7 @@ export class Store {
       ]);
       await this.addResource(tx, userId, { spaceId, ...ABOUT_YOU });
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(userId))!;
   }
   /** A new agent's row; its look follows how many agents there are already. */
@@ -681,7 +718,7 @@ export class Store {
         );
       }
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(agentId))!;
   }
   /** Retiring stops new work and ongoing responsibilities; the agent's history stays readable. */
@@ -701,7 +738,7 @@ export class Store {
       await tx.run('update assignments set active = 0 where agent_id = ?', agentId);
       await tx.run('update goals set agent_id = null where agent_id = ?', agentId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(agentId))!;
   }
   async createSession(userId: Id) {
@@ -776,7 +813,7 @@ export class Store {
       'member',
     );
     await this.sql.run('update invites set uses = uses + 1 where token = ?', row.token);
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [row.space_id as Id] } });
     return (await this.space(row.space_id))!;
   }
   /** A one-time link to sign in as yourself on another device, good for fifteen minutes. */
@@ -876,7 +913,7 @@ export class Store {
         resourceId,
         userId,
       );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [resource.spaceId] } });
   }
   async canReadConversation(userId: Id, conversation: Conversation) {
     const who = await this.principal(userId);
@@ -1006,7 +1043,7 @@ export class Store {
     });
     const greeting = await this.sql.get('select * from messages where id = ?', hello);
     this.changed({ type: 'message', message: toMessage(greeting!) });
-    this.changed();
+    this.changed({ type: 'other', touched: { users: [actorId] } });
     return (await this.space(spaceId))!;
   }
   async addMember(actorId: Id, spaceId: Id, userId: Id) {
@@ -1025,7 +1062,7 @@ export class Store {
       userId,
       'member',
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [spaceId] } });
   }
   /** A workspace its owner manages: renaming, removing people and deleting are theirs alone. */
   private async ownedProject(actorId: Id, spaceId: Id) {
@@ -1050,7 +1087,7 @@ export class Store {
       if (about?.title === `About ${space.name}`)
         await tx.run('update resources set title = ? where id = ?', `About ${name}`, about.id);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [spaceId] } });
     return (await this.space(spaceId))!;
   }
   /**
@@ -1072,7 +1109,7 @@ export class Store {
       userId,
     );
     if (!left.changes) throw new InputError('They are not in this workspace.');
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [spaceId], users: [userId] } });
   }
   /**
    * The owner closes a workspace for good. Everyone loses it at once, its agents stop, and its
@@ -1083,6 +1120,9 @@ export class Store {
     const space = await this.ownedProject(actorId, spaceId);
     if (confirm.trim() !== space.name)
       throw new InputError(`Type ${space.name} exactly to delete it.`);
+    const members = (
+      await this.sql.all('select user_id from members where space_id = ?', spaceId)
+    ).map((r) => r.user_id as Id);
     await this.sql.transaction(async (tx) => {
       await tx.run('update spaces set deleted_at = ? where id = ?', now(), spaceId);
       await tx.run('delete from members where space_id = ?', spaceId);
@@ -1092,7 +1132,8 @@ export class Store {
       );
       await tx.run('update invites set revoked = 1 where space_id = ?', spaceId);
     });
-    this.changed();
+    // Its people are no longer members, so they are named: each fetches what they have left.
+    this.changed({ type: 'other', touched: { users: members } });
   }
   async projectAgent(spaceId: Id) {
     const row = await this.sql.get(
@@ -1191,7 +1232,7 @@ export class Store {
       }
       return agentId;
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.user(agentId))!;
   }
   /** The people in a space. */
@@ -1294,7 +1335,7 @@ export class Store {
       null,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
   async agentRequest(requestId: Id) {
@@ -1328,7 +1369,7 @@ export class Store {
       draft.id,
       requestId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
   /** Sends what the person chose: it arrives in the asker's conversation, from their agent, sent by them. */
@@ -1355,7 +1396,7 @@ export class Store {
       answer,
       requestId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
   async declineAgentRequest(actorId: Id, requestId: Id) {
@@ -1368,7 +1409,7 @@ export class Store {
       requestId,
     );
     if (!declined.changes) throw new InputError('Already answered.');
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.agentRequest(requestId))!;
   }
 
@@ -1422,7 +1463,7 @@ export class Store {
       now(),
       resourceId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [row.space_id as Id] } });
     return (await this.resource(resourceId))!;
   }
   /** The rows a new page is saved as: the page and its first revision. */
@@ -1543,6 +1584,7 @@ export class Store {
   async moveInlineFiles(log: (line: string) => void = () => {}) {
     if (!this.files) throw new Error('There is no file store to move pictures into.');
     let pages = 0;
+    const moved: Id[] = [];
     let revisions = 0;
     let bytes = 0;
     const rows = await this.sql.all(
@@ -1563,6 +1605,7 @@ export class Store {
         );
       });
       pages++;
+      moved.push(String(row.id) as Id);
       bytes += file.bytes;
       log(`  ${row.id}: ${file.type}, ${file.bytes} bytes`);
     }
@@ -1582,7 +1625,7 @@ export class Store {
       revisions++;
       bytes += file.bytes;
     }
-    if (pages) this.changed();
+    if (moved.length) this.changed({ type: 'other', touched: { resources: moved } });
     return { pages, revisions, bytes };
   }
   /**
@@ -1838,6 +1881,7 @@ export class Store {
     change: (resource: Resource) => ResourcePatch,
     from?: 'github',
   ) {
+    let shared = false;
     const folder = await this.sql.transaction(async (tx) => {
       const row = await tx.get(
         lockingRead(tx, 'select * from resources where id = ? and deleted = 0'),
@@ -1860,6 +1904,7 @@ export class Store {
         await tx.run('update resources set title = ? where id = ?', title, resourceId);
         return true;
       }
+      shared = !!patch.visibility && patch.visibility !== resource.visibility;
       if (patch.visibility && patch.visibility !== resource.visibility) {
         if (resource.ownerId !== actorId)
           throw new AccessError('Only the owner can change sharing.');
@@ -1978,8 +2023,15 @@ export class Store {
       return false;
     });
     const updated = (await this.resource(resourceId))!;
-    if (folder) this.changed();
-    else this.changed({ type: 'resource', resource: updated, actorId });
+    if (folder) this.changed({ type: 'other', touched: { resources: [resourceId] } });
+    else
+      this.changed({
+        type: 'resource',
+        resource: updated,
+        actorId,
+        // Sharing changed: what depends on who may open the page (goals, jobs, presence) changes too.
+        ...(shared ? { touched: { spaces: [updated.spaceId] } } : {}),
+      });
     return updated;
   }
   async deleteResource(actorId: Id, resourceId: Id) {
@@ -2003,7 +2055,7 @@ export class Store {
         await tx.run('update resources set deleted = 1 where id = ?', other.id);
       await tx.run('delete from channel_pins where resource_id = ?', resourceId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { spaces: [resource.spaceId] } });
   }
   /** One cell of a sheet. Two people editing different cells never overwrite each other. */
   async setCell(actorId: Id, resourceId: Id, row: number, col: number, value: string) {
@@ -2121,7 +2173,7 @@ export class Store {
           resourceId,
         );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { resources: [resourceId] } });
   }
   /** An issue or pull request page brought up to date from GitHub, as a new version of it. */
   async replaceFromGitHub(actorId: Id, resourceId: Id, title: string, body: string) {
@@ -2136,7 +2188,7 @@ export class Store {
       resourceId,
       next,
     );
-    if (changes.changes) this.changed();
+    if (changes.changes) this.changed({ type: 'other', touched: { resources: [resourceId] } });
   }
   /** A document's shared edit history (Yjs), so live editing picks up where it left off. */
   async docState(resourceId: Id): Promise<Uint8Array | null> {
@@ -2234,7 +2286,7 @@ export class Store {
       tokens.refresh,
       tokens.expiresAt,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsFor: [userId] } });
   }
   async dropConnection(userId: Id, provider: string) {
     await this.sql.run(
@@ -2242,7 +2294,7 @@ export class Store {
       userId,
       provider,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsFor: [userId] } });
   }
   /** Set by the connector module: pushes a linked sheet's changed cells to Excel or Google Sheets. */
   syncOut?: (sheet: Resource, edits: { row: number; col: number; value: string }[]) => void;
@@ -2348,7 +2400,7 @@ export class Store {
         conversationId,
         resourceId,
       );
-    this.changed();
+    this.changed({ type: 'other', touched: { conversations: [conversationId] } });
   }
   /** Marks a comment dealt with, or reopens it. Anyone who can read the conversation may. */
   async resolveMessage(actorId: Id, messageId: Id, resolved: boolean) {
@@ -2361,8 +2413,11 @@ export class Store {
       resolved ? 1 : 0,
       messageId,
     );
+    const touched = { messages: [messageId] };
     this.changed(
-      conversation.spaceId ? { type: 'decided', spaceId: conversation.spaceId } : undefined,
+      conversation.spaceId
+        ? { type: 'decided', spaceId: conversation.spaceId, touched }
+        : { type: 'other', touched },
     );
   }
   /** The stored context of a message: what its sender was looking at. */
@@ -2421,7 +2476,7 @@ export class Store {
     const conversationId = await this.sql.transaction((tx) =>
       this.addConversation(tx, 'channel', spaceId, title, null, []),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { conversations: [conversationId] } });
     return (await this.conversation(conversationId))!;
   }
   /** A one-to-one chat with someone: the one there already is, or a new one. */
@@ -2462,7 +2517,7 @@ export class Store {
       const made = await this.addConversation(tx, 'dm', null, '', null, [actorId, otherId]);
       return { id: made, made: true };
     });
-    if (opened.made) this.changed();
+    if (opened.made) this.changed({ type: 'other', touched: { users: [actorId, otherId] } });
     return (await this.conversation(opened.id))!;
   }
   /** A page's discussion: the one there already is, or a new one. */
@@ -2487,7 +2542,7 @@ export class Store {
       );
       return { id: made, made: true };
     });
-    if (opened.made) this.changed();
+    if (opened.made) this.changed({ type: 'other', touched: { conversations: [opened.id] } });
     return (await this.conversation(opened.id))!;
   }
   /** Agents that may be addressed in this conversation. */
@@ -2692,7 +2747,12 @@ export class Store {
       if (actor.kind === 'human') await tx.run(READ, actorId, conversation.id, now());
       return toMessage((await tx.get('select * from messages where id = ?', messageId))!);
     });
-    this.changed({ type: 'message', message });
+    this.changed({
+      type: 'message',
+      message,
+      // A person who says something has read the conversation up to it.
+      ...(actor.kind === 'human' ? { touched: { messages: [message.id], reads: [actorId] } } : {}),
+    });
     return message;
   }
   /** Takes back something you said: only its author can, and only for a few minutes. */
@@ -2701,6 +2761,13 @@ export class Store {
     if (!row || row.author_id !== actorId) throw new AccessError('Not available.');
     if (Date.now() - Date.parse(String(row.created_at)) > 10 * 60_000)
       throw new InputError('It has been up too long to take back. Reply instead.');
+    const gone = (
+      await this.sql.all(
+        'select id from messages where id = ? or reply_to = ?',
+        messageId,
+        messageId,
+      )
+    ).map((r) => r.id as Id);
     await this.sql.transaction(async (tx) => {
       await tx.run(
         'delete from reactions where message_id in (select id from messages where id = ? or reply_to = ?)',
@@ -2709,7 +2776,7 @@ export class Store {
       );
       await tx.run('delete from messages where id = ? or reply_to = ?', messageId, messageId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { messages: gone } });
   }
   async messages(conversationId: Id, limit = 300) {
     const messages = (
@@ -2719,6 +2786,14 @@ export class Store {
         limit,
       )
     ).map(toMessage);
+    return this.withReactions(messages);
+  }
+  /** One message as the snapshot carries it (reactions included), or null when it is gone. */
+  async message(messageId: Id) {
+    const row = await this.sql.get('select * from messages where id = ?', messageId);
+    return row ? (await this.withReactions([toMessage(row)]))[0] : null;
+  }
+  private async withReactions(messages: Message[]) {
     // Every reaction to these messages in one read, in the order they were made.
     const byMessage = new Map<Id, Map<string, Id[]>>();
     const each = oneOf(this.sql.dialect);
@@ -2764,13 +2839,14 @@ export class Store {
           emoji,
         );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { messages: [messageId] } });
   }
   async markRead(userId: Id, conversationId: Id) {
     const conversation = await this.conversation(conversationId);
     if (!conversation || !(await this.canReadConversation(userId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run(READ, userId, conversationId, now());
+    this.changed({ type: 'other', touched: { reads: [userId] } });
   }
 
   // ---------- agent work ----------
@@ -2801,7 +2877,7 @@ export class Store {
       at,
       at,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { jobs: [jobId] } });
     return (await this.job(jobId))!;
   }
   async job(jobId: Id) {
@@ -2822,7 +2898,7 @@ export class Store {
       now(),
       jobId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { jobs: [jobId] } });
   }
   /** Stops work in hand: whoever asked can, and anyone in the space for its shared work. */
   async stopJob(actorId: Id, jobId: Id) {
@@ -2855,7 +2931,7 @@ export class Store {
       input.createdBy,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return toAssignment(
       (await this.sql.get('select * from assignments where id = ?', assignmentId))!,
     );
@@ -2880,7 +2956,7 @@ export class Store {
     if (!assignment || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('update assignments set active = 0 where id = ?', assignmentId);
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   /**
    * A job an agent does on a schedule. Your own agent answers in your conversation with it; a
@@ -2955,7 +3031,7 @@ export class Store {
       actorId,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return toRoutine((await this.sql.get('select * from routines where id = ?', routineId))!);
   }
   async deleteRoutine(actorId: Id, routineId: Id) {
@@ -2964,7 +3040,7 @@ export class Store {
     if (!row || !conversation || !(await this.canReadConversation(actorId, conversation)))
       throw new AccessError('Not available.');
     await this.sql.run('delete from routines where id = ?', routineId);
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   /** Routines whose time has come since they last ran (or since they were set up). */
   async dueRoutines(at: Date) {
@@ -3006,7 +3082,7 @@ export class Store {
       'pending',
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { jobs: [job.id], approvals: [approvalId] } });
     return (await this.approval(approvalId))!;
   }
   // ---------- pages agents look after ----------
@@ -3040,7 +3116,7 @@ export class Store {
       actorId,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return { ok: true };
   }
   async dropWatch(actorId: Id, agentId: Id, resourceId: Id) {
@@ -3052,7 +3128,7 @@ export class Store {
       agentId,
       resourceId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   async watchersOf(resourceId: Id) {
     const rows = await this.sql.all('select * from watches where resource_id = ?', resourceId);
@@ -3103,7 +3179,7 @@ export class Store {
       actorId,
       approvalId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { approvals: [approvalId] } });
     return (await this.approval(approvalId))!;
   }
   /** A newer draft of the same change takes the place of one still waiting. */
@@ -3120,7 +3196,7 @@ export class Store {
           job,
         );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { approvals: [approvalId] } });
   }
   async approval(approvalId: Id) {
     const row = await this.sql.get('select * from approvals where id = ?', approvalId);
@@ -3218,8 +3294,14 @@ export class Store {
       const page = await this.resource(approval.proposal.resourceId ?? '');
       if (!page || !(await this.canReadResource(actorId, page)))
         throw new AccessError('Not available.');
-      const body = replaceText(page, approval.proposal.title, approval.proposal.body);
-      if (!approval.proposal.title || body === null)
+      const { title, whole } = approval.proposal;
+      // A whole-page suggestion applies only to the page exactly as it was suggested against.
+      const body = whole
+        ? page.body === title
+          ? approval.proposal.body
+          : null
+        : replaceText(page, title, approval.proposal.body);
+      if (!title || body === null)
         throw new InputError('The page has changed since this was suggested. Ask again.');
       await this.updateResource(approval.agentId, page.id, { body });
       approval.proposal = { ...approval.proposal, undo: approval.proposal.title };
@@ -3453,7 +3535,7 @@ export class Store {
       String(input.body ?? '').slice(0, 8000),
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.skill(skillId))!;
   }
   async updateSkill(
@@ -3474,7 +3556,7 @@ export class Store {
       now(),
       skillId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
     return (await this.skill(skillId))!;
   }
   async deleteSkill(actorId: Id, skillId: Id) {
@@ -3485,7 +3567,7 @@ export class Store {
       await tx.run('update skills set deleted = 1 where id = ?', skillId);
       await tx.run('delete from agent_skills where skill_id = ?', skillId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   /** Gives an agent a skill, or takes it away. A shared agent can only carry shared skills. */
   async setAgentSkill(actorId: Id, agentId: Id, skillId: Id, on: boolean) {
@@ -3507,7 +3589,7 @@ export class Store {
         agentId,
         skillId,
       );
-    this.changed();
+    this.changed({ type: 'other', touched: { parts: true } });
   }
   async skillsOf(agentId: Id) {
     const rows = await this.sql.all(
@@ -3677,7 +3759,7 @@ export class Store {
       await this.initiativeIn(space.id, input.initiativeId),
       'todo',
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [space.id] } });
     return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
   }
   async updateGoal(
@@ -3725,7 +3807,7 @@ export class Store {
         : await this.initiativeIn(row.space_id, patch.initiativeId),
       goalId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
     return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
   }
   /** Moves a goal one place earlier or later among its page's goals, or in the plan. */
@@ -3741,14 +3823,14 @@ export class Store {
       await tx.run('update goals set position = ? where id = ?', other.position, goalId);
       await tx.run('update goals set position = ? where id = ?', order[index].position, other.id);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
   }
   async deleteGoal(actorId: Id, goalId: Id) {
     const row = await this.sql.get('select id from goals where id = ?', goalId);
     if (!row) return;
-    await this.requireGoal(actorId, goalId);
+    const goal = await this.requireGoal(actorId, goalId);
     await this.sql.run('delete from goals where id = ?', goalId);
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [goal.space_id as Id] } });
   }
 
   // ---------- initiatives ----------
@@ -3815,7 +3897,7 @@ export class Store {
       actorId,
       now(),
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [space.id] } });
     return this.toInitiative(
       (await this.sql.get('select * from initiatives where id = ?', initiativeId))!,
     );
@@ -3848,7 +3930,7 @@ export class Store {
         : row.status,
       initiativeId,
     );
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
     return this.toInitiative(
       (await this.sql.get('select * from initiatives where id = ?', initiativeId))!,
     );
@@ -3871,18 +3953,18 @@ export class Store {
         other.id,
       );
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
   }
   /** Removes an initiative. Goals that served it stay, no longer tied to it. */
   async deleteInitiative(actorId: Id, initiativeId: Id) {
     const row = await this.sql.get('select id from initiatives where id = ?', initiativeId);
     if (!row) return;
-    await this.requireInitiative(actorId, initiativeId);
+    const initiative = await this.requireInitiative(actorId, initiativeId);
     await this.sql.transaction(async (tx) => {
       await tx.run('update goals set initiative_id = null where initiative_id = ?', initiativeId);
       await tx.run('delete from initiatives where id = ?', initiativeId);
     });
-    this.changed();
+    this.changed({ type: 'other', touched: { partsIn: [initiative.space_id as Id] } });
   }
 
   async usageToday() {
@@ -3939,6 +4021,44 @@ export class Store {
     if (personId) await add('person', personId);
   }
 
+  /**
+   * Agents at work now, as much as this person may know: by the spaces they are in, and the pages
+   * and conversations they can open (the snapshot passes sets; live updates pass checks).
+   */
+  async activityFor(
+    spaceIds: ReadonlySet<Id>,
+    resourceIds: { has(id: Id): boolean | Promise<boolean> },
+    conversationIds: { has(id: Id): boolean | Promise<boolean> },
+  ): Promise<Snapshot['activity']> {
+    const working = (
+      await this.sql.all(
+        `select * from jobs where status in ('queued', 'running', 'awaiting_approval') and kind != 'maintenance' order by created_at desc limit 100`,
+      )
+    )
+      .map(toJob)
+      .filter((j) => spaceIds.has(j.spaceId));
+    const activity: Snapshot['activity'] = [];
+    for (const j of working) {
+      const a = {
+        agentId: j.agentId,
+        spaceId: j.spaceId,
+        resourceId:
+          j.targetResourceId && (await resourceIds.has(j.targetResourceId))
+            ? j.targetResourceId
+            : null,
+        conversationId:
+          j.conversationId && (await conversationIds.has(j.conversationId))
+            ? j.conversationId
+            : null,
+        status: j.status === 'awaiting_approval' ? ('waiting' as const) : ('working' as const),
+        since: j.createdAt,
+      };
+      // Someone else's agent waiting on its owner is not this person's business.
+      if (a.status === 'working' || a.conversationId !== null) activity.push(a);
+    }
+    return activity;
+  }
+
   // ---------- snapshot ----------
 
   async snapshot(
@@ -3946,6 +4066,8 @@ export class Store {
     presence: Presence[],
     runtime: Snapshot['runtime'],
   ): Promise<Snapshot> {
+    // The version before anything is read: changes after it are sent again, never missed.
+    const version = this.version;
     const me = (await this.user(userId))!;
     const spaces: Space[] = [];
     for (const r of await this.sql.all(
@@ -4026,25 +4148,7 @@ export class Store {
           spaceIds.has(j.spaceId) && (!j.conversationId || conversationIds.has(j.conversationId)),
       );
     const resourceIds = new Set(resources.map((r) => r.id));
-    const activity = (
-      await this.sql.all(
-        `select * from jobs where status in ('queued', 'running', 'awaiting_approval') and kind != 'maintenance' order by created_at desc limit 100`,
-      )
-    )
-      .map(toJob)
-      .filter((j) => spaceIds.has(j.spaceId))
-      .map((j) => ({
-        agentId: j.agentId,
-        spaceId: j.spaceId,
-        resourceId:
-          j.targetResourceId && resourceIds.has(j.targetResourceId) ? j.targetResourceId : null,
-        conversationId:
-          j.conversationId && conversationIds.has(j.conversationId) ? j.conversationId : null,
-        status: j.status === 'awaiting_approval' ? ('waiting' as const) : ('working' as const),
-        since: j.createdAt,
-      }))
-      // Someone else's agent waiting on its owner is not this person's business.
-      .filter((a) => a.status === 'working' || a.conversationId !== null);
+    const activity = await this.activityFor(spaceIds, resourceIds, conversationIds);
     for (const job of jobs)
       if (job.targetResourceId && !resourceIds.has(job.targetResourceId))
         job.targetResourceId = null;
@@ -4102,7 +4206,7 @@ export class Store {
           p.conversationId && conversationIds.has(p.conversationId) ? p.conversationId : null,
       }));
     return {
-      version: this.version,
+      version,
       me,
       users,
       spaces,

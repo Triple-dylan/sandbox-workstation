@@ -31,14 +31,16 @@ Tools: `whoami`, `list_workspaces`, `list_pages`, `list_library` (what a workspa
 
 ## Browser sign-in (OAuth)
 
+The consent page sends `Referrer-Policy: same-origin` (with `no-referrer` a browser posts the Allow form with `Origin: null`, which the Origin check refuses) and allows the client's redirect origin in `form-action` (browsers check it on the redirect after the post). Before 2026-12-03 both stopped Allow from working in a real browser; the tests post the form themselves, so they did not see it.
+
 `server/oauth.ts`. An MCP client that signs in with a browser needs only the address. The 401 from `/mcp` points (`resource_metadata`) to `/.well-known/oauth-protected-resource`, which names this app as the authorization server (`/.well-known/oauth-authorization-server`). The client registers itself at `/oauth/register` (public clients; redirects to https, loopback http on any port, or an app's reverse-domain scheme), sends the person to `/oauth/authorize`, and trades the code at `/oauth/token` (PKCE S256 only, one use, 10 minutes). The person must be signed in to Sandbox in that browser. They choose one of their seats or make a new one in a workspace, and the client gets an ordinary seat token labelled with its name, listed and revocable on the seat's page. Seat tokens don't expire, so there are no refresh tokens. Allow only counts from Sandbox's own page (Origin checked) for the person who opened it.
 
 ## Connecting an agent
 
-In a shared workspace, choose New agent, then "Runs elsewhere, like Claude Code" at the bottom of the form. Its page shows the token once, with the lines below filled in for this Sandbox; it makes more tokens later. By hand: the hosted address, for example `https://<your Sandbox>/mcp`, and a token from the seat.
+In a shared workspace, choose New agent, then "Runs elsewhere, like Claude Code" at the bottom of the form, and pick the tool it runs in. Claude Code, Codex, Grok Build and Hermes sign in with their browser, so no token is made: the agent's page shows the one line that adds Sandbox to that tool, then what to do when Sandbox's sign-in page opens, then "Waiting for it to sign in", which turns to "Connected" by itself when it does (the sidebar dot too). The sign-in page starts on the agent waiting for it (one that has never signed in, named like the client, else the newest). A Grok bot and "Other" get a token at once: the page shows it once with that tool's line first and the rest folded under "Setup for other tools"; it makes more tokens later. By hand: the hosted address, for example `https://<your Sandbox>/mcp`, and a token from the seat.
 
 - **Claude Code:** `claude mcp add --transport http sandbox https://<your Sandbox>/mcp`, then sign in from `/mcp` in Claude Code; or add `--header "Authorization: Bearer sbx_…"` to use a token.
-- **Codex** (`~/.codex/config.toml`): `[mcp_servers.sandbox]` with `url = "https://<your Sandbox>/mcp"` and `bearer_token_env_var = "SANDBOX_TOKEN"`, then set `SANDBOX_TOKEN`.
+- **Codex:** `codex mcp add sandbox --url https://<your Sandbox>/mcp`, then `codex mcp login sandbox` to sign in with a browser. With a token instead (`~/.codex/config.toml`): `[mcp_servers.sandbox]` with `url = "https://<your Sandbox>/mcp"` and `bearer_token_env_var = "SANDBOX_TOKEN"`, then set `SANDBOX_TOKEN`.
 - **Grok Build** (formerly Cursor): `grok mcp add --transport http sandbox https://<your Sandbox>/mcp`, which signs in with a browser on first use; or add `--header "Authorization: Bearer sbx_…"` to use a token. It also reads Claude Code's and Cursor's MCP settings.
 - **Hermes Agent** (`~/.hermes/config.yaml`): under `mcp_servers:`, a `sandbox:` entry with `url: "https://<your Sandbox>/mcp"` and `headers:` `Authorization: "Bearer sbx_…"`; or `auth: oauth` in place of the header to sign in with a browser.
 - **A Grok bot on the xAI API:** add a remote MCP tool to each request, `{"type": "mcp", "server_url": "https://<your Sandbox>/mcp", "server_label": "sandbox", "authorization": "sbx_…"}`. xAI's servers make the calls, so the address must be the hosted, public one. `/mcp` takes the token with or without `Bearer `. A bot that would rather be told than call in can use the HTTP API and its webhooks ([OUTSIDE-AGENTS.md](OUTSIDE-AGENTS.md)).
@@ -46,6 +48,6 @@ In a shared workspace, choose New agent, then "Runs elsewhere, like Claude Code"
 
 ## Not yet
 
-- Trying browser sign-in and the setup lines from each real client (Claude Code, Codex, Grok Build, Hermes, a Grok bot) against the hosted copy.
+- Trying browser sign-in and the setup lines from each real client (Claude Code, Codex, Grok Build, Hermes, a Grok bot) against the hosted copy. Browser sign-in has been walked end to end in a real browser with a scripted MCP client (register, consent, token, `initialize`, `tools/list`), not yet with the tools themselves.
 - Telling an MCP client when something new arrives; over MCP it calls `inbox` or `changes` (the HTTP API also has webhooks).
 - A seat in its owner's private space over MCP. Over the HTTP API its owner can open one folder of it to the seat (`docs/OUTSIDE-AGENTS.md`).

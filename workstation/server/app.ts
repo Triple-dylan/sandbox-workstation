@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { OAuth2Client } from 'google-auth-library';
 import { isPostgresUrl, openSql } from './sql/open.ts';
 import { deleteMyData } from './erase.ts';
+import { Live } from './live.ts';
+import { PART_KEYS } from '../shared/live.ts';
 import { exportMyData } from './export.ts';
 import {
   clearDeadLinks,
@@ -49,7 +51,14 @@ import {
 import { handOverProject } from './handover.ts';
 import { CANVAS_KINDS, PAGE_KINDS } from '../shared/types.ts';
 import { readRange, readSheet } from '../shared/sheet.ts';
-import type { GoalStatus, Id, InitiativeStatus, Presence, User } from '../shared/types.ts';
+import type {
+  GoalStatus,
+  Id,
+  InitiativeStatus,
+  Presence,
+  Snapshot,
+  User,
+} from '../shared/types.ts';
 
 const COOKIE = 'sw_session';
 /** How often a person's stay in one space is noted again (see `/api/presence`). */
@@ -227,18 +236,25 @@ export async function createApp(options: AppOptions) {
   let presenceSeq = 0;
   const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
-  let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
-  const broadcast = () => {
-    if (broadcastTimer) return;
-    broadcastTimer = setTimeout(() => {
-      broadcastTimer = null;
-      for (const res of streams.keys()) res.write(`data: ${store.version}\n\n`);
-    }, 40);
-  };
-  store.onChange(broadcast);
-  const heartbeat = setInterval(() => {
-    for (const res of streams.keys()) res.write(': keepalive\n\n');
-  }, 25_000);
+  // What changed goes to each browser as the records its person may see (`server/live.ts`).
+  const live = new Live(store, {
+    parts: async (userId) => {
+      const snap = (await snapshotFor(userId)) as unknown as Record<string, unknown>;
+      return Object.fromEntries(PART_KEYS.filter((k) => k in snap).map((k) => [k, snap[k]]));
+    },
+  });
+  const heartbeat = setInterval(() => live.ping(), 25_000);
+  // An outside agent turns from connected to idle with time alone: say so when it happens.
+  let quietCheckedAt = Date.now();
+  const quietCheck = setInterval(() => {
+    const from = quietCheckedAt;
+    quietCheckedAt = Date.now();
+    void seats
+      .wentQuiet(from, quietCheckedAt)
+      .then((quiet) => quiet && store.changed({ type: 'other', touched: { parts: true } }))
+      .catch((error) => console.error('Seat check failed:', error));
+  }, 60_000);
+  quietCheck.unref();
   // Deleted workspaces and pages are purged for good once their grace period is over, and dead
   // invite and sign-in links are cleared out: now, then every few hours.
   let purging: Promise<void> = Promise.resolve();
@@ -306,7 +322,14 @@ export async function createApp(options: AppOptions) {
     headers: Record<string, string> = {},
   ) => {
     const json = JSON.stringify(data);
-    const base = { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers };
+    const base = {
+      'content-type': 'application/json',
+      'cache-control': 'no-store',
+      // How far the changes go that this answer follows from: the browser waits for them, not a
+      // fetch. Read now, before compressing, so it names the changes this answer follows.
+      'x-version': live.tag(),
+      ...headers,
+    };
     // The in-page build hands in a stand-in response with no request, so it is never compressed.
     const encoding =
       json.length >= COMPRESS_MIN_BYTES ? pickEncoding(res.req?.headers['accept-encoding']) : null;
@@ -369,6 +392,31 @@ export async function createApp(options: AppOptions) {
       for (const stream of open) stream.write(`event: presence\ndata: ${data}\n\n`);
     }
   };
+
+  /** Everything this person may see, as the app loads it (and live updates send its small lists). */
+  async function snapshotFor(userId: Id): Promise<Snapshot> {
+    const block = await startWorkspaceBlock(userId);
+    const seq = presenceSeq;
+    const snap = await store.snapshot(userId, [...presence.values()], runtimeInfo);
+    return {
+      ...snap,
+      epoch: live.epoch,
+      presenceSeq: seq,
+      seatPresence: await seats.presence(
+        snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
+      ),
+      signIn: mode,
+      mayStartWorkspace: !block,
+      ...(block ? { startWorkspaceNote: block } : {}),
+      connectors: await connectors.info(userId),
+      github: await github.info(userId),
+      githubLive: await github.live(
+        snap.resources
+          .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
+          .map((r) => r.id),
+      ),
+    };
+  }
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const method = req.method ?? 'GET';
@@ -531,26 +579,9 @@ export async function createApp(options: AppOptions) {
       return send(res, 200, { name: fresh.name, takenAt: fresh.takenAt, bytes: fresh.bytes });
     }
     if (path === '/api/snapshot' && method === 'GET') {
-      const block = await startWorkspaceBlock(me.id);
-      const seq = presenceSeq;
-      const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
-      return send(res, 200, {
-        ...snap,
-        presenceSeq: seq,
-        seatPresence: await seats.presence(
-          snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
-        ),
-        signIn: mode,
-        mayStartWorkspace: !block,
-        ...(block ? { startWorkspaceNote: block } : {}),
-        connectors: await connectors.info(me.id),
-        github: await github.info(me.id),
-        githubLive: await github.live(
-          snap.resources
-            .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
-            .map((r) => r.id),
-        ),
-      });
+      const snap = await snapshotFor(me.id);
+      live.saw(me.id, snap);
+      return send(res, 200, snap);
     }
     // Adding GitHub to a workspace: off to GitHub to install the app, and back.
     if (path === '/api/github/install' && method === 'GET') {
@@ -613,7 +644,11 @@ export async function createApp(options: AppOptions) {
         'cache-control': 'no-store',
         connection: 'keep-alive',
       });
-      res.write(`data: ${store.version}\n\n`);
+      // Where the browser is up to: its last event on a reconnect, its snapshot's version at first.
+      const since =
+        (req.headers['last-event-id'] as string | undefined) ??
+        new URL(req.url ?? '/', 'http://local').searchParams.get('since');
+      live.connect(res, me.id, since || null);
       streams.set(res, me.id);
       setPresence(me.id, { online: true });
       res.on('close', () => {
@@ -1382,6 +1417,7 @@ export async function createApp(options: AppOptions) {
   return {
     server,
     store,
+    live,
     engine,
     connectors,
     github,
@@ -1398,6 +1434,8 @@ export async function createApp(options: AppOptions) {
       if (closed) return;
       closed = true;
       clearInterval(heartbeat);
+      clearInterval(quietCheck);
+      live.close();
       clearInterval(purgeTimer);
       await engine.stop();
       await webhooks.stop();

@@ -26,7 +26,7 @@ Where the build stands against what a hosted, multi-team version needs. Updated 
 Done from this list: the hosted database (Postgres, 2026-12-01), backups and purging deleted data, two people on one slide (slides merge edits as people type, #189; sheets save per cell), and files out of the database with an upload size limit (#187; the live copy keeps files on its volume until a bucket is made, which waits for Dylan's yes). The rest, in suggested order; a number in brackets is an open pull request, not yet on `main`.
 
 1. **Email sign-in.** Invite and device links work without email. Signing in by email (for a lost device) needs an email service such as Resend; not built. (#186)
-2. **Live updates at scale.** Each change tells every browser to refetch everything it can see; with realistic data that is about 4 MB a time (measured in the 2026-12-04 audit, #196). Send changes, not snapshots.
+2. **Live updates at scale.** Done: every change goes out as the records it touched, scoped to who may see them (STATE 2026-12-04). A full snapshot is fetched on load, after a server restart or a long gap, and by the people concerned when who may see what changes. WebSockets are optional.
 3. **Error reporting.** Nothing reports server or browser errors today.
 4. **Relay for window sharing.** Across office networks, direct browser-to-browser connections often fail; a TURN relay is needed.
 5. **Retrieval at scale.** Vectors use pgvector with an HNSW index on Postgres; keyword ranking is still rebuilt in memory. PDF import is not built.

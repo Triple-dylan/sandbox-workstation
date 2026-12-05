@@ -45,6 +45,6 @@ export async function handOverProject(
       toId,
     );
   });
-  store.changed();
+  store.changed({ type: 'other', touched: { spaces: [spaceId] } });
   return (await store.space(spaceId))!;
 }
