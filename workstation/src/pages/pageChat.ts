@@ -2,7 +2,7 @@ import { atWork } from '../app/scope.ts';
 import type { Id, Message, Resource, Snapshot, User } from '../../shared/types.ts';
 
 /** Page kinds whose conversation sits beside the page as a live chat, not under it. */
-export const PAGE_CHAT_KINDS: readonly Resource['kind'][] = ['browser'];
+export const PAGE_CHAT_KINDS: readonly Resource['kind'][] = ['browser', 'canvas', 'deck', 'sheet'];
 
 /** Below this width a pane has no room for the chat beside the page; it folds away. */
 export const CHAT_BESIDE_MIN = 720;
@@ -17,17 +17,28 @@ const store = (): Storage | undefined => {
   }
 };
 
-/**
- * Whether this person keeps the chat shown on this kind of page. Their own choice wins; until
- * they make one it is shown, because a page's talk should not be hidden by default.
- */
-export function chatShown(userId: Id, kind: Resource['kind'], storage = store()): boolean {
+/** This person's own choice to show or hide the chat on this kind of page, if they made one. */
+export function chatChoice(userId: Id, kind: Resource['kind'], storage = store()): boolean | null {
   try {
     const saved = JSON.parse(storage?.getItem(key(userId)) ?? '{}');
-    return typeof saved[kind] === 'boolean' ? saved[kind] : true;
+    return typeof saved[kind] === 'boolean' ? saved[kind] : null;
   } catch {
-    return true;
+    return null;
   }
+}
+
+/**
+ * Whether the chat shows. The person's own choice wins. Until they make one, a Browser page shows
+ * it, since talking about the shared screen is what it is for; other pages show it once something
+ * has been said there, so an empty chat does not take room from the page.
+ */
+export function chatShown(
+  userId: Id,
+  kind: Resource['kind'],
+  said: number,
+  storage = store(),
+): boolean {
+  return chatChoice(userId, kind, storage) ?? (kind === 'browser' || said > 0);
 }
 
 export function rememberChatShown(
