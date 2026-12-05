@@ -230,11 +230,12 @@ export class SharedBrowsers {
     const body = readBrowser(resource.body);
     const urls = body.tabs.length ? body.tabs.map((t) => t.url) : [addressFor('', body.engine)];
     try {
-      for (const url of urls.slice(0, 8)) {
-        const tab = this.track(room, await ws.context.newPage());
-        void tab.page.goto(url).catch(() => {});
-      }
+      const opening = urls.slice(0, 8);
+      for (let i = 0; i < opening.length; i++) this.track(room, await ws.context.newPage());
+      // The screen starts streaming before the tabs load, as with a new tab. Started while a
+      // tab's first page is still loading, the stream can stay silent, leaving a blank screen.
       await this.show(room, room.tabs[Math.min(body.active, room.tabs.length - 1)]?.id ?? null);
+      room.tabs.forEach((tab, i) => void tab.page.goto(opening[i]).catch(() => {}));
     } catch (error) {
       // A half-opened room would be found next time with no tabs and nothing on screen.
       if (this.rooms.get(resourceId) === room) this.rooms.delete(resourceId);

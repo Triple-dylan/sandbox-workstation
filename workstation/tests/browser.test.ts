@@ -252,6 +252,7 @@ test('shared browser: when the service restarts, watchers are let go and the pag
     const t0 = Date.now();
     for (let i = 0; i < 600 && !(await check()); i++) await new Promise((r) => setTimeout(r, 50));
     console.log(`DIAG ${what}: ${Date.now() - t0} ms`);
+    if (!(await check())) console.log('DIAG failed with', JSON.stringify(again.map((m) => m.t)));
     assert.ok(await check(), what);
   };
   await until(() => seen.some((m) => m.t === 'frame'), 'the screen shows');

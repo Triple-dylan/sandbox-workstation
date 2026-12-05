@@ -48,7 +48,7 @@ jobs:
       - run: npm ci --prefix ../browser-service
       - name: DIAG repeat browser restart test
         run: |
-          for i in $(seq 1 15); do node --disable-warning=ExperimentalWarning --test --test-name-pattern='service restarts' tests/browser.test.ts 2>&1 | grep -E 'DIAG|^not ok|^ok' || true; done
+          for i in $(seq 1 60); do node --disable-warning=ExperimentalWarning --test --test-name-pattern='service restarts' tests/browser.test.ts 2>&1 | grep -E 'DIAG|^not ok|^ok' || true; done
       - name: DIAG restart test under full-suite load
         run: npm test 2>&1 | grep -E 'DIAG|^not ok' || true
       - run: npm test
