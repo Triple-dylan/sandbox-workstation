@@ -183,7 +183,13 @@ export class SharedBrowsers {
     const tab: Tab = { id: `t${++this.tabCount}`, page, title: '', openedAt: Date.now() };
     room.tabs.push(tab);
     page.on('load', () => void this.remember(room));
-    page.on('framenavigated', (frame) => frame === page.mainFrame() && this.state(room));
+    page.on('framenavigated', (frame) => {
+      if (frame !== page.mainFrame()) return;
+      // The shown tab has no stream (it moved process while one was starting): start it now.
+      if (room.active === tab.id && !room.cast && this.rooms.get(room.resourceId) === room)
+        void this.stream(room, tab);
+      this.state(room);
+    });
     page.on('close', () => {
       // The whole browser went away (the service restarted): the page reopens its tabs from what
       // was kept, so closing them one by one here must not shrink that list.
@@ -258,33 +264,47 @@ export class SharedBrowsers {
     const tab = room.tabs.find((t) => t.id === tabId);
     if (tab) {
       await tab.page.bringToFront().catch(() => {});
-      const cast = await tab.page.context().newCDPSession(tab.page);
-      room.cast = cast;
-      cast.on('Page.screencastFrame', ({ data, sessionId }) => {
-        if (room.cast !== cast) return;
-        room.frame = data;
-        this.send(room, { t: 'frame', data });
-        void cast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
-      });
-      // The tab can close between picking it and starting the stream (the
-      // browser service closes idle pages). Then there is nothing to show, so
-      // carry on without a stream instead of failing whoever opened the room.
-      const started = await cast
-        .send('Page.startScreencast', {
-          format: 'jpeg',
-          quality: 70,
-          maxWidth: WIDTH,
-          maxHeight: HEIGHT,
-        })
-        .then(() => true)
-        .catch(() => false);
-      if (!started && room.cast === cast) {
-        room.cast = null;
-        await cast.detach().catch(() => {});
-      }
+      // A tab that has just started loading can move to a new Chrome process as it goes, and a
+      // stream begun on the old one fails ("Not attached to an active page"). Then it is begun
+      // once more on the page as it is now; if that misses too, the tab's next navigation does it.
+      if (!(await this.stream(room, tab)) && room.active === tab.id && !tab.page.isClosed())
+        await this.stream(room, tab);
     }
     this.state(room);
     void this.remember(room);
+  }
+
+  /** Starts streaming the tab's screen to everyone watching. Says whether it started. */
+  private async stream(room: Room, tab: Tab): Promise<boolean> {
+    const cast = await tab.page
+      .context()
+      .newCDPSession(tab.page)
+      .catch(() => null);
+    if (!cast) return false;
+    room.cast = cast;
+    cast.on('Page.screencastFrame', ({ data, sessionId }) => {
+      if (room.cast !== cast) return;
+      room.frame = data;
+      this.send(room, { t: 'frame', data });
+      void cast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    });
+    // The tab can close between picking it and starting the stream (the browser service closes
+    // idle pages). Then there is nothing to show, so carry on without a stream instead of failing
+    // whoever opened the room.
+    const started = await cast
+      .send('Page.startScreencast', {
+        format: 'jpeg',
+        quality: 70,
+        maxWidth: WIDTH,
+        maxHeight: HEIGHT,
+      })
+      .then(() => true)
+      .catch(() => false);
+    if (!started && room.cast === cast) {
+      room.cast = null;
+      await cast.detach().catch(() => {});
+    }
+    return started;
   }
 
   private send(room: Room, message: unknown) {
