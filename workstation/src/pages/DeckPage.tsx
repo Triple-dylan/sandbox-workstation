@@ -7,6 +7,8 @@ import type { Resource } from '../../shared/types.ts';
 import { useShareCursor, useTeamCursors } from '../features/presence/cursors.ts';
 import { Avatar } from '../features/agents/Character.tsx';
 import { useCollab } from '../features/collab/useCollab.ts';
+import { FormatBar, SlashMenu } from '../features/format/FormatBar.tsx';
+import { LiveMarkdown, useLiveMarkdown } from '../features/format/LiveMarkdown.tsx';
 import {
   addSlide,
   moveSlide,
@@ -61,6 +63,14 @@ export function DeckPage({ page }: { page: Resource }) {
   };
   const slide = slides[index] ?? { title: '', body: '' };
   const id = ids[index];
+  // The slide's text is formatted like a document's, kept in its live shared text.
+  const bodyText = doc && id ? slideText(doc, id, 'body') : null;
+  const body = useLiveMarkdown({
+    text: bodyText,
+    fallback: slide.body,
+    placeholder: 'What this slide says. Type / for lists and headings',
+    label: 'Slide text',
+  });
   const move = (by: number) => {
     const to = index + by;
     if (!doc || !id || to < 0 || to >= slides.length) return;
@@ -154,6 +164,11 @@ export function DeckPage({ page }: { page: Resource }) {
               <Play size={13} /> Present
             </button>
           </div>
+          {body && bodyText && (
+            <div className="doc-tools deck-format" role="toolbar" aria-label="Slide text">
+              <FormatBar editor={body} />
+            </div>
+          )}
           <div className="slide">
             <LiveField
               text={doc && id ? slideText(doc, id, 'title') : null}
@@ -161,13 +176,8 @@ export function DeckPage({ page }: { page: Resource }) {
               placeholder="Slide title"
               label="Slide title"
             />
-            <LiveField
-              multiline
-              text={doc && id ? slideText(doc, id, 'body') : null}
-              fallback={slide.body}
-              placeholder={'What this slide says.\n- Start a line with a dash for a bullet'}
-              label="Slide text"
-            />
+            <LiveMarkdown editor={body} />
+            {body && bodyText && <SlashMenu editor={body} />}
           </div>
         </div>
       </div>
@@ -201,7 +211,7 @@ export function DeckPage({ page }: { page: Resource }) {
 }
 
 /**
- * A title or text box tied to one slide's live text: your typing goes into it as small edits, and
+ * A slide's title tied to its live text: your typing goes into it as small edits, and
  * a teammate's typing shows as it arrives without moving your cursor.
  */
 function LiveField({
@@ -209,15 +219,13 @@ function LiveField({
   fallback,
   placeholder,
   label,
-  multiline,
 }: {
   text: Y.Text | null;
   fallback: string;
   placeholder: string;
   label: string;
-  multiline?: boolean;
 }) {
-  const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -264,9 +272,5 @@ function LiveField({
     readOnly: !text,
     onInput,
   };
-  return multiline ? (
-    <textarea ref={ref} {...props} defaultValue={fallback} />
-  ) : (
-    <input ref={ref} {...props} defaultValue={fallback} />
-  );
+  return <input ref={ref} {...props} defaultValue={fallback} />;
 }
