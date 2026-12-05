@@ -3037,8 +3037,14 @@ export class Store {
       const page = await this.resource(approval.proposal.resourceId ?? '');
       if (!page || !(await this.canReadResource(actorId, page)))
         throw new AccessError('Not available.');
-      const body = replaceText(page, approval.proposal.title, approval.proposal.body);
-      if (!approval.proposal.title || body === null)
+      const { title, whole } = approval.proposal;
+      // A whole-page suggestion applies only to the page exactly as it was suggested against.
+      const body = whole
+        ? page.body === title
+          ? approval.proposal.body
+          : null
+        : replaceText(page, title, approval.proposal.body);
+      if (!title || body === null)
         throw new InputError('The page has changed since this was suggested. Ask again.');
       await this.updateResource(approval.agentId, page.id, { body });
       approval.proposal = { ...approval.proposal, undo: approval.proposal.title };

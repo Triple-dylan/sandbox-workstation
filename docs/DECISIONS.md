@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-04
+
+- **An agent can suggest a whole page rewritten.** Dylan reported that asking his agent to restructure a page looked broken; it never produced a suggestion. An edit used to have to quote the exact text it replaces, the page was cut at 6,000 characters, and answers were capped at 900 tokens. Now the page in question reaches the agent whole (up to 40,000 characters; other pages in view keep 6,000), an answer has room for 8,000 tokens, and an edit may name `(whole page)` to replace all of it. *Assumed*: Accept still refuses if the page changed after the suggestion, and Undo puts the old page back. The rail shows a whole-page suggestion as the new page rendered, shortened until "Show the whole page"; other edits show what goes and what replaces it, rendered.
+
 ## 2026-12-03
 
 - **One request, one working sign; no scroll bars.** Dylan asked his rail agent to restructure a page and saw about five "agent working" animations and scroll bars beside the page and the rail. Work you ask for in your rail (including what your agent hands to a workspace agent, and its "About you" upkeep afterwards) now shows only in the rail: its card while open, the strip's mark while shut. The page header, the list's page row and agent row, and the graph's orbits show everyone else's work, so teammates still see an agent at work. Scroll bars are hidden everywhere with one rule; wheel, trackpad and keyboard still scroll.
