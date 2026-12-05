@@ -35,6 +35,8 @@ import { PICTURE_TYPES } from '../shared/files.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
 import { GitHub } from './github/index.ts';
+import { McpServers } from './mcpServers/index.ts';
+import type { Net } from './mcpServers/client.ts';
 import type { GitHubApi } from './github/api.ts';
 import { Collab } from './collab.ts';
 import { Seats, seatsApi } from './seats.ts';
@@ -103,6 +105,9 @@ export type AppOptions = {
   providers?: Provider[];
   /** GitHub. Tests pass a stand-in; by default the GitHub App in the environment. */
   github?: GitHubApi;
+  /** Tests: how Sandbox reaches outside MCP servers, and how often it checks them (0: never). */
+  mcpNet?: Net;
+  mcpCheckEvery?: number;
   /** Checks a Google sign-in credential. Tests pass a stand-in; by default Google's keys are used. */
   verifyGoogle?: (credential: string, clientId: string) => Promise<GoogleAccount>;
   /** Where uploaded files go. By default chosen from the environment (`server/files.ts`); null keeps them inline. */
@@ -164,6 +169,7 @@ export async function createApp(options: AppOptions) {
   const linkHosts = new Set((options.linkHosts ?? []).map((h) => h.toLowerCase()));
   const connectors = new Connectors(store, env, options.providers);
   const github = new GitHub(store, env, options.github);
+  const mcpServers = new McpServers(store, options.mcpNet, { checkEvery: options.mcpCheckEvery });
   const collab = new Collab(store);
   const seats = new Seats(store);
   // Before webhooks: an answer to a seat's ask is marked before its event goes out.
@@ -180,6 +186,7 @@ export async function createApp(options: AppOptions) {
   const origin = (req: IncomingMessage) =>
     env.PUBLIC_URL?.trim().replace(/\/$/, '') ||
     `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers['x-forwarded-host'] ?? req.headers.host}`;
+  const mcpCallback = (req: IncomingMessage) => `${origin(req)}/api/mcp-servers/callback`;
   const callback = (req: IncomingMessage, provider: string) =>
     `${origin(req)}/api/connect/${provider}/callback`;
   const staticDir =
@@ -460,6 +467,7 @@ export async function createApp(options: AppOptions) {
       ...(block ? { startWorkspaceNote: block } : {}),
       connectors: await connectors.info(userId),
       github: await github.info(userId),
+      mcpServers: await mcpServers.info(userId),
       githubLive: await github.live(
         snap.resources
           .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
@@ -687,6 +695,28 @@ export async function createApp(options: AppOptions) {
       res.writeHead(302, { location: `/?${note}`, 'cache-control': 'no-store' });
       return res.end();
     }
+    // MCP servers for a workspace's agents: the registry search, adding one (at once, or after
+    // the service's own sign-in page), coming back from that page, checking, signing in again.
+    if (path === '/api/mcp-servers/registry' && method === 'GET') {
+      const query = new URL(req.url ?? '/', 'http://local').searchParams;
+      return send(res, 200, await mcpServers.registry(query.get('q') ?? ''));
+    }
+    if (path === '/api/mcp-servers/callback' && method === 'GET') {
+      const query = new URL(req.url ?? '/', 'http://local').searchParams;
+      let note: string;
+      try {
+        const done = await mcpServers.finish(me.id, {
+          code: query.get('code') ?? '',
+          state: query.get('state') ?? '',
+          ...(query.get('error') ? { error: query.get('error')! } : {}),
+        });
+        note = `connected=mcp&space=${encodeURIComponent(done.spaceId)}&name=${encodeURIComponent(done.name)}`;
+      } catch (error) {
+        note = `connect-error=${encodeURIComponent((error as Error).message)}`;
+      }
+      res.writeHead(302, { location: `/?${note}`, 'cache-control': 'no-store' });
+      return res.end();
+    }
     if (segments0(path) === 'connect' && method === 'GET') {
       const [, , , provider, step] = path.split('/');
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
@@ -759,6 +789,32 @@ export async function createApp(options: AppOptions) {
     if (seatResult !== undefined) return send(res, 200, seatResult);
     const askResult = await seatAsksApi(asks, me, method, segments, input);
     if (askResult !== undefined) return send(res, 200, askResult);
+    if (path === '/api/mcp-servers' && method === 'POST') {
+      const opt = (key: string) => (str(key) ? { [key]: str(key) } : {});
+      return send(
+        res,
+        200,
+        await mcpServers.add(
+          me.id,
+          {
+            spaceId: str('spaceId'),
+            ...opt('catalogId'),
+            ...opt('url'),
+            ...opt('name'),
+            ...opt('key'),
+          },
+          mcpCallback(req),
+        ),
+      );
+    }
+    if (segments[0] === 'mcp-servers' && segments[1] && !segments[2] && method === 'DELETE') {
+      await mcpServers.remove(me.id, segments[1]);
+      return send(res, 200, { ok: true });
+    }
+    if (segments[0] === 'mcp-servers' && segments[2] === 'check' && method === 'POST')
+      return send(res, 200, await mcpServers.check(me.id, segments[1]));
+    if (segments[0] === 'mcp-servers' && segments[2] === 'reconnect' && method === 'POST')
+      return send(res, 200, await mcpServers.reconnect(me.id, segments[1], mcpCallback(req)));
     if (path === '/api/presence' && method === 'POST') {
       const spaceId = str('spaceId');
       // Remember where each person is, for their next sign-in anywhere: when they move to another
@@ -1513,6 +1569,7 @@ export async function createApp(options: AppOptions) {
     engine,
     connectors,
     github,
+    mcpServers,
     browsers,
     collab,
     seats,
@@ -1537,6 +1594,7 @@ export async function createApp(options: AppOptions) {
       mcp.stop();
       connectors.close();
       github.close();
+      mcpServers.close();
       await collab.stop();
       await browsers.stop();
       for (const res of streams.keys()) res.end();

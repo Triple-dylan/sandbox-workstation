@@ -190,6 +190,7 @@ export async function wipeSpace(tx: Sql, spaceId: Id) {
     ['delete from initiatives where space_id = ?', spaceId],
     ['delete from browser_states where space_id = ?', spaceId],
     ['delete from github_installs where space_id = ?', spaceId],
+    ['delete from mcp_servers where space_id = ?', spaceId],
     [`delete from agent_usage where scope = 'space' and key = ?`, spaceId],
     ['delete from invites where space_id = ?', spaceId],
     [`delete from members where space_id = ? or user_id in ${each}`, spaceId, agents],

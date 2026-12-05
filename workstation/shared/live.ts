@@ -32,6 +32,7 @@ export const PART_KEYS = [
   'connectors',
   'github',
   'githubLive',
+  'mcpServers',
 ] as const satisfies readonly (keyof Snapshot)[];
 export type Parts = Partial<Pick<Snapshot, (typeof PART_KEYS)[number]>>;
 
