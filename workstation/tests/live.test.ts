@@ -271,6 +271,12 @@ test('live: an answer tells the browser which change to wait for, instead of fet
   });
   assert.equal(res.status, 200);
   const tag = res.headers.get('x-version')!;
+  // A large answer goes out compressed and still says where it stands.
+  const big = await fetch(`${base}/api/snapshot`, {
+    headers: { cookie: d.cookie, 'accept-encoding': 'gzip' },
+  });
+  assert.equal(big.headers.get('content-encoding'), 'gzip');
+  assert.match(big.headers.get('x-version') ?? '', /^[^:]+:\d+$/);
   await settle();
   const [epoch, v] = tag.split(':');
   const reached = d.stream.got.filter((e) => e.event === 'change' || e.event === 'v').at(-1)!;

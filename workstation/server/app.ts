@@ -17,6 +17,7 @@ import {
   purgeDeletedWorkspaces,
 } from './purge.ts';
 import { databaseAnswers, storageFor } from './storage.ts';
+import { COMPRESS_MIN_BYTES, COMPRESSIBLE, compress, pickEncoding } from './compress.ts';
 import { AccessError, InputError, Store, workspaceCapNote } from './store.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
@@ -278,14 +279,33 @@ export async function createApp(options: AppOptions) {
     data: unknown,
     headers: Record<string, string> = {},
   ) => {
-    res.writeHead(status, {
+    const json = JSON.stringify(data);
+    const base = {
       'content-type': 'application/json',
       'cache-control': 'no-store',
-      // How far the changes go that this answer follows from: the browser waits for them, not a fetch.
+      // How far the changes go that this answer follows from: the browser waits for them, not a
+      // fetch. Read now, before compressing, so it names the changes this answer follows.
       'x-version': live.tag(),
       ...headers,
-    });
-    res.end(JSON.stringify(data));
+    };
+    // The in-page build hands in a stand-in response with no request, so it is never compressed.
+    const encoding =
+      json.length >= COMPRESS_MIN_BYTES ? pickEncoding(res.req?.headers['accept-encoding']) : null;
+    if (!encoding) {
+      res.writeHead(status, base);
+      return void res.end(json);
+    }
+    // Compressed off the main thread; the request stays open until it is sent.
+    return compress(Buffer.from(json), encoding).then(
+      (packed) => {
+        res.writeHead(status, { ...base, 'content-encoding': encoding, vary: 'accept-encoding' });
+        res.end(packed);
+      },
+      () => {
+        res.writeHead(status, base);
+        res.end(json);
+      },
+    );
   };
   const setPresence = (userId: Id, patch: Partial<Presence>) => {
     const current = presence.get(userId) ?? {
@@ -1214,7 +1234,24 @@ export async function createApp(options: AppOptions) {
     return send(res, 404, { error: 'Not found.' });
   }
 
-  async function serveStatic(res: ServerResponse, path: string) {
+  /**
+   * A built file as the client takes it: the .br or .gz copy written at build time
+   * (scripts/precompress.mjs), compressed here when that copy is missing, or as it is.
+   */
+  async function encoded(file: string, req: IncomingMessage) {
+    const encoding = COMPRESSIBLE.has(extname(file))
+      ? pickEncoding(req.headers['accept-encoding'])
+      : null;
+    if (encoding) {
+      const copy = await readFile(`${file}.${encoding === 'br' ? 'br' : 'gz'}`).catch(() => null);
+      if (copy) return { content: copy, encoding };
+    }
+    const content = await readFile(file);
+    if (!encoding || content.length < COMPRESS_MIN_BYTES) return { content, encoding: null };
+    return { content: await compress(content, encoding), encoding };
+  }
+
+  async function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
     if (!staticDir) return send(res, 404, { error: 'Not found.' });
     const root = normalize(staticDir.endsWith(sep) ? staticDir : staticDir + sep);
     let file = normalize(join(root, decodeURIComponent(path)));
@@ -1225,10 +1262,12 @@ export async function createApp(options: AppOptions) {
       file = join(root, 'index.html');
     }
     try {
-      const content = await readFile(file);
       const page = file.endsWith('index.html');
+      const { content, encoding } = await encoded(file, req);
       res.writeHead(200, {
         'content-type': types[extname(file)] ?? 'application/octet-stream',
+        ...(COMPRESSIBLE.has(extname(file)) ? { vary: 'accept-encoding' } : {}),
+        ...(encoding ? { 'content-encoding': encoding } : {}),
         'x-content-type-options': 'nosniff',
         // Built files carry a fingerprint in their name and never change; the page itself is always fresh.
         'cache-control': page ? 'no-cache' : 'public, max-age=31536000, immutable',
@@ -1293,13 +1332,15 @@ export async function createApp(options: AppOptions) {
         if (await oauth.handle(req, res, path, origin(req), await store.userForToken(cookie(req))))
           return;
       if (path.startsWith('/api/')) await api(req, res, path);
-      else await serveStatic(res, path);
+      else await serveStatic(req, res, path);
     } catch (error) {
       const status =
         error instanceof AccessError || error instanceof InputError ? error.status : 500;
       if (status === 500) console.error(error);
       if (!res.headersSent)
-        send(res, status, { error: status === 500 ? 'Server error.' : (error as Error).message });
+        await send(res, status, {
+          error: status === 500 ? 'Server error.' : (error as Error).message,
+        });
     }
   };
 

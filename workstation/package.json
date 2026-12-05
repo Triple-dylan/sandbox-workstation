@@ -7,7 +7,7 @@
     "start": "npm run build && node --disable-warning=ExperimentalWarning server/index.ts",
     "serve": "node --disable-warning=ExperimentalWarning server/index.ts",
     "dev": "node scripts/dev.mjs",
-    "build": "vite build",
+    "build": "vite build && node --disable-warning=ExperimentalWarning scripts/precompress.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=300000 tests/*.test.ts",
     "test:e2e": "node --disable-warning=ExperimentalWarning --test tests/e2e/*.test.ts",
