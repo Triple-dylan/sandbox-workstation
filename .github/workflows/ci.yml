@@ -52,13 +52,12 @@ jobs:
         run: npm test
         env:
           TEST_STORE: postgres
-      - name: Repeat the shared-browser tests 20 times on each store (temporary)
+      - name: Repeat the shared-browser tests on each store (temporary)
         shell: bash
         run: |
-          set -o pipefail
-          for store in sqlite; do
+          for store in sqlite postgres; do
             for i in $(seq 40); do
-              BROWSER_DIAG=1 TEST_STORE=$([ $store = postgres ] && echo postgres || true) node --disable-warning=ExperimentalWarning --test --test-reporter=tap --test-name-pattern=restarts tests/browser.test.ts > run.tap || { grep -E 'DIAG|not ok' run.tap; exit 1; }
+              TEST_STORE=$([ $store = postgres ] && echo postgres || true) node --disable-warning=ExperimentalWarning --test --test-reporter=tap tests/browser.test.ts > run.tap || { grep -E 'not ok|error:' run.tap; exit 1; }
               echo "$store run $i: $(grep -E '^# (pass|fail|skipped) ' run.tap | tr '\n' ' ')"
             done
           done
