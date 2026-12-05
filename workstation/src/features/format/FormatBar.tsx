@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
 import {
   ALargeSmall,
   AlignCenter,
@@ -556,28 +555,21 @@ export function SlashMenu({ editor, inserts = false }: { editor: Editor; inserts
         });
       } else if (now.current) set(null);
     };
-    const key = new PluginKey(`slash-${Math.random()}`);
-    editor.registerPlugin(
-      new Plugin({
-        key,
-        props: {
-          handleKeyDown: (_view, event) => {
-            const at = now.current;
-            const choices = at ? offered(at.query) : [];
-            if (!at || !choices.length) return false;
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              const by = event.key === 'ArrowDown' ? 1 : -1;
-              set({ ...at, at: (at.at + by + choices.length) % choices.length });
-            } else if (event.key === 'Enter' || event.key === 'Tab')
-              insertRef.current(choices[at.at] ?? choices[0]);
-            else if (event.key === 'Escape') set(null);
-            else return false;
-            event.preventDefault();
-            return true;
-          },
-        },
-      }),
-    );
+    const slash = editor.storage.slashKeys as { handle: (event: KeyboardEvent) => boolean };
+    slash.handle = (event) => {
+      const at = now.current;
+      const choices = at ? offered(at.query) : [];
+      if (!at || !choices.length) return false;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const by = event.key === 'ArrowDown' ? 1 : -1;
+        set({ ...at, at: (at.at + by + choices.length) % choices.length });
+      } else if (event.key === 'Enter' || event.key === 'Tab')
+        insertRef.current(choices[at.at] ?? choices[0]);
+      else if (event.key === 'Escape') set(null);
+      else return false;
+      event.preventDefault();
+      return true;
+    };
     editor.on('update', check);
     editor.on('selectionUpdate', check);
     const away = () => set(null);
@@ -586,7 +578,7 @@ export function SlashMenu({ editor, inserts = false }: { editor: Editor; inserts
       editor.off('update', check);
       editor.off('selectionUpdate', check);
       editor.off('blur', away);
-      if (!editor.isDestroyed) editor.unregisterPlugin(key);
+      slash.handle = () => false;
     };
   }, [editor]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = open ? offered(open.query) : [];

@@ -189,7 +189,6 @@ export const TextStyle = Mark.create({
           close: (_s: unknown, mark: PmMark) =>
             spanOpen(mark.attrs.color, mark.attrs.size) ? '</span>' : '',
           mixable: true,
-          expelEnclosingWhitespace: true,
         },
       },
     };
@@ -206,7 +205,7 @@ const FormatUnderline = Underline.extend({
   addStorage() {
     return {
       markdown: {
-        serialize: { open: '<u>', close: '</u>', mixable: true, expelEnclosingWhitespace: true },
+        serialize: { open: '<u>', close: '</u>', mixable: true },
       },
     };
   },
@@ -229,7 +228,6 @@ const FormatHighlight = Highlight.extend({
           open: (_s: unknown, mark: PmMark) => markOpen(mark.attrs.color),
           close: '</mark>',
           mixable: true,
-          expelEnclosingWhitespace: true,
         },
       },
     };
@@ -316,6 +314,24 @@ const FormatLink = Link.extend({
   HTMLAttributes: { target: '_blank', rel: 'noopener noreferrer nofollow' },
 });
 
+/**
+ * Keys for the "/" menu go here first; the menu (`SlashMenu`) sets `handle` while it is shown.
+ * Part of every editor so the menu never has to add a plugin to a running one.
+ */
+const SlashKeys = Extension.create<unknown, { handle: (event: KeyboardEvent) => boolean }>({
+  name: 'slashKeys',
+  addStorage: () => ({ handle: () => false }),
+  addProseMirrorPlugins() {
+    const storage = this.storage;
+    return [
+      new Plugin({
+        key: new PluginKey('slash-keys'),
+        props: { handleKeyDown: (_view, event) => storage.handle(event) },
+      }),
+    ];
+  },
+});
+
 export type FormatOptions = {
   /** Off when a shared history (Yjs) keeps the undo instead. */
   history?: boolean;
@@ -353,6 +369,7 @@ export function formatExtensions({
     ...(tables ? [Table, TableRow, TableHeader, TableCell] : []),
     Markdown.configure({ html: false, tightLists: true, transformPastedText: true }),
     FormatMarkdown,
+    SlashKeys,
     ...extra,
   ] as Extensions;
 }
