@@ -28,6 +28,7 @@ import { PageChat } from './PageChat.tsx';
 import {
   CHAT_BESIDE_MIN,
   PAGE_CHAT_KINDS,
+  chatChoice,
   chatShown,
   rememberChatShown,
   unreadCount,
@@ -280,13 +281,14 @@ export function Pane({
     watch.observe(el);
     return () => watch.disconnect();
   }, [hasChat]);
-  const [keptShown, setKeptShown] = useState(() => (page ? chatShown(s.me.id, page.kind) : false));
+  const [choice, setChoice] = useState(() => (page ? chatChoice(s.me.id, page.kind) : null));
   useEffect(() => {
-    if (page) setKeptShown(chatShown(s.me.id, page.kind));
+    if (page) setChoice(chatChoice(s.me.id, page.kind));
   }, [page?.kind, s.me.id]);
+  const keptShown = !!page && (choice ?? chatShown(s.me.id, page.kind, said));
   // Arriving on a page whose chat you keep shown, the chat takes the right-hand side.
   useEffect(() => {
-    if (hasChat && chatShown(s.me.id, page!.kind)) setUi({ railOpen: false });
+    if (hasChat && chatShown(s.me.id, page!.kind, said)) setUi({ railOpen: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page?.id]);
   const [narrowShown, setNarrowShown] = useState(false);
@@ -295,7 +297,7 @@ export function Pane({
   const showChat = (next: boolean) => {
     if (next && ui.railOpen) setUi({ railOpen: false });
     if (narrow) return setNarrowShown(next);
-    setKeptShown(next);
+    setChoice(next);
     rememberChatShown(s.me.id, page!.kind, next);
   };
   // Your agent's words put in this page's reply box ("Use as my reply") bring the chat out in the

@@ -5,6 +5,7 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 ## 2026-12-05
 
 - **A Browser page has a live chat on its right, built in and hideable.** Dylan: "browser needs to have a live chat feed on the right. some other page types might need this as well - built in and hideable on the page perhaps". It is the page's own conversation (the one every page already had), so nothing new is stored and the same people see it. *Assumed:* it shares the right-hand side with your agent's rail rather than stacking two side columns: the page chat is the page's shared talk, the rail is yours and private, and only one is open beside a page at a time. Arriving on a page whose chat you keep shown puts the rail away; ⌘J or the rail's tab folds the chat. Shown until a person hides it; the choice is kept per person and per kind of page, in that browser. An agent's working sign shows once, under the message it answers.
+- *Assumed:* **The same chat on canvases, sheets and decks; not on documents, files or project pages.** Canvases, sheets and decks are worked on live by several people at once with no place on the page to talk, so a chat beside them helps. A document already has its conversation at its end and comments in its margin, which a third column would crowd. A file is looked at rather than worked on together, and a project page is itself the space's board. Those keep the Talk button. Except on a Browser page, the chat starts hidden until something is said there, so an empty chat never takes room from the page.
 
 ## 2026-12-04
 

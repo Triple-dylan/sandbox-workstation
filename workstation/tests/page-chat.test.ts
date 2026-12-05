@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chatChoice,
   chatShown,
   inChat,
   names,
@@ -21,18 +22,20 @@ const storage = () => {
   };
 };
 
-test('the chat is shown until a person hides it, and their choice is theirs and per kind', () => {
+test("a person's own choice to show or hide the chat is theirs, per kind of page, and wins", () => {
   const box = storage();
-  assert.equal(chatShown('dylan', 'browser', box), true);
+  assert.equal(chatShown('dylan', 'browser', 0, box), true, 'a Browser page starts with it');
+  assert.equal(chatShown('dylan', 'sheet', 0, box), false, 'an empty chat takes no room');
+  assert.equal(chatShown('dylan', 'sheet', 2, box), true, 'until something is said there');
   rememberChatShown('dylan', 'browser', false, box);
-  assert.equal(chatShown('dylan', 'browser', box), false);
-  assert.equal(chatShown('dylan', 'canvas', box), true, 'another kind keeps its own choice');
-  assert.equal(chatShown('maya', 'browser', box), true, 'another person on the same computer');
-  rememberChatShown('dylan', 'browser', true, box);
-  assert.equal(chatShown('dylan', 'browser', box), true);
-  assert.equal(chatShown('dylan', 'browser', undefined), true, 'no storage: shown');
+  assert.equal(chatShown('dylan', 'browser', 5, box), false);
+  assert.equal(chatChoice('dylan', 'canvas', box), null, 'another kind keeps its own choice');
+  assert.equal(chatShown('maya', 'browser', 0, box), true, 'another person on the same computer');
+  rememberChatShown('dylan', 'sheet', true, box);
+  assert.equal(chatShown('dylan', 'sheet', 0, box), true);
+  assert.equal(chatShown('dylan', 'browser', 0, undefined), true, 'no storage: the default');
   const broken = { getItem: () => '{not json', setItem: () => undefined };
-  assert.equal(chatShown('dylan', 'browser', broken), true);
+  assert.equal(chatChoice('dylan', 'browser', broken), null);
 });
 
 const msg = (id: string, authorId: string, createdAt: string, extra: Partial<Message> = {}) =>

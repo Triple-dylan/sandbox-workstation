@@ -117,3 +117,34 @@ test('a browser page has its chat on the right: live, postable, hidden and shown
   await chat.waitFor();
   assert.equal(await page.locator('.browser-page').isVisible(), false);
 });
+
+test('sheets, decks and canvases have the same chat, folded until something is said there', async () => {
+  const page = await join('Lee', 'Orchard');
+  const lee = (await app.store.profiles()).find((p) => p.name === 'Lee')!;
+  let orchard = '';
+  for (const id of await app.store.memberSpaces(lee.id))
+    if ((await app.store.space(id))?.name === 'Orchard') orchard = id;
+  const sheet = await app.store.createResource(lee.id, {
+    spaceId: orchard,
+    kind: 'sheet',
+    title: 'Harvest',
+    body: JSON.stringify({ rows: [['Tree', 'Kg']] }),
+  });
+  await app.store.createResource(lee.id, {
+    spaceId: orchard,
+    kind: 'deck',
+    title: 'Pitch',
+    body: JSON.stringify({ slides: [{ title: 'Apples', body: '' }] }),
+  });
+  await open(page, 'Harvest');
+  await page.getByRole('button', { name: 'Show chat' }).waitFor();
+  assert.equal(await page.locator('.page-chat').count(), 0, 'an empty chat takes no room');
+  const talk = await app.store.openDiscussion(lee.id, sheet.id);
+  await app.store.postMessage(lee.id, { conversationId: talk.id, text: 'Row 2 is last year.' });
+  await open(page, 'Pitch');
+  await open(page, 'Harvest');
+  await page
+    .getByRole('complementary', { name: 'Chat on this page' })
+    .getByText('Row 2 is last year.')
+    .waitFor();
+});
