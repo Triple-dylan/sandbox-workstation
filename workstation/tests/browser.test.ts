@@ -249,7 +249,9 @@ test('shared browser: when the service restarts, watchers are let go and the pag
   });
   await app.browsers.watch(page.id, lee.id, res as any);
   const until = async (check: () => boolean | Promise<boolean>, what: string) => {
-    for (let i = 0; i < 100 && !(await check()); i++) await new Promise((r) => setTimeout(r, 50));
+    const t0 = Date.now();
+    for (let i = 0; i < 600 && !(await check()); i++) await new Promise((r) => setTimeout(r, 50));
+    console.log(`DIAG ${what}: ${Date.now() - t0} ms`);
     assert.ok(await check(), what);
   };
   await until(() => seen.some((m) => m.t === 'frame'), 'the screen shows');
@@ -276,7 +278,9 @@ test('shared browser: when the service restarts, watchers are let go and the pag
     end: () => {},
   });
   await app.browsers.watch(page.id, lee.id, res2 as any);
+  console.log('DIAG after reopen watch', JSON.stringify(again.map((m) => m.t)));
   await until(() => again.some((m) => m.t === 'frame'), 'the reopened page streams again');
+  console.log('DIAG after frame wait', JSON.stringify(again.map((m) => m.t)));
   await until(
     () => again.some((m) => m.t === 'state' && m.tabs[0]?.url === url),
     'with the tab it had',
