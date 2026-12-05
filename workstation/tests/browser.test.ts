@@ -98,7 +98,7 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   const site = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(
-      '<title>Vendor quote</title><h1>Travel quote</h1><p>Flights and hotel: $2,100</p><input id="q" autofocus>',
+      '<title>Vendor quote</title><h1>Travel quote</h1><p>Flights and hotel: $2,100</p><input id="q" autofocus oninput="document.title = this.value">',
     );
   });
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
@@ -129,7 +129,7 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   const viewer = () => {
     const seen: any[] = [];
     const res = Object.assign(new EventEmitter(), {
-      write: (line: string) => seen.push(JSON.parse(line.slice(6))),
+      write: (line: string) => line.startsWith('data:') && seen.push(JSON.parse(line.slice(6))),
       end: () => {},
     });
     return { res, seen };
@@ -159,7 +159,13 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
     /Priya is driving/,
   );
   await app.browsers.input(page.id, sam.id, { t: 'take' });
-  for (const key of ['h', 'i']) await app.browsers.input(page.id, sam.id, { t: 'key', key });
+  // Keys typed while one was on its way arrive together, and land in order.
+  await app.browsers.input(page.id, sam.id, { t: 'key', key: 'h' });
+  await app.browsers.input(page.id, sam.id, { t: 'keys', keys: ['i', '!', 'Backspace', 'y'] });
+  await until(
+    () => a.seen.some((m) => m.t === 'titles' && Object.values(m.titles).includes('hiy')),
+    'what Sam typed reaches the page, in order',
+  );
   await app.browsers.input(page.id, sam.id, { t: 'move', x: 0.5, y: 0.5 });
   await until(
     () => a.seen.some((m) => m.t === 'pointers' && m.pointers[sam.id]?.x === 0.5),
@@ -196,4 +202,83 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
   });
   assert.equal((await store.resource(page.id))!.title, 'Research');
   assert.equal((await store.resource(page.id))!.body, blocked);
+});
+
+test('shared browser: when the service restarts, watchers are let go and the page reopens', async (t) => {
+  const first = await browserService();
+  if (!first) return t.skip('No Chromium here; CI runs the browser service.');
+  const where = '../../browser-service/service.ts';
+  const { startService } = await import(where);
+  const token = 'restart-token-that-is-long-enough-1';
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<title>Kept</title><h1>Kept across a restart</h1>');
+  });
+  await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+  closing.push(() => site.close());
+  const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/kept`;
+  const start = (port: number) =>
+    startService({ token, port, host: '127.0.0.1', allowHosts: ['127.0.0.1'], headless: true });
+  let service = await start(0);
+  const port = service.port;
+  closing.push(() => service.close());
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime: scriptedRuntime,
+    browserHosts: ['127.0.0.1'],
+    browserService: service.endpoint,
+  });
+  closing.push(() => app.close());
+  const { store } = app;
+  const lee = await store.createHuman('Lee');
+  const project = await store.createProject(lee.id, 'Restart');
+  const page = await store.createResource(lee.id, {
+    spaceId: project.id,
+    kind: 'browser',
+    body: '',
+  });
+  const seen: any[] = [];
+  let ended = false;
+  const res = Object.assign(new EventEmitter(), {
+    write: (line: string) => line.startsWith('data:') && seen.push(JSON.parse(line.slice(6))),
+    end: () => {
+      ended = true;
+      res.emit('close');
+    },
+  });
+  await app.browsers.watch(page.id, lee.id, res as any);
+  const until = async (check: () => boolean | Promise<boolean>, what: string) => {
+    for (let i = 0; i < 100 && !(await check()); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(await check(), what);
+  };
+  await until(() => seen.some((m) => m.t === 'frame'), 'the screen shows');
+  await app.browsers.input(page.id, lee.id, { t: 'go', url });
+  await until(
+    async () => (await store.resource(page.id))!.body.includes('/kept'),
+    'the open tab is kept',
+  );
+
+  await service.close();
+  await until(() => ended, 'the watcher is let go, so their page connects again');
+  assert.ok(seen.some((m) => m.t === 'error' && /restarted/.test(m.text)));
+  assert.match(
+    (await store.resource(page.id))!.body,
+    /\/kept/,
+    'tabs closing with the browser leave what was kept alone',
+  );
+
+  // The service is back where it was: watching again reopens the page with the tab it had.
+  service = await start(port);
+  const again: any[] = [];
+  const res2 = Object.assign(new EventEmitter(), {
+    write: (line: string) => line.startsWith('data:') && again.push(JSON.parse(line.slice(6))),
+    end: () => {},
+  });
+  await app.browsers.watch(page.id, lee.id, res2 as any);
+  await until(() => again.some((m) => m.t === 'frame'), 'the reopened page streams again');
+  await until(
+    () => again.some((m) => m.t === 'state' && m.tabs[0]?.url === url),
+    'with the tab it had',
+  );
 });

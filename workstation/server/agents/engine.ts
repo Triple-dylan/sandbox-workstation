@@ -50,6 +50,8 @@ export class AgentEngine {
   readonly retriever = new Retriever();
   readonly answers = new AnswerCache<AgentResult>();
   private clock: ReturnType<typeof setInterval>;
+  /** Set by stop(): no new work starts, so the database can be closed under what is left. */
+  private stopped = false;
   /** How many answers needed a second try; reported for tests and tuning. */
   retries = 0;
   private store: Store;
@@ -73,10 +75,10 @@ export class AgentEngine {
   ) {
     this.vectors = options.embedder ? new VectorIndex(store, options.embedder) : null;
     // Routines are checked twice a minute; the clock never keeps the process alive on its own.
-    this.clock = setInterval(
-      () => this.track(this.runDueRoutines().catch((error) => console.error('routines', error))),
-      30_000,
-    );
+    this.clock = setInterval(() => {
+      if (!this.stopped)
+        this.track(this.runDueRoutines().catch((error) => console.error('routines', error)));
+    }, 30_000);
     this.clock.unref?.();
     this.store = store;
     this.runtime = runtime;
@@ -137,10 +139,24 @@ export class AgentEngine {
       );
     }
   }
-  stop() {
+  /**
+   * Starts nothing new and waits for the work under way (up to `drainMs`), so closing the database
+   * afterwards never pulls it out from under a job.
+   */
+  async stop(drainMs = 10_000) {
+    this.stopped = true;
     clearInterval(this.clock);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    const deadline = Date.now() + drainMs;
+    while (this.pending.size && Date.now() < deadline) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled([...this.pending]),
+        new Promise((r) => (timer = setTimeout(r, deadline - Date.now()))),
+      ]);
+      clearTimeout(timer);
+    }
   }
 
   private track(work: Promise<void>) {
@@ -149,6 +165,7 @@ export class AgentEngine {
   }
 
   private onChange(event: ChangeEvent) {
+    if (this.stopped) return;
     this.track(this.onEvent(event).catch((error) => console.error('agent event failed', error)));
   }
   private async onEvent(event: ChangeEvent) {
@@ -220,6 +237,7 @@ export class AgentEngine {
     const watchers = (await this.store.watchersOf(resourceId)).filter((w) => w.agentId !== actorId);
     if (!watchers.length) return;
     const key = `watch:${resourceId}`;
+    if (this.stopped) return;
     clearTimeout(this.timers.get(key));
     this.timers.set(
       key,
@@ -516,6 +534,7 @@ export class AgentEngine {
   }
 
   scheduleMaintenance(spaceId: Id) {
+    if (this.stopped) return;
     clearTimeout(this.timers.get(spaceId));
     this.timers.set(
       spaceId,

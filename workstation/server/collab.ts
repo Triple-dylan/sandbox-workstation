@@ -1,10 +1,12 @@
 import type { ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
-import type { ChangeEvent, Store } from './store.ts';
+import { StaleError, type ChangeEvent, type Store } from './store.ts';
 import type { Id } from '../shared/types.ts';
+import { applyDeckChange, deckJson, parseDeck, readDeck, seedDeck } from '../shared/deck.ts';
 
 type Room = {
+  kind: 'doc' | 'deck';
   doc: Y.Doc;
   /** Which history this is. Restarting makes a new one; edits meant for an old one are dropped. */
   epoch: string;
@@ -12,12 +14,21 @@ type Room = {
   /** The one client asked to fill an empty document from the page's text, and until when. */
   seeding: { client: string; until: number } | null;
   saveTimer: ReturnType<typeof setTimeout> | null;
+  /** Decks: who last changed it here, named as the author when its slides are saved. */
+  editor: Id | null;
+  /**
+   * Decks: the page's saved slides as last folded into the history, and when they were saved.
+   * Anything else in the page (an agent's change, a restored version) is merged in from there.
+   */
+  applied: { body: string; updatedAt: string };
+  /** Decks: past states of the history by the slides they read, to merge a change from. */
+  bases: Map<string, Uint8Array>;
 };
 
 const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
 
 /**
- * Live co-editing of documents. Each document has one shared edit history (a Yjs document) that
+ * Live co-editing of documents and decks. Each document has one shared edit history (a Yjs document) that
  * merges everyone's typing as it happens, so two people in the same paragraph never overwrite
  * each other. The editor still saves the page's Markdown, which agents, search and history read.
  *
@@ -37,6 +48,8 @@ export class Collab {
   private resets = new Map<Id, number>();
   /** Saves of each history, written one after another so the last one stays. */
   private writes = new Map<Id, Promise<void>>();
+  /** Each deck's merges and saves, one after another. */
+  private deckWork = new Map<Id, Promise<void>>();
 
   constructor(store: Store) {
     this.store = store;
@@ -57,14 +70,36 @@ export class Collab {
     for (;;) {
       const resets = this.resets.get(resourceId) ?? 0;
       await this.writes.get(resourceId);
+      await this.deckWork.get(resourceId);
       const saved = await this.store.docState(resourceId);
+      const page = await this.store.resource(resourceId);
       // Restarted while it was being read: read the new history instead.
       if ((this.resets.get(resourceId) ?? 0) !== resets) continue;
       const doc = new Y.Doc();
       if (saved) Y.applyUpdate(doc, saved);
-      const room = { doc, epoch: randomUUID(), viewers: new Map(), seeding: null, saveTimer: null };
+      const kind = page?.kind === 'deck' ? 'deck' : 'doc';
+      const room: Room = {
+        kind,
+        doc,
+        epoch: randomUUID(),
+        viewers: new Map(),
+        seeding: null,
+        saveTimer: null,
+        editor: null,
+        applied: { body: '', updatedAt: '' },
+        bases: new Map(),
+      };
+      if (kind === 'deck') {
+        // A deck opened for the first time starts from its saved slides, here, so every editor
+        // gets the same history. One with a history picks up any change made while it was shut.
+        if (!saved) seedDeck(doc, parseDeck(page?.body ?? ''));
+        const body = deckJson(readDeck(doc));
+        room.applied = { body, updatedAt: saved ? '' : (page?.updatedAt ?? '') };
+        this.remember(room, body, Y.encodeStateAsUpdate(doc));
+      }
       this.epochs.set(resourceId, room.epoch);
       this.rooms.set(resourceId, room);
+      if (kind === 'deck') void this.deckStep(resourceId, () => this.pull(resourceId, room));
       return room;
     }
   }
@@ -83,11 +118,98 @@ export class Collab {
   }
   /** Resolves once every save has been written (tests, shutdown). */
   async idle() {
-    while (this.writes.size) await Promise.all(this.writes.values());
+    while (this.writes.size || this.deckWork.size)
+      await Promise.all([...this.writes.values(), ...this.deckWork.values()]);
+  }
+
+  /** Runs a deck's merge or save after the ones before it. */
+  private deckStep(resourceId: Id, step: () => Promise<void>) {
+    const before = this.deckWork.get(resourceId) ?? Promise.resolve();
+    const next = before.then(step).catch((error) => console.error('collab deck', error));
+    this.deckWork.set(resourceId, next);
+    void next.then(() => {
+      if (this.deckWork.get(resourceId) === next) this.deckWork.delete(resourceId);
+    });
+    return next;
+  }
+  private remember(room: Room, body: string, state: Uint8Array) {
+    room.bases.delete(body);
+    room.bases.set(body, state);
+    if (room.bases.size > 30) room.bases.delete(room.bases.keys().next().value!);
+  }
+
+  /**
+   * Folds a change made to a deck's saved slides from outside the editors (an agent's edit, a
+   * restored version, an accepted suggestion) into its live history. The change is worked out
+   * against the slides it replaced and replayed on the history as it was then, so it merges with
+   * what people typed since instead of overwriting it.
+   */
+  private async pull(resourceId: Id, room: Room) {
+    const page = await this.store.resource(resourceId);
+    if (!page || page.kind !== 'deck') return;
+    const now = deckJson(parseDeck(page.body));
+    if (now === room.applied.body) {
+      room.applied.updatedAt = page.updatedAt;
+      return;
+    }
+    const from = room.applied.body;
+    const base = room.bases.get(from) ?? Y.encodeStateAsUpdate(room.doc);
+    const fork = new Y.Doc();
+    Y.applyUpdate(fork, base);
+    const known = Y.encodeStateVector(fork);
+    applyDeckChange(fork, readDeck(fork), parseDeck(now));
+    const update = Y.encodeStateAsUpdate(fork, known);
+    this.remember(room, now, Y.encodeStateAsUpdate(fork));
+    room.applied = { body: now, updatedAt: page.updatedAt };
+    Y.applyUpdate(room.doc, update, 'server');
+    this.broadcast(room, b64(update), 'server');
+    // People typed meanwhile: save the slides with both.
+    if (deckJson(readDeck(room.doc)) !== now) this.later(resourceId, room, 0);
+  }
+
+  /** Writes a deck's slides to the page, and the history that reads them. */
+  private async saveDeck(resourceId: Id, room: Room) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await this.pull(resourceId, room);
+      const body = deckJson(readDeck(room.doc));
+      const state = Y.encodeStateAsUpdate(room.doc);
+      if (body !== room.applied.body) {
+        const page = await this.store.resource(resourceId);
+        if (!page) return;
+        try {
+          const saved = await this.store.updateResource(
+            room.editor ?? page.updatedBy,
+            resourceId,
+            { body },
+            // Only over the slides this history last read, so a change saved meanwhile is merged
+            // in first rather than written over.
+            { ifUpdatedAt: room.applied.updatedAt },
+          );
+          room.applied = { body, updatedAt: saved.updatedAt };
+        } catch (error) {
+          if (error instanceof StaleError) continue;
+          throw error;
+        }
+      }
+      this.remember(room, body, state);
+      // The history kept is the one that reads as the saved page, so the next opening matches it.
+      await this.store.setDocState(resourceId, state);
+      return;
+    }
   }
 
   private empty(room: Room) {
+    if (room.kind === 'deck') return false;
     return room.doc.getXmlFragment('default').length === 0;
+  }
+
+  private broadcast(room: Room, update: string, client: string) {
+    const line = `data: ${JSON.stringify({ t: 'update', update, client })}\n\n`;
+    for (const [res, who] of room.viewers) if (who !== client) res.write(line);
+  }
+  private later(resourceId: Id, room: Room, ms: number) {
+    if (room.saveTimer) clearTimeout(room.saveTimer);
+    room.saveTimer = setTimeout(() => this.save(resourceId, room), ms);
   }
 
   /** Someone opens the document: they get its history so far, and every change after. */
@@ -123,7 +245,7 @@ export class Collab {
   }
 
   /** A client's change: merged into the history and passed to everyone else on the page. */
-  async update(resourceId: Id, client: string, update: string, epoch: string) {
+  async update(resourceId: Id, client: string, update: string, epoch: string, by?: Id) {
     const room = await this.room(resourceId);
     // Meant for a history that has since been replaced (an accepted suggestion): applying it
     // would bring the old text back alongside the new.
@@ -132,10 +254,9 @@ export class Collab {
     if (!bytes.length || bytes.length > 2_000_000) return;
     Y.applyUpdate(room.doc, bytes, client);
     if (room.seeding?.client === client) room.seeding = null;
-    const line = `data: ${JSON.stringify({ t: 'update', update, client })}\n\n`;
-    for (const [res, who] of room.viewers) if (who !== client) res.write(line);
-    if (room.saveTimer) clearTimeout(room.saveTimer);
-    room.saveTimer = setTimeout(() => this.save(resourceId, room), 1500);
+    if (by) room.editor = by;
+    this.broadcast(room, update, client);
+    this.later(resourceId, room, room.kind === 'deck' ? 600 : 1500);
     return true;
   }
 
@@ -155,12 +276,21 @@ export class Collab {
     if (room.saveTimer) clearTimeout(room.saveTimer);
     room.saveTimer = null;
     if (this.rooms.get(resourceId) !== room) return;
-    if (!this.empty(room)) this.persist(resourceId, Y.encodeStateAsUpdate(room.doc));
+    if (room.kind === 'deck') void this.deckStep(resourceId, () => this.saveDeck(resourceId, room));
+    else if (!this.empty(room)) this.persist(resourceId, Y.encodeStateAsUpdate(room.doc));
   }
 
   /** A document's text changed without its editors: they start again from the new text. */
   private onChange(event: ChangeEvent) {
-    if (event.type !== 'resource' || event.resource.kind !== 'doc') return;
+    if (event.type !== 'resource') return;
+    // A deck open here takes the change in as a merge. A shut one does so when next opened.
+    if (event.resource.kind === 'deck') {
+      const id = event.resource.id;
+      const room = this.rooms.get(id);
+      if (room) void this.deckStep(id, () => this.pull(id, room));
+      return;
+    }
+    if (event.resource.kind !== 'doc') return;
     const id = event.resource.id;
     if (this.synced.get(id) === event.resource.body) return;
     this.synced.set(id, event.resource.body);

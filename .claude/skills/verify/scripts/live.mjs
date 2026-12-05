@@ -30,7 +30,13 @@ try {
     body = JSON.parse(h.text);
   } catch {}
   check('healthz', h.status === 200 && body.ok === true, `HTTP ${h.status} ${h.text.slice(0, 200)}`);
-  check('database kept across deploys', body.persistent === true, `persistent=${body.persistent}, storage=${body.storage}`);
+  // The live copy is on Postgres, where `persistent` is always true; the /data volume now holds only
+  // the backups, so a missing volume shows as 'backups fresh' failing.
+  check(
+    'database kept across deploys',
+    body.storage === 'postgres' || body.persistent === true,
+    `persistent=${body.persistent}, storage=${body.storage}`,
+  );
   const b = body.backups;
   check(
     'backups fresh',
