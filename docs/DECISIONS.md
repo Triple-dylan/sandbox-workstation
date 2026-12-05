@@ -5,6 +5,9 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 ## 2026-12-03
 
 - *Assumed:* **MCP servers belong to a workspace and sign in as whoever adds them.** Dylan asked for adding MCP servers to be a few clicks from a marketplace (agent seats, connectors and MCPs are high priority, 2026-11-27). Anyone in a workspace can add one; it uses that person's account at the service, the list says whose, and everyone in the workspace can ask its agents to use it. The person who added it or the owner removes it. Sandbox lists servers it has checked by hand and searches the public MCP Registry for the rest, marked unchecked. Only https addresses on the public web are reached.
+- **One request, one working sign; no scroll bars.** Dylan asked his rail agent to restructure a page and saw about five "agent working" animations and scroll bars beside the page and the rail. Work you ask for in your rail (including what your agent hands to a workspace agent, and its "About you" upkeep afterwards) now shows only in the rail: its card while open, the strip's mark while shut. The page header, the list's page row and agent row, and the graph's orbits show everyone else's work, so teammates still see an agent at work. Scroll bars are hidden everywhere with one rule; wheel, trackpad and keyboard still scroll.
+- **The shared browser service redeploys only when its own code changes.** Every merge to `main` used to redeploy the `browser` service too, because it had no watch paths. On 2026-12-02 it restarted six times in half an hour while in use, freezing open Browser pages. Dylan agreed ("Both (Recommended)") to set its Railway watch paths to `/browser-service/**`, done 2026-12-03. Browser pages also recover by themselves when it does restart: they say so, reconnect, and reopen the tabs they had.
+- **Slides merge like documents.** From the queue (WEBAPP 4). A deck is a shared Yjs history of slide ids and each slide's title and text; the page keeps its `{slides}` JSON, written by the server from the merged history. Changes from outside the editors are merged against the slides they replaced rather than restarting everyone, as documents do. *Assumed:* agents may change a deck's text with `edit_page` the same way as a document's (before, only documents took text).
 
 ## 2026-12-02
 
@@ -215,7 +218,7 @@ Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 ## Open
 
 - First-send default per situation and reply presentation (the demo uses an explicit audience chip; review it).
-- Agent character art direction and whether agents carry color.
-- Production stack and LLM budget beyond the demo (model routing: see the OpenRouter proposal, 2026-11-30).
+- Whether to explore agent looks beyond Tiles (Tiles chosen 2026-11-27; Trace may be worth another try).
+- LLM routing and budget (see the OpenRouter proposal, 2026-11-30). The production stack is settled: Railway, Postgres with pgvector, the app's own backups (2026-12-01).
 - License, pricing tiers and what the free hosted tier includes (see the open-source proposal, 2026-11-30).
-- Whether retiring an agent drains its running jobs or stops them.
+- Whether retiring an agent drains its running jobs or stops them. Today it marks the agent retired, turns off its assignments and unassigns its goals, and leaves running jobs alone (`retireAgent` in `server/store.ts`).

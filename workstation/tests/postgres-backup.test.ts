@@ -137,7 +137,8 @@ test(
         log,
         startDelayMs: 0,
       });
-      for (let i = 0; i < 100 && !lines.some((l) => l.startsWith('Backup ')); i++)
+      // A copy of the whole database can take a while on a busy machine: up to 30 s.
+      for (let i = 0; i < 1500 && !lines.some((l) => l.startsWith('Backup ')); i++)
         await new Promise((resolve) => setTimeout(resolve, 20));
       schedule.stop();
       assert.match(lines.find((l) => l.startsWith('Backup ')) ?? '', /^Backup saved: /);

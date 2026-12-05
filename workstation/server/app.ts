@@ -16,6 +16,7 @@ import {
   purgeDeletedWorkspaces,
 } from './purge.ts';
 import { databaseAnswers, storageFor } from './storage.ts';
+import { COMPRESS_MIN_BYTES, COMPRESSIBLE, compress, pickEncoding } from './compress.ts';
 import { AccessError, InputError, Store, workspaceCapNote } from './store.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
@@ -219,6 +220,8 @@ export async function createApp(options: AppOptions) {
   const cookieFor = (req: IncomingMessage, token: string) =>
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const presence = new Map<Id, Presence>();
+  /** Counts presence changes, so a browser can tell a snapshot's presence from a newer event's. */
+  let presenceSeq = 0;
   const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
   let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -291,12 +294,26 @@ export async function createApp(options: AppOptions) {
     data: unknown,
     headers: Record<string, string> = {},
   ) => {
-    res.writeHead(status, {
-      'content-type': 'application/json',
-      'cache-control': 'no-store',
-      ...headers,
-    });
-    res.end(JSON.stringify(data));
+    const json = JSON.stringify(data);
+    const base = { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers };
+    // The in-page build hands in a stand-in response with no request, so it is never compressed.
+    const encoding =
+      json.length >= COMPRESS_MIN_BYTES ? pickEncoding(res.req?.headers['accept-encoding']) : null;
+    if (!encoding) {
+      res.writeHead(status, base);
+      return void res.end(json);
+    }
+    // Compressed off the main thread; the request stays open until it is sent.
+    return compress(Buffer.from(json), encoding).then(
+      (packed) => {
+        res.writeHead(status, { ...base, 'content-encoding': encoding, vary: 'accept-encoding' });
+        res.end(packed);
+      },
+      () => {
+        res.writeHead(status, base);
+        res.end(json);
+      },
+    );
   };
   const setPresence = (userId: Id, patch: Partial<Presence>) => {
     const current = presence.get(userId) ?? {
@@ -308,7 +325,38 @@ export async function createApp(options: AppOptions) {
       online: false,
     };
     presence.set(userId, { ...current, ...patch });
-    store.changed();
+    presenceSeq++;
+    void sendPresence(userId, presenceSeq).catch((error) =>
+      console.error('Presence not sent:', error),
+    );
+  };
+  /**
+   * Where someone is goes only to the people who may know it, as its own event: moving between
+   * pages is not a change to anyone's data, so it must not make every browser fetch its snapshot
+   * again. The rule is the snapshot's: someone in a space you are not in is not shown at all, and
+   * a page or conversation you can't open is left out.
+   */
+  const presenceSeenBy = async (viewerId: Id, p: Presence): Promise<Presence | null> => {
+    if (p.spaceId && !(await store.isMember(viewerId, p.spaceId))) return null;
+    const page = p.resourceId ? await store.resource(p.resourceId) : null;
+    const chat = p.conversationId ? await store.conversation(p.conversationId) : null;
+    return {
+      ...p,
+      resourceId: page && (await store.canReadResource(viewerId, page)) ? page.id : null,
+      conversationId: chat && (await store.canReadConversation(viewerId, chat)) ? chat.id : null,
+    };
+  };
+  const sendPresence = async (userId: Id, seq: number) => {
+    const current = presence.get(userId);
+    if (!current) return;
+    const viewers = new Map<Id, ServerResponse[]>();
+    for (const [stream, viewerId] of streams)
+      if (viewerId !== userId) viewers.set(viewerId, [...(viewers.get(viewerId) ?? []), stream]);
+    for (const [viewerId, open] of viewers) {
+      const seen = await presenceSeenBy(viewerId, current);
+      const data = JSON.stringify({ seq, userId, presence: seen });
+      for (const stream of open) stream.write(`event: presence\ndata: ${data}\n\n`);
+    }
   };
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -472,9 +520,11 @@ export async function createApp(options: AppOptions) {
     }
     if (path === '/api/snapshot' && method === 'GET') {
       const block = await startWorkspaceBlock(me.id);
+      const seq = presenceSeq;
       const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
       return send(res, 200, {
         ...snap,
+        presenceSeq: seq,
         seatPresence: await seats.presence(
           snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
         ),
@@ -821,7 +871,11 @@ export async function createApp(options: AppOptions) {
       );
     if (segments[0] === 'collab' && segments[1]) {
       const page = await store.resource(segments[1]);
-      if (!page || page.kind !== 'doc' || !(await store.canReadResource(me.id, page)))
+      if (
+        !page ||
+        (page.kind !== 'doc' && page.kind !== 'deck') ||
+        !(await store.canReadResource(me.id, page))
+      )
         throw new AccessError('Not available.');
       if (method === 'GET') {
         const client = new URL(req.url ?? '/', 'http://local').searchParams.get('client') ?? '';
@@ -837,7 +891,7 @@ export async function createApp(options: AppOptions) {
       if (method === 'POST') {
         if (page.role === 'orientation') throw new AccessError('This page is kept by its agent.');
         return send(res, 200, {
-          ok: await collab.update(page.id, str('client'), str('update'), str('epoch')),
+          ok: await collab.update(page.id, str('client'), str('update'), str('epoch'), me.id),
         });
       }
     }
@@ -1231,7 +1285,24 @@ export async function createApp(options: AppOptions) {
     return send(res, 404, { error: 'Not found.' });
   }
 
-  async function serveStatic(res: ServerResponse, path: string) {
+  /**
+   * A built file as the client takes it: the .br or .gz copy written at build time
+   * (scripts/precompress.mjs), compressed here when that copy is missing, or as it is.
+   */
+  async function encoded(file: string, req: IncomingMessage) {
+    const encoding = COMPRESSIBLE.has(extname(file))
+      ? pickEncoding(req.headers['accept-encoding'])
+      : null;
+    if (encoding) {
+      const copy = await readFile(`${file}.${encoding === 'br' ? 'br' : 'gz'}`).catch(() => null);
+      if (copy) return { content: copy, encoding };
+    }
+    const content = await readFile(file);
+    if (!encoding || content.length < COMPRESS_MIN_BYTES) return { content, encoding: null };
+    return { content: await compress(content, encoding), encoding };
+  }
+
+  async function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
     if (!staticDir) return send(res, 404, { error: 'Not found.' });
     const root = normalize(staticDir.endsWith(sep) ? staticDir : staticDir + sep);
     let file = normalize(join(root, decodeURIComponent(path)));
@@ -1242,10 +1313,12 @@ export async function createApp(options: AppOptions) {
       file = join(root, 'index.html');
     }
     try {
-      const content = await readFile(file);
       const page = file.endsWith('index.html');
+      const { content, encoding } = await encoded(file, req);
       res.writeHead(200, {
         'content-type': types[extname(file)] ?? 'application/octet-stream',
+        ...(COMPRESSIBLE.has(extname(file)) ? { vary: 'accept-encoding' } : {}),
+        ...(encoding ? { 'content-encoding': encoding } : {}),
         'x-content-type-options': 'nosniff',
         // Built files carry a fingerprint in their name and never change; the page itself is always fresh.
         'cache-control': page ? 'no-cache' : 'public, max-age=31536000, immutable',
@@ -1268,7 +1341,15 @@ export async function createApp(options: AppOptions) {
     }
   }
 
-  const server = createServer(async (req, res) => {
+  // Requests still being answered, so close() can wait for them before the database goes: a
+  // long poll whose client went away is still reading when the server stops listening.
+  const answering = new Set<Promise<void>>();
+  const server = createServer((req, res) => {
+    const work = respond(req, res).catch((error) => console.error(error));
+    answering.add(work);
+    void work.finally(() => answering.delete(work));
+  });
+  const respond = async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://local').pathname;
     try {
       if (path === '/healthz') {
@@ -1302,15 +1383,17 @@ export async function createApp(options: AppOptions) {
         if (await oauth.handle(req, res, path, origin(req), await store.userForToken(cookie(req))))
           return;
       if (path.startsWith('/api/')) await api(req, res, path);
-      else await serveStatic(res, path);
+      else await serveStatic(req, res, path);
     } catch (error) {
       const status =
         error instanceof AccessError || error instanceof InputError ? error.status : 500;
       if (status === 500) console.error(error);
       if (!res.headersSent)
-        send(res, status, { error: status === 500 ? 'Server error.' : (error as Error).message });
+        await send(res, status, {
+          error: status === 500 ? 'Server error.' : (error as Error).message,
+        });
     }
-  });
+  };
 
   let closed = false;
   return {
@@ -1334,8 +1417,8 @@ export async function createApp(options: AppOptions) {
       closed = true;
       clearInterval(heartbeat);
       clearInterval(purgeTimer);
-      engine.stop();
-      webhooks.stop();
+      await engine.stop();
+      await webhooks.stop();
       asks.stop();
       mcp.stop();
       connectors.close();
@@ -1345,6 +1428,7 @@ export async function createApp(options: AppOptions) {
       await browsers.stop();
       for (const res of streams.keys()) res.end();
       await new Promise((resolve) => server.close(resolve));
+      while (answering.size) await Promise.allSettled([...answering]);
       await purging;
       await store.sql.close();
     },
