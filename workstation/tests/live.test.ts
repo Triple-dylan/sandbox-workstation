@@ -115,16 +115,32 @@ async function world() {
   return { app, store, dylan, maya, sam, launch, base, h, browser, settle };
 }
 
-/** The parts changes keep current, in an order that doesn't depend on how they arrived. */
+/**
+ * Everything a snapshot holds that changes keep current (all but where people are, which has its
+ * own events, and the version), in an order that doesn't depend on how it arrived.
+ */
 const held = (s: Snapshot) => {
   const byId = <T extends { id: string }>(items: T[]) =>
     [...items].sort((a, b) => a.id.localeCompare(b.id));
+  const {
+    version: _v,
+    presence: _p,
+    presenceSeq: _s,
+    epoch: _e,
+    resources,
+    conversations,
+    messages,
+    jobs,
+    approvals,
+    ...rest
+  } = s;
   return {
-    resources: byId(s.resources).map((r) =>
-      r.grants ? { ...r, grants: [...r.grants].sort() } : r,
-    ),
-    conversations: byId(s.conversations),
-    messages: byId(s.messages),
+    ...rest,
+    resources: byId(resources).map((r) => (r.grants ? { ...r, grants: [...r.grants].sort() } : r)),
+    conversations: byId(conversations),
+    messages: byId(messages),
+    jobs: byId(jobs),
+    approvals: byId(approvals),
   };
 };
 
@@ -163,11 +179,55 @@ test('live: changes rebuild exactly what a fresh snapshot shows, for each person
   await store.postMessage(maya.id, { conversationId: talk.id, text: 'Is the second part right?' });
   const oops = await store.postMessage(dylan.id, { conversationId: general.id, text: 'typo' });
   await store.deleteMessage(dylan.id, oops.id);
+  // The workspace agent works in #general and suggests a step; Dylan's own agent works privately.
+  const job = await store.createJob({
+    agentId,
+    spaceId: launch.id,
+    conversationId: general.id,
+    kind: 'instruction',
+    request: 'Add a step',
+    targetResourceId: draft.id,
+    runtime: 'scripted',
+  });
+  const suggestion = await store.createApproval(job, {
+    kind: 'add-step',
+    title: 'Book the venue',
+    body: '',
+  });
+  const mine = await store.privateChat(dylan.id);
+  const own = first.users.find((u) => u.role === 'personal' && u.ownerId === dylan.id)!;
+  const quiet = await store.createJob({
+    agentId: own.id,
+    spaceId: launch.id,
+    conversationId: mine!.id,
+    kind: 'instruction',
+    request: 'Look over my secret draft',
+    targetResourceId: draft.id,
+    runtime: 'scripted',
+  });
+  await store.setJob(quiet.id, 'running');
+  await store.decideApproval(maya.id, suggestion.id, 'approved');
+  // Goals, initiatives and a new teammate's agent: the small lists.
+  await store.createGoal(maya.id, { spaceId: launch.id, title: 'Ship by Friday' });
+  await store.createInitiative(dylan.id, { spaceId: launch.id, title: 'Spring launch' });
+  // Dylan opens #design and reads it; Maya says something in #general, so she has read it.
+  await store.markRead(dylan.id, room.id);
+  await store.postMessage(maya.id, { conversationId: general.id, text: 'Read up to here' });
   await settle();
 
-  for (const b of [d, m, s]) assert.deepEqual(held(await b.catchUp()), held(await b.fresh()));
-  // Only the agent's own job records still say nothing of what they touched (they come next).
-  assert.equal(s.resyncs(), 0);
+  for (const b of [d, m, s]) {
+    assert.deepEqual(held(await b.catchUp()), held(await b.fresh()));
+    assert.equal(b.resyncs(), 0, 'nothing was fetched again');
+  }
+  const seenByMaya = await m.catchUp();
+  assert.ok(seenByMaya.jobs.some((j) => j.id === job.id && j.targetResourceId === null));
+  assert.ok(!seenByMaya.jobs.some((j) => j.id === quiet.id), 'his private job is his');
+  assert.ok(
+    seenByMaya.activity.some((a) => a.agentId === own.id && a.conversationId === null),
+    'she sees his agent at work, not where',
+  );
+  assert.ok(seenByMaya.goals.some((g) => g.title === 'Book the venue'));
+  assert.ok(m.changes().every((data) => !data.includes(mine!.id)));
   // Each saw what they may, and only that.
   const dState = await d.catchUp();
   const mState = await m.catchUp();
@@ -283,4 +343,39 @@ test('live: an answer tells the browser which change to wait for, instead of fet
   assert.equal(reached.id.split(':')[0], epoch);
   assert.ok(Number(reached.id.split(':')[1]) >= Number(v), 'the stream reached the answer');
   d.stream.close();
+});
+
+test('live: joining or leaving a workspace starts the people it concerns over, nobody else', async () => {
+  const { store, dylan, maya, sam, launch, browser, settle } = await world();
+  const lee = await store.createHuman('Lee');
+  const page = await store.createResource(dylan.id, {
+    spaceId: launch.id,
+    kind: 'doc',
+    title: 'Launch plan',
+    body: 'for the team',
+  });
+  const [d, m, s, l] = [
+    await browser(dylan.id),
+    await browser(maya.id),
+    await browser(sam.id),
+    await browser(lee.id),
+  ];
+  await settle();
+  await store.addMember(dylan.id, launch.id, sam.id);
+  await store.removeMember(dylan.id, launch.id, maya.id);
+  await settle();
+  const samNow = await s.catchUp();
+  const mayaNow = await m.catchUp();
+  assert.ok(
+    samNow.resources.some((r) => r.id === page.id),
+    'Sam has the workspace now',
+  );
+  assert.ok(!mayaNow.resources.some((r) => r.id === page.id), 'Maya no longer does');
+  for (const b of [d, m, s]) {
+    assert.deepEqual(held(await b.catchUp()), held(await b.fresh()));
+    assert.ok(b.resyncs() >= 1, 'who may see what changed: they start over');
+  }
+  assert.equal(l.resyncs(), 0, 'Lee is in none of it');
+  assert.deepEqual(l.changes(), []);
+  for (const b of [d, m, s, l]) b.stream.close();
 });

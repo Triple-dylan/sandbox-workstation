@@ -8,6 +8,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { isPostgresUrl, openSql } from './sql/open.ts';
 import { deleteMyData } from './erase.ts';
 import { Live } from './live.ts';
+import { PART_KEYS } from '../shared/live.ts';
 import { exportMyData } from './export.ts';
 import {
   clearDeadLinks,
@@ -48,7 +49,14 @@ import {
 import { handOverProject } from './handover.ts';
 import { CANVAS_KINDS, PAGE_KINDS } from '../shared/types.ts';
 import { readRange, readSheet } from '../shared/sheet.ts';
-import type { GoalStatus, Id, InitiativeStatus, Presence, User } from '../shared/types.ts';
+import type {
+  GoalStatus,
+  Id,
+  InitiativeStatus,
+  Presence,
+  Snapshot,
+  User,
+} from '../shared/types.ts';
 
 const COOKIE = 'sw_session';
 /** How often a person's stay in one space is noted again (see `/api/presence`). */
@@ -219,8 +227,24 @@ export async function createApp(options: AppOptions) {
   const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
   // What changed goes to each browser as the records its person may see (`server/live.ts`).
-  const live = new Live(store);
+  const live = new Live(store, {
+    parts: async (userId) => {
+      const snap = (await snapshotFor(userId)) as unknown as Record<string, unknown>;
+      return Object.fromEntries(PART_KEYS.filter((k) => k in snap).map((k) => [k, snap[k]]));
+    },
+  });
   const heartbeat = setInterval(() => live.ping(), 25_000);
+  // An outside agent turns from connected to idle with time alone: say so when it happens.
+  let quietCheckedAt = Date.now();
+  const quietCheck = setInterval(() => {
+    const from = quietCheckedAt;
+    quietCheckedAt = Date.now();
+    void seats
+      .wentQuiet(from, quietCheckedAt)
+      .then((quiet) => quiet && store.changed({ type: 'other', touched: { parts: true } }))
+      .catch((error) => console.error('Seat check failed:', error));
+  }, 60_000);
+  quietCheck.unref();
   // Deleted workspaces and pages are purged for good once their grace period is over, and dead
   // invite and sign-in links are cleared out: now, then every few hours.
   let purging: Promise<void> = Promise.resolve();
@@ -350,6 +374,31 @@ export async function createApp(options: AppOptions) {
       for (const stream of open) stream.write(`event: presence\ndata: ${data}\n\n`);
     }
   };
+
+  /** Everything this person may see, as the app loads it (and live updates send its small lists). */
+  async function snapshotFor(userId: Id): Promise<Snapshot> {
+    const block = await startWorkspaceBlock(userId);
+    const seq = presenceSeq;
+    const snap = await store.snapshot(userId, [...presence.values()], runtimeInfo);
+    return {
+      ...snap,
+      epoch: live.epoch,
+      presenceSeq: seq,
+      seatPresence: await seats.presence(
+        snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
+      ),
+      signIn: mode,
+      mayStartWorkspace: !block,
+      ...(block ? { startWorkspaceNote: block } : {}),
+      connectors: await connectors.info(userId),
+      github: await github.info(userId),
+      githubLive: await github.live(
+        snap.resources
+          .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
+          .map((r) => r.id),
+      ),
+    };
+  }
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const method = req.method ?? 'GET';
@@ -511,28 +560,9 @@ export async function createApp(options: AppOptions) {
       return send(res, 200, { name: fresh.name, takenAt: fresh.takenAt, bytes: fresh.bytes });
     }
     if (path === '/api/snapshot' && method === 'GET') {
-      const block = await startWorkspaceBlock(me.id);
-      const seq = presenceSeq;
-      const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
+      const snap = await snapshotFor(me.id);
       live.saw(me.id, snap);
-      return send(res, 200, {
-        ...snap,
-        epoch: live.epoch,
-        presenceSeq: seq,
-        seatPresence: await seats.presence(
-          snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
-        ),
-        signIn: mode,
-        mayStartWorkspace: !block,
-        ...(block ? { startWorkspaceNote: block } : {}),
-        connectors: await connectors.info(me.id),
-        github: await github.info(me.id),
-        githubLive: await github.live(
-          snap.resources
-            .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
-            .map((r) => r.id),
-        ),
-      });
+      return send(res, 200, snap);
     }
     // Adding GitHub to a workspace: off to GitHub to install the app, and back.
     if (path === '/api/github/install' && method === 'GET') {
@@ -1365,6 +1395,7 @@ export async function createApp(options: AppOptions) {
       if (closed) return;
       closed = true;
       clearInterval(heartbeat);
+      clearInterval(quietCheck);
       live.close();
       clearInterval(purgeTimer);
       await engine.stop();
