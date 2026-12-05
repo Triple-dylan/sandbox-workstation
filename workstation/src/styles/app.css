@@ -1796,6 +1796,26 @@ body.resizing .pane {
   color: var(--ink-3);
   text-decoration: line-through;
 }
+.diff .markdown {
+  font-size: inherit;
+}
+.diff .markdown > :first-child {
+  margin-top: 0;
+}
+.diff .markdown > :last-child {
+  margin-bottom: 0;
+}
+.diff ins.is-short {
+  max-height: 14em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+.diff.is-whole > small {
+  color: var(--ink-3);
+}
+.diff.is-whole > .link {
+  align-self: flex-start;
+}
 .diff ins {
   display: block;
   color: var(--ink);
