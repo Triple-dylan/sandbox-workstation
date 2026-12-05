@@ -2068,13 +2068,15 @@ body.resizing .pane {
 .doc-tools {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   padding: 2px 12px 6px 14px;
-  overflow-x: auto;
 }
 .doc-tools .format {
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 1px;
 }
 .doc-tools button {
@@ -4237,7 +4239,7 @@ body,
   background: color-mix(in oklab, var(--bg) 30%, transparent);
 }
 .slash {
-  position: absolute;
+  position: fixed;
   z-index: 16;
   width: 200px;
   background: var(--paper);
@@ -8431,4 +8433,213 @@ select:focus-visible {
 .mcp-key small {
   flex-basis: 100%;
   font-size: 11.5px;
+}
+
+/* ---------- formatting (src/features/format) ---------- */
+.format > i {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line);
+}
+.format button:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.format .format-pick {
+  min-width: 108px;
+  justify-content: space-between;
+  font-weight: 500;
+}
+.format button[aria-haspopup] svg:last-child {
+  opacity: 0.55;
+}
+.format .format-on > button {
+  background: var(--wash);
+  color: var(--ink);
+}
+.format-color {
+  display: inline-flex;
+}
+.format-color[data-color] {
+  color: var(--swatch);
+}
+.format-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 160px;
+  background: var(--paper);
+  border-radius: 12px;
+  box-shadow: var(--lift);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.format-menu.wide {
+  min-width: 232px;
+}
+.format-menu > button {
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.format-menu > button:hover,
+.format-menu > button[aria-checked='true'] {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+.format-menu .style-heading {
+  font-size: 18px;
+  font-weight: 700;
+}
+.format-menu .style-subheading {
+  font-size: 15.5px;
+  font-weight: 650;
+}
+.format-menu .style-small-heading {
+  font-weight: 650;
+}
+.format-menu .style-quote {
+  font-style: italic;
+}
+.format-menu .style-code-block {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+.format-menu > small {
+  padding: 4px 6px 2px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.format-menu .swatches {
+  display: flex;
+  gap: 4px;
+  padding: 2px 4px 6px;
+}
+.format-menu .swatches button {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.format-menu .swatches button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.format-menu .swatch-mark {
+  background: var(--hl-yellow);
+}
+.format-menu .swatch-mark.none {
+  background: linear-gradient(135deg, transparent 46%, var(--ink-3) 47% 53%, transparent 54%);
+}
+.format-menu [data-size='small'] {
+  font-size: 12px;
+}
+.format-menu [data-size='large'] {
+  font-size: 16.5px;
+}
+.format-menu [data-size='x-large'] {
+  font-size: 20px;
+  font-weight: 600;
+}
+.format-link {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+}
+.format-link input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.format-link button {
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.format-link button:hover {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+/* Formatted text, the same in every editor and wherever Markdown is shown. */
+:is(.tiptap, .markdown, .format-menu, .format) [data-color='gray'] {
+  --swatch: var(--text-gray);
+}
+:is(.tiptap, .markdown, .format-menu, .format) [data-color='red'] {
+  --swatch: var(--text-red);
+}
+:is(.tiptap, .markdown, .format-menu, .format) [data-color='orange'] {
+  --swatch: var(--text-orange);
+}
+:is(.tiptap, .markdown, .format-menu, .format) [data-color='green'] {
+  --swatch: var(--text-green);
+}
+:is(.tiptap, .markdown, .format-menu, .format) [data-color='blue'] {
+  --swatch: var(--text-blue);
+}
+:is(.tiptap, .markdown, .format-menu, .format) [data-color='purple'] {
+  --swatch: var(--text-purple);
+}
+:is(.tiptap, .markdown) span[data-color],
+.format-menu .swatch-text[data-color] {
+  color: var(--swatch);
+}
+:is(.tiptap, .markdown) mark,
+.format-menu .swatch-mark {
+  --mark: var(--hl-yellow);
+}
+:is(.tiptap, .markdown, .format-menu) mark[data-color='green'],
+.format-menu .swatch-mark[data-color='green'] {
+  --mark: var(--hl-green);
+}
+:is(.tiptap, .markdown) mark[data-color='blue'],
+.format-menu .swatch-mark[data-color='blue'] {
+  --mark: var(--hl-blue);
+}
+:is(.tiptap, .markdown) mark[data-color='pink'],
+.format-menu .swatch-mark[data-color='pink'] {
+  --mark: var(--hl-pink);
+}
+:is(.tiptap, .markdown) mark[data-color='orange'],
+.format-menu .swatch-mark[data-color='orange'] {
+  --mark: var(--hl-orange);
+}
+:is(.tiptap, .markdown) mark,
+.format-menu .swatch-mark:not(.none) {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+:is(.tiptap, .markdown) [data-size='small'] {
+  font-size: 0.85em;
+}
+:is(.tiptap, .markdown) [data-size='large'] {
+  font-size: 1.3em;
+}
+:is(.tiptap, .markdown) [data-size='x-large'] {
+  font-size: 1.75em;
+  line-height: 1.25;
+}
+.markdown .align-center {
+  text-align: center;
+}
+.markdown .align-right {
+  text-align: right;
+}
+:is(.tiptap, .markdown) a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+  text-underline-offset: 2px;
 }

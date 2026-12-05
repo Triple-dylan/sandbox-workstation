@@ -2,39 +2,24 @@ import { Choice } from '../app/Choice.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bold,
-  Code,
-  Minus,
-  Redo2,
-  Strikethrough,
-  Undo2,
   Check,
-  Heading1,
-  Heading2,
+  Code,
   Highlighter,
   History,
   Italic,
-  List,
-  ListChecks,
-  ListOrdered,
   MessageSquarePlus,
-  Quote,
   Sparkles,
-  Table as TableIcon,
+  Strikethrough,
   Tags,
+  Underline,
 } from 'lucide-react';
 import { EditorContent, Extension, useEditor } from '@tiptap/react';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PmNode } from '@tiptap/pm/model';
-import StarterKit from '@tiptap/starter-kit';
-import TaskList from '@tiptap/extension-task-list';
-import TaskItem from '@tiptap/extension-task-item';
 import Placeholder from '@tiptap/extension-placeholder';
-import Table from '@tiptap/extension-table';
-import TableRow from '@tiptap/extension-table-row';
-import TableCell from '@tiptap/extension-table-cell';
-import TableHeader from '@tiptap/extension-table-header';
-import { Markdown } from 'tiptap-markdown';
+import { formatExtensions } from '../features/format/extensions.ts';
+import { FormatBar, SlashMenu } from '../features/format/FormatBar.tsx';
 import { MAX_QUOTE } from '../../shared/types.ts';
 import Collaboration from '@tiptap/extension-collaboration';
 import { ySyncPluginKey } from 'y-prosemirror';
@@ -52,6 +37,7 @@ import { linkResolver } from '../../shared/links.ts';
 import { useShareCursor, useTeamCursors } from '../features/presence/cursors.ts';
 import { followsGitHub, isPage, type Id, type Message, type Resource } from '../../shared/types.ts';
 import { GitHubStatus } from '../features/connectors/GitHubStatus.tsx';
+import { stripFormat } from '../../shared/format.ts';
 
 type Revision = { id: string; authorId: string; body: string; createdAt: string };
 type Mark = { id: string; quote: string; active: boolean; plain: boolean };
@@ -238,19 +224,6 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
   const shareRef = useRef(shareNow);
   shareRef.current = shareNow;
   const shareSpot = (spot: Parameters<typeof shareNow>[0]) => shareRef.current(spot);
-  // Typing "/" on an empty line offers the blocks you can insert.
-  const [slash, setSlash] = useState<{
-    top: number;
-    left: number;
-    query: string;
-    from: number;
-    to: number;
-    at: number;
-  } | null>(null);
-  const slashKey = useRef<(event: KeyboardEvent) => boolean>(() => false);
-  // The same thing held outside React, so a key pressed before the next render still sees it.
-  const slashNow = useRef<typeof slash>(null);
-  const checkSlash = useRef<(editor: any) => void>(() => undefined);
   const pending = useRef<string | null>(null);
 
   // Who typed here last, and the editor itself: a save always takes the merged text at that moment.
@@ -272,31 +245,26 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
     ).then(() => setState('saved'));
   };
   const editor = useEditor({
-    extensions: [
+    extensions: formatExtensions({
       // The shared history keeps its own undo, per person.
-      collab ? StarterKit.configure({ history: false }) : StarterKit,
-      ...(collab ? [Collaboration.configure({ document: collab.doc })] : []),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      Table,
-      TableRow,
-      TableHeader,
-      TableCell,
-      Placeholder.configure({
-        placeholder: 'Write here, or type / for headings, lists and tables',
-      }),
-      Markdown.configure({ html: false, tightLists: true, transformPastedText: true }),
-      CommentMarks,
-      TeamCarets,
-      WikiLinks,
-    ],
+      history: !collab,
+      tables: true,
+      extra: [
+        ...(collab ? [Collaboration.configure({ document: collab.doc })] : []),
+        Placeholder.configure({
+          placeholder: 'Write here, or type / for headings, lists and tables',
+        }),
+        CommentMarks,
+        TeamCarets,
+        WikiLinks,
+      ],
+    }),
     content: collab ? undefined : page.body,
     editable: !locked,
     // The first person to open a document with no shared history yet fills it from the saved text.
     onCreate: ({ editor }) => {
       if (collab?.seed) editor.commands.setContent(collab.body ?? page.body);
     },
-    editorProps: { handleKeyDown: (_view, event) => slashKey.current(event) },
     onUpdate: ({ editor, transaction }) => {
       // A teammate's typing arriving: shown, not saved again by everyone who sees it.
       if (transaction.getMeta(ySyncPluginKey)?.isChangeOrigin) {
@@ -313,7 +281,6 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(flush, 700);
       setTick((t) => t + 1);
-      checkSlash.current(editor);
     },
     onFocus: ({ editor }) => {
       const { from, to } = editor.state.selection;
@@ -324,7 +291,6 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
         const { from, to } = editor.state.selection;
         if (editor.isFocused) shareSpot({ kind: 'text', from, to });
       }
-      checkSlash.current(editor);
       const { from, to, empty } = editor.state.selection;
       if (empty || !sheet.current) return setSelection(null);
       const quote = editor.state.doc.textBetween(from, to, '\n').trim();
@@ -540,89 +506,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
   const resolve = (m: Message, on: boolean) =>
     void run(() => api(`/messages/${m.id}/resolve`, { body: { resolved: on } }));
 
-  const tool = (label: string, icon: React.ReactNode, on: boolean, act: () => void) => (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-pressed={on}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={act}
-    >
-      {icon}
-    </button>
-  );
   const chain = () => editor!.chain().focus();
-  const blocks: { label: string; run: () => void }[] = [
-    { label: 'Heading', run: () => chain().setHeading({ level: 1 }).run() },
-    { label: 'Subheading', run: () => chain().setHeading({ level: 2 }).run() },
-    { label: 'Small heading', run: () => chain().setHeading({ level: 3 }).run() },
-    { label: 'Bulleted list', run: () => chain().toggleBulletList().run() },
-    { label: 'Numbered list', run: () => chain().toggleOrderedList().run() },
-    { label: 'Checklist', run: () => chain().toggleTaskList().run() },
-    { label: 'Quote', run: () => chain().toggleBlockquote().run() },
-    { label: 'Code', run: () => chain().toggleCodeBlock().run() },
-    {
-      label: 'Table',
-      run: () => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
-    },
-    { label: 'Divider', run: () => chain().setHorizontalRule().run() },
-  ];
-  const offered = slash ? blocks.filter((b) => b.label.toLowerCase().includes(slash.query)) : [];
-  const insert = (block: (typeof blocks)[number]) => {
-    const now = slashNow.current;
-    if (!now || !editor) return;
-    editor.chain().focus().deleteRange({ from: now.from, to: now.to }).run();
-    block.run();
-    slashNow.current = null;
-    setSlash(null);
-  };
-  checkSlash.current = (ed) => {
-    const { $from, empty } = ed.state.selection;
-    const text = $from.parent.textContent as string;
-    if (
-      !locked &&
-      empty &&
-      $from.parent.type.name === 'paragraph' &&
-      /^\/[a-z ]*$/i.test(text) &&
-      $from.parentOffset === text.length &&
-      sheet.current
-    ) {
-      const box = sheet.current.getBoundingClientRect();
-      const at = ed.view.coordsAtPos($from.pos);
-      const old = slashNow.current;
-      slashNow.current = {
-        top: at.bottom - box.top + 6,
-        left: Math.max(0, at.left - box.left - 8),
-        query: text.slice(1).toLowerCase(),
-        from: $from.start(),
-        to: $from.pos,
-        at: old && old.query === text.slice(1).toLowerCase() ? old.at : 0,
-      };
-      setSlash(slashNow.current);
-    } else {
-      slashNow.current = null;
-      setSlash(null);
-    }
-  };
-  slashKey.current = (event) => {
-    const now = slashNow.current;
-    const choices = now ? blocks.filter((x) => x.label.toLowerCase().includes(now.query)) : [];
-    if (!now || !choices.length) return false;
-    const move = (by: number) => {
-      slashNow.current = { ...now, at: (now.at + by + choices.length) % choices.length };
-      setSlash(slashNow.current);
-    };
-    if (event.key === 'ArrowDown') move(1);
-    else if (event.key === 'ArrowUp') move(-1);
-    else if (event.key === 'Enter' || event.key === 'Tab') insert(choices[now.at] ?? choices[0]);
-    else if (event.key === 'Escape') {
-      slashNow.current = null;
-      setSlash(null);
-    } else return false;
-    event.preventDefault();
-    return true;
-  };
   const by = user(page.updatedBy);
 
   const card = (m: Message) => {
@@ -732,49 +616,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
   return (
     <div className={`doc ${stack ? 'stack' : ''}`} ref={scroller} data-tick={tick}>
       <div className="doc-tools" role="toolbar" aria-label="Formatting">
-        {editor && !locked && (
-          <span className="format">
-            {tool('Heading', <Heading1 size={15} />, editor.isActive('heading', { level: 1 }), () =>
-              chain().toggleHeading({ level: 1 }).run(),
-            )}
-            {tool(
-              'Subheading',
-              <Heading2 size={15} />,
-              editor.isActive('heading', { level: 2 }),
-              () => chain().toggleHeading({ level: 2 }).run(),
-            )}
-            {tool('Bold', <Bold size={14} />, editor.isActive('bold'), () =>
-              chain().toggleBold().run(),
-            )}
-            {tool('Italic', <Italic size={14} />, editor.isActive('italic'), () =>
-              chain().toggleItalic().run(),
-            )}
-            {tool('Bulleted list', <List size={15} />, editor.isActive('bulletList'), () =>
-              chain().toggleBulletList().run(),
-            )}
-            {tool('Numbered list', <ListOrdered size={15} />, editor.isActive('orderedList'), () =>
-              chain().toggleOrderedList().run(),
-            )}
-            {tool('Checklist', <ListChecks size={15} />, editor.isActive('taskList'), () =>
-              chain().toggleTaskList().run(),
-            )}
-            {tool('Quote', <Quote size={14} />, editor.isActive('blockquote'), () =>
-              chain().toggleBlockquote().run(),
-            )}
-            {tool('Table', <TableIcon size={14} />, editor.isActive('table'), () =>
-              chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
-            )}
-            {tool('Strikethrough', <Strikethrough size={14} />, editor.isActive('strike'), () =>
-              chain().toggleStrike().run(),
-            )}
-            {tool('Code', <Code size={14} />, editor.isActive('code'), () =>
-              chain().toggleCode().run(),
-            )}
-            {tool('Divider', <Minus size={14} />, false, () => chain().setHorizontalRule().run())}
-            {tool('Undo', <Undo2 size={14} />, false, () => chain().undo().run())}
-            {tool('Redo', <Redo2 size={14} />, false, () => chain().redo().run())}
-          </span>
-        )}
+        {editor && !locked && <FormatBar editor={editor} inserts />}
         {github ? <GitHubStatus page={page} /> : null}
         {/* Who saved it is in the tooltip; the line itself stays short so the tools never spill. */}
         <span
@@ -819,7 +661,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
               <strong>{user(r.authorId)?.name ?? 'Someone'}</strong> ·{' '}
               {new Date(r.createdAt).toLocaleString()}
               <span>
-                {r.body
+                {stripFormat(r.body)
                   .replace(/[#*_`>|-]/g, ' ')
                   .replace(/\s+/g, ' ')
                   .slice(0, 120)}
@@ -859,26 +701,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
           ))}
           <DocFields page={page} locked={locked} adding={addingField} onAdded={doneAdding} />
           <EditorContent editor={editor} className="markdown reader-body" />
-          {slash && offered.length > 0 && (
-            <div
-              className="slash"
-              style={{ top: slash.top, left: slash.left }}
-              role="listbox"
-              aria-label="Insert"
-            >
-              {offered.map((b, i) => (
-                <button
-                  key={b.label}
-                  role="option"
-                  aria-selected={i === slash.at}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => insert(b)}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {editor && !locked && <SlashMenu editor={editor} inserts />}
           {selection && !draft && (
             <div
               className="select-tools"
@@ -903,6 +726,14 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
                     onClick={() => chain().toggleItalic().run()}
                   >
                     <Italic size={13} />
+                  </button>
+                  <button
+                    aria-label="Underline"
+                    aria-pressed={editor?.isActive('underline')}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => chain().toggleUnderline().run()}
+                  >
+                    <Underline size={13} />
                   </button>
                   <button
                     aria-label="Strikethrough"

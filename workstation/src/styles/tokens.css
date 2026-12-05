@@ -34,6 +34,18 @@
   --r-s: 9px;
   --r-m: 14px;
   --r-l: 22px;
+  /* Text colours and highlights people choose (shared/format.ts), readable on this theme's paper. */
+  --text-gray: #6f7376;
+  --text-red: #c0392b;
+  --text-orange: #b75a06;
+  --text-green: #2c7a45;
+  --text-blue: #2563c4;
+  --text-purple: #7f45bd;
+  --hl-yellow: #fbe7a1;
+  --hl-green: #cdeccf;
+  --hl-blue: #d3e3fa;
+  --hl-pink: #f8d3e5;
+  --hl-orange: #fbdcbc;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -56,6 +68,17 @@
   --who-mix: 52%;
   --focus: #f1f2f2;
   --danger: #e08a8a;
+  --text-gray: #a3a8ab;
+  --text-red: #f08a7e;
+  --text-orange: #f2a865;
+  --text-green: #7ccf95;
+  --text-blue: #86b0f5;
+  --text-purple: #c6a2f2;
+  --hl-yellow: rgba(232, 190, 50, 0.34);
+  --hl-green: rgba(90, 190, 115, 0.3);
+  --hl-blue: rgba(90, 145, 235, 0.34);
+  --hl-pink: rgba(230, 105, 170, 0.32);
+  --hl-orange: rgba(240, 145, 55, 0.32);
 }
 
 /* Before the app has set a theme (first paint), follow the system. */
@@ -81,5 +104,16 @@
     --who-mix: 52%;
     --focus: #f1f2f2;
     --danger: #e08a8a;
+    --text-gray: #a3a8ab;
+    --text-red: #f08a7e;
+    --text-orange: #f2a865;
+    --text-green: #7ccf95;
+    --text-blue: #86b0f5;
+    --text-purple: #c6a2f2;
+    --hl-yellow: rgba(232, 190, 50, 0.34);
+    --hl-green: rgba(90, 190, 115, 0.3);
+    --hl-blue: rgba(90, 145, 235, 0.34);
+    --hl-pink: rgba(230, 105, 170, 0.32);
+    --hl-orange: rgba(240, 145, 55, 0.32);
   }
 }
