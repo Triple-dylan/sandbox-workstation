@@ -256,7 +256,8 @@ export class SharedBrowsers {
       await old.detach().catch(() => {});
     }
     const tab = room.tabs.find((t) => t.id === tabId);
-    if (process.env.BROWSER_DIAG) console.log('DIAG show', tabId, !!tab, tab?.page.url(), tab?.page.isClosed());
+    if (process.env.BROWSER_DIAG)
+      console.log('DIAG show', tabId, !!tab, tab?.page.url(), tab?.page.isClosed());
     if (tab) {
       await tab.page.bringToFront().catch(() => {});
       const cast = await tab.page.context().newCDPSession(tab.page);
@@ -280,7 +281,12 @@ export class SharedBrowsers {
           maxHeight: HEIGHT,
         })
         .then(() => true)
-        .catch((e) => (process.env.BROWSER_DIAG && console.log('DIAG cast failed', String(e).slice(0, 200)), false));
+        .catch(
+          (e) => (
+            process.env.BROWSER_DIAG && console.log('DIAG cast failed', String(e).slice(0, 200)),
+            false
+          ),
+        );
       if (process.env.BROWSER_DIAG) console.log('DIAG started', tabId, started, room.cast === cast);
       if (!started && room.cast === cast) {
         room.cast = null;
@@ -295,8 +301,14 @@ export class SharedBrowsers {
           const shot = (await Promise.race([
             cast.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 }),
             new Promise((r) => setTimeout(r, 5_000).unref?.()),
-          ]).catch((e) => (process.env.BROWSER_DIAG && console.log('DIAG shot failed', String(e).slice(0, 200)), null))) as { data?: string } | null | undefined;
-          if (process.env.BROWSER_DIAG) console.log('DIAG shot', tabId, shot === undefined ? 'timeout' : !!shot?.data, painted);
+          ]).catch(
+            (e) => (
+              process.env.BROWSER_DIAG && console.log('DIAG shot failed', String(e).slice(0, 200)),
+              null
+            ),
+          )) as { data?: string } | null | undefined;
+          if (process.env.BROWSER_DIAG)
+            console.log('DIAG shot', tabId, shot === undefined ? 'timeout' : !!shot?.data, painted);
           if (shot?.data && room.cast === cast && !painted) {
             room.frame = shot.data;
             this.send(room, { t: 'frame', data: shot.data });
