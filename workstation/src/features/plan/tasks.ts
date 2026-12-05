@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import {
   GOAL_STATUSES,
   type Goal,
+  type GoalStatus,
   type Id,
   type Initiative,
   type User,
 } from '../../../shared/types.ts';
-import { STATUS_NAMES } from './Plan.tsx';
 
 /**
  * What every view of a project's tasks shares: the tasks are the project page's goals (one record,
@@ -14,10 +14,21 @@ import { STATUS_NAMES } from './Plan.tsx';
  * person's own, kept in this browser per page.
  */
 
+export const STATUS_NAMES: Record<GoalStatus, string> = {
+  todo: 'To do',
+  doing: 'Doing',
+  done: 'Done',
+};
+
 export type GroupBy = 'status' | 'owner' | 'initiative';
 export type DueFilter = 'any' | 'late' | 'week' | 'none';
+export type TaskView = 'board' | 'list' | 'calendar';
+export type ListSort = 'order' | 'due' | 'title';
 export type TaskPrefs = {
+  view: TaskView;
   group: GroupBy;
+  /** How the list orders tasks inside each group: as placed on the board, by date, or by name. */
+  sort: ListSort;
   /** '' anyone, 'me', '-' no owner, or a person's id. */
   owner: string;
   /** '' any, '-' none, or an initiative's id. */
@@ -26,7 +37,15 @@ export type TaskPrefs = {
   text: string;
 };
 
-const DEFAULTS: TaskPrefs = { group: 'status', owner: '', initiative: '', due: 'any', text: '' };
+const DEFAULTS: TaskPrefs = {
+  view: 'board',
+  group: 'status',
+  sort: 'order',
+  owner: '',
+  initiative: '',
+  due: 'any',
+  text: '',
+};
 
 export function useTaskPrefs(pageId: Id) {
   const key = `sandbox.tasks.${pageId}`;
@@ -164,4 +183,14 @@ export function withPending(tasks: Goal[], pending: Record<Id, Pending>) {
     out = out.map((g, index) => ({ ...g, position: index + 1 }));
   }
   return out;
+}
+
+/** The weeks shown for a month, Monday first. */
+export function monthDays(year: number, month: number) {
+  const first = new Date(year, month, 1);
+  const lead = (first.getDay() + 6) % 7;
+  const start = today(new Date(year, month, 1 - lead));
+  const days = Array.from({ length: 42 }, (_, n) => addDays(start, n));
+  // Only the weeks that hold a day of the month.
+  return Number(days[35].slice(8)) <= 14 ? days.slice(0, 35) : days;
 }
