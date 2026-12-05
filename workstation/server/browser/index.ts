@@ -260,8 +260,10 @@ export class SharedBrowsers {
       await tab.page.bringToFront().catch(() => {});
       const cast = await tab.page.context().newCDPSession(tab.page);
       room.cast = cast;
+      let painted = false;
       cast.on('Page.screencastFrame', ({ data, sessionId }) => {
         if (room.cast !== cast) return;
+        painted = true;
         room.frame = data;
         this.send(room, { t: 'frame', data });
         void cast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
@@ -281,6 +283,18 @@ export class SharedBrowsers {
       if (!started && room.cast === cast) {
         room.cast = null;
         await cast.detach().catch(() => {});
+      }
+      // Chrome sends a frame only when the page paints. A page that finished loading before the
+      // stream started (a quick local page, a tab switched back to) may not paint again, leaving
+      // the screen blank, so the first picture is taken now unless one has already come.
+      if (started && room.cast === cast && !painted) {
+        const shot = (await cast
+          .send('Page.captureScreenshot', { format: 'jpeg', quality: 70 })
+          .catch(() => null)) as { data: string } | null;
+        if (shot && room.cast === cast && !painted) {
+          room.frame = shot.data;
+          this.send(room, { t: 'frame', data: shot.data });
+        }
       }
     }
     this.state(room);

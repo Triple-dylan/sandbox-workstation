@@ -174,11 +174,13 @@ test('shared browser: the team watches one real Chrome, one drives, and agents c
 
   // Private addresses stay out of reach, whatever is typed.
   await app.browsers.input(page.id, sam.id, { t: 'go', url: 'http://169.254.169.254/' });
-  await new Promise((r) => setTimeout(r, 300));
-  assert.doesNotMatch((await store.resource(page.id))!.body, /169\.254/);
-
+  // What the page keeps is written when the error page loads, a moment after the refusal.
+  await until(
+    async () => /chrome-error/.test((await store.resource(page.id))!.body),
+    'the blocked address shows an error instead',
+  );
   const blocked = (await store.resource(page.id))!.body;
-  assert.match(blocked, /chrome-error/, 'the blocked address shows an error instead');
+  assert.doesNotMatch(blocked, /169\.254/);
 
   // A body sent from outside never changes what a browser page says it shows.
   const http = await new Promise<string>((resolve) =>
