@@ -1,78 +1,90 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Play, Plus, Trash2, X } from 'lucide-react';
-import { api } from '../data/client.ts';
+import type * as Y from 'yjs';
 import { useWorkspace } from '../app/workspace.tsx';
 import { Md, deckSlides } from '../app/util.tsx';
 import type { Resource } from '../../shared/types.ts';
 import { useShareCursor, useTeamCursors } from '../features/presence/cursors.ts';
 import { Avatar } from '../features/agents/Character.tsx';
+import { useCollab } from '../features/collab/useCollab.ts';
+import {
+  addSlide,
+  moveSlide,
+  readDeck,
+  removeSlide,
+  slideIds,
+  setText,
+  slideText,
+} from '../../shared/deck.ts';
 
-/** A deck: a list of slides, each a title and some writing, with a way to present them. */
+/**
+ * A deck: a list of slides, each a title and some writing, with a way to present them. Everyone
+ * on it edits one shared history (`shared/deck.ts`), so changes merge as they are typed; the
+ * server saves the slides to the page.
+ */
 export function DeckPage({ page }: { page: Resource }) {
-  const { run, user } = useWorkspace();
+  const { user } = useWorkspace();
   const team = useTeamCursors(page.id);
   const shareSpot = useShareCursor(page.id);
   const onSlide = (i: number) =>
     Object.entries(team).flatMap(([id, c]) =>
       c.kind === 'slide' && c.slide === i && user(id) ? [user(id)!] : [],
     );
+  const live = useCollab(page.id, page.role !== 'orientation');
+  const doc = live?.doc ?? null;
+  // Until the shared history arrives, the saved slides show as they are.
   const [slides, setSlides] = useState(() => deckSlides(page.body));
+  const [ids, setIds] = useState<string[]>([]);
+  useEffect(() => {
+    if (!doc) return;
+    const read = () => {
+      setSlides(readDeck(doc));
+      setIds(slideIds(doc));
+    };
+    read();
+    doc.on('update', read);
+    return () => doc.off('update', read);
+  }, [doc]);
   const [at, setAt] = useState(0);
   const [presenting, setPresenting] = useState(false);
-  const sent = useRef(page.body);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const dirty = useRef(false);
-  // A teammate's change shows unless you have unsent edits of your own.
-  useEffect(() => {
-    if (page.body === sent.current || dirty.current) return;
-    sent.current = page.body;
-    setSlides(deckSlides(page.body));
-  }, [page.body]);
-  const save = (next: typeof slides, now = false) => {
-    setSlides(next);
-    dirty.current = true;
-    clearTimeout(timer.current);
-    const push = () => {
-      const body = JSON.stringify({ slides: next });
-      sent.current = body;
-      dirty.current = false;
-      void run(() => api(`/resources/${page.id}`, { method: 'PATCH', body: { body } }));
-    };
-    if (now) push();
-    else timer.current = setTimeout(push, 600);
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const index = Math.min(at, slides.length - 1);
+  // Stay on the slide you were on when a teammate adds, removes or moves others.
+  const onId = useRef<string | null>(null);
+  const found = onId.current ? ids.indexOf(onId.current) : -1;
+  const index = Math.max(0, Math.min(found >= 0 ? found : at, slides.length - 1));
+  onId.current = ids[index] ?? null;
   // Which slide you are on, for teammates.
   useEffect(() => shareSpot({ kind: 'slide', slide: index }), [index]); // eslint-disable-line react-hooks/exhaustive-deps
-  const slide = slides[index];
-  const change = (patch: Partial<typeof slide>) =>
-    save(slides.map((x, i) => (i === index ? { ...x, ...patch } : x)));
+  const go = (i: number) => {
+    onId.current = ids[i] ?? null;
+    setAt(i);
+  };
+  const slide = slides[index] ?? { title: '', body: '' };
+  const id = ids[index];
   const move = (by: number) => {
     const to = index + by;
-    if (to < 0 || to >= slides.length) return;
-    const next = [...slides];
-    [next[index], next[to]] = [next[to], next[index]];
-    save(next, true);
+    if (!doc || !id || to < 0 || to >= slides.length) return;
+    moveSlide(doc, id, to);
+    // Follow the slide you moved.
+    onId.current = id;
     setAt(to);
   };
   useEffect(() => {
     if (!presenting) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPresenting(false);
-      if (e.key === 'ArrowRight' || e.key === ' ') setAt((i) => Math.min(slides.length - 1, i + 1));
-      if (e.key === 'ArrowLeft') setAt((i) => Math.max(0, i - 1));
+      if (e.key === 'ArrowRight' || e.key === ' ') go(Math.min(slides.length - 1, index + 1));
+      if (e.key === 'ArrowLeft') go(Math.max(0, index - 1));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [presenting, slides.length]);
+  }, [presenting, slides.length, index, ids]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="deck-page">
       <div className="deck-main">
         <ol className="deck-list" aria-label="Slides">
           {slides.map((x, i) => (
-            <li key={i}>
-              <button aria-current={i === index} onClick={() => setAt(i)}>
+            <li key={ids[i] ?? i}>
+              <button aria-current={i === index} onClick={() => go(i)}>
                 <small>{i + 1}</small>
                 <span className="thumb">
                   {onSlide(i).length > 0 && (
@@ -91,8 +103,11 @@ export function DeckPage({ page }: { page: Resource }) {
           <li>
             <button
               className="add"
+              disabled={!doc}
               onClick={() => {
-                save([...slides, { title: '', body: '' }], true);
+                if (!doc) return;
+                const made = addSlide(doc, slides.length);
+                onId.current = made;
                 setAt(slides.length);
               }}
             >
@@ -105,25 +120,27 @@ export function DeckPage({ page }: { page: Resource }) {
             <span>
               Slide {index + 1} of {slides.length}
             </span>
-            <button aria-label="Move slide earlier" disabled={index === 0} onClick={() => move(-1)}>
+            <button
+              aria-label="Move slide earlier"
+              disabled={!doc || index === 0}
+              onClick={() => move(-1)}
+            >
               <ArrowUp size={13} />
             </button>
             <button
               aria-label="Move slide later"
-              disabled={index === slides.length - 1}
+              disabled={!doc || index === slides.length - 1}
               onClick={() => move(1)}
             >
               <ArrowDown size={13} />
             </button>
             <button
               aria-label="Delete slide"
-              disabled={slides.length === 1}
+              disabled={!doc || !id || slides.length === 1}
               onClick={() => {
-                save(
-                  slides.filter((_, i) => i !== index),
-                  true,
-                );
-                setAt(Math.max(0, index - 1));
+                if (!doc || !id) return;
+                removeSlide(doc, id);
+                go(Math.max(0, index - 1));
               }}
             >
               <Trash2 size={13} />
@@ -133,17 +150,18 @@ export function DeckPage({ page }: { page: Resource }) {
             </button>
           </div>
           <div className="slide">
-            <input
-              value={slide.title}
+            <LiveField
+              text={doc && id ? slideText(doc, id, 'title') : null}
+              fallback={slide.title}
               placeholder="Slide title"
-              aria-label="Slide title"
-              onChange={(e) => change({ title: e.target.value })}
+              label="Slide title"
             />
-            <textarea
-              value={slide.body}
+            <LiveField
+              multiline
+              text={doc && id ? slideText(doc, id, 'body') : null}
+              fallback={slide.body}
               placeholder={'What this slide says.\n- Start a line with a dash for a bullet'}
-              aria-label="Slide text"
-              onChange={(e) => change({ body: e.target.value })}
+              label="Slide text"
             />
           </div>
         </div>
@@ -153,7 +171,7 @@ export function DeckPage({ page }: { page: Resource }) {
           className="present"
           role="dialog"
           aria-label="Presenting"
-          onClick={() => setAt((i) => Math.min(slides.length - 1, i + 1))}
+          onClick={() => go(Math.min(slides.length - 1, index + 1))}
         >
           <button
             aria-label="Stop presenting"
@@ -174,5 +192,76 @@ export function DeckPage({ page }: { page: Resource }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A title or text box tied to one slide's live text: your typing goes into it as small edits, and
+ * a teammate's typing shows as it arrives without moving your cursor.
+ */
+function LiveField({
+  text,
+  fallback,
+  placeholder,
+  label,
+  multiline,
+}: {
+  text: Y.Text | null;
+  fallback: string;
+  placeholder: string;
+  label: string;
+  multiline?: boolean;
+}) {
+  const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (!text) {
+      el.value = fallback;
+      return;
+    }
+    if (el.value !== text.toString()) el.value = text.toString();
+    const onChange = (event: Y.YTextEvent) => {
+      const next = text.toString();
+      if (el.value === next) return;
+      // Shift your selection past what arrived before it.
+      let start = el.selectionStart ?? 0;
+      let end = el.selectionEnd ?? 0;
+      let pos = 0;
+      for (const op of event.delta) {
+        if (op.retain) pos += op.retain;
+        else if (typeof op.insert === 'string') {
+          const n = op.insert.length;
+          if (pos < start) start += n;
+          if (pos < end) end += n;
+          pos += n;
+        } else if (op.delete) {
+          const n = op.delete;
+          if (pos < start) start -= Math.min(n, start - pos);
+          if (pos < end) end -= Math.min(n, end - pos);
+        }
+      }
+      const focused = document.activeElement === el;
+      el.value = next;
+      if (focused) el.setSelectionRange(start, end);
+    };
+    text.observe(onChange);
+    return () => text.unobserve(onChange);
+  }, [text, fallback]);
+  const onInput = () => {
+    const el = ref.current;
+    if (!el || !text) return;
+    setText(text, el.value);
+  };
+  const props = {
+    placeholder,
+    'aria-label': label,
+    readOnly: !text,
+    onInput,
+  };
+  return multiline ? (
+    <textarea ref={ref} {...props} defaultValue={fallback} />
+  ) : (
+    <input ref={ref} {...props} defaultValue={fallback} />
   );
 }

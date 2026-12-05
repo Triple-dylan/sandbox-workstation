@@ -16,7 +16,7 @@ import { isPage } from '../../shared/types.ts';
 import type { Conversation, Resource, User } from '../../shared/types.ts';
 import { KindIcon, chatTitle, mentionsIn, unreadIn } from './util.tsx';
 import { sameTarget, useWorkspace, type Target } from './workspace.tsx';
-import { DRAG, atWork, waitingOn } from './scope.ts';
+import { DRAG, atWork, jobsOutsideRail, waitingOn, workOutsideRail } from './scope.ts';
 import { seenAt } from './saved.ts';
 import { agentChat, talkTo } from './agentChat.ts';
 import { seatSays } from '../features/agents/presence.ts';
@@ -97,13 +97,15 @@ export function Sidebar() {
   const previewing =
     ui.preview && 'conversationId' in ui.preview ? ui.preview.conversationId : null;
 
+  const work = workOutsideRail(s);
+  const jobs = jobsOutsideRail(s);
   const agentStatus = (a: User) => {
-    const job = s.activity.find((x) => x.agentId === a.id && x.status === 'working');
+    const job = work.find((x) => x.agentId === a.id && x.status === 'working');
     if (job) {
       const page = resource(job.resourceId);
       return page ? `in ${page.title}` : 'working';
     }
-    if (agentState(a.id, s.jobs) === 'waiting') return 'needs a yes';
+    if (agentState(a.id, jobs) === 'waiting') return 'needs a yes';
     if (a.role === 'outside') return seatSays(s, a.id);
     const watched = s.watches
       .filter((w) => w.agentId === a.id)
@@ -227,7 +229,11 @@ export function Sidebar() {
         <Character
           agent={a}
           size={18}
-          state={status && !status.startsWith('watching') ? 'working' : agentState(a.id, s.jobs)}
+          state={
+            work.some((x) => x.agentId === a.id && x.status === 'working')
+              ? 'working'
+              : agentState(a.id, jobs)
+          }
         />
         <span className="truncate">{a.name}</span>
         {status ? (
