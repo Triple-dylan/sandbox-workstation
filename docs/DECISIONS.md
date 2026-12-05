@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-05
+
+- **The Loremaster comes with four skills, one per part of its job.** Dylan: "build the four skills for the Loremaster (context manager) agent template", each its own small PR. No list of four was written down, so they follow the template's own instructions (*assumed*): Review pinned pages (stale, repeated or conflicting lines, proposed as edits; ask before unpinning), File an import (what it is, where it belongs, what it changes on a pinned page), Link related pages (turn mentions into [[links]], and find pages nothing links to), and Fill page fields (suggest missing values with where each came from). Agents have no way to set fields, so that skill asks the page's owner to set them. Skills are made when an agent is created from the template, so agents already made keep the skills they had.
+
 ## 2026-12-03
 
 - **One request, one working sign; no scroll bars.** Dylan asked his rail agent to restructure a page and saw about five "agent working" animations and scroll bars beside the page and the rail. Work you ask for in your rail (including what your agent hands to a workspace agent, and its "About you" upkeep afterwards) now shows only in the rail: its card while open, the strip's mark while shut. The page header, the list's page row and agent row, and the graph's orbits show everyone else's work, so teammates still see an agent at work. Scroll bars are hidden everywhere with one rule; wheel, trackpad and keyboard still scroll.
