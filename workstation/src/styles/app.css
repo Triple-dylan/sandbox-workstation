@@ -5,6 +5,14 @@
 *::after {
   box-sizing: border-box;
 }
+/* No scroll bars anywhere: they box areas off and sit between the page and the rail. Everything
+   still scrolls by wheel, trackpad and keyboard. */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
 html,
 body,
 #root {
@@ -1788,6 +1796,26 @@ body.resizing .pane {
   color: var(--ink-3);
   text-decoration: line-through;
 }
+.diff .markdown {
+  font-size: inherit;
+}
+.diff .markdown > :first-child {
+  margin-top: 0;
+}
+.diff .markdown > :last-child {
+  margin-bottom: 0;
+}
+.diff ins.is-short {
+  max-height: 14em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+.diff.is-whole > small {
+  color: var(--ink-3);
+}
+.diff.is-whole > .link {
+  align-self: flex-start;
+}
 .diff ins {
   display: block;
   color: var(--ink);
@@ -2070,9 +2098,31 @@ body.resizing .pane {
 }
 .doc-meta {
   margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink-3);
   font-size: 12px;
   white-space: nowrap;
+}
+.doc-tools > button {
+  flex: none;
+}
+.doc-waiting {
+  margin: 0 0 14px;
+}
+.doc-waiting > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.doc-waiting > button:hover {
+  color: var(--ink);
+}
+.doc-waiting .approval {
+  margin-top: 8px;
 }
 .doc-sheet {
   flex: 1;
@@ -2085,7 +2135,6 @@ body.resizing .pane {
   column-gap: 28px;
   padding: 26px 24px 60px;
   align-content: start;
-  scrollbar-gutter: stable;
 }
 .doc-text {
   position: relative;
@@ -3837,9 +3886,6 @@ body,
 .page-feed {
   max-height: none;
 }
-.list-scroll {
-  scrollbar-width: thin;
-}
 
 /* ---------- settings a person can change ---------- */
 :root[data-size='s'] {
@@ -4952,7 +4998,7 @@ button.scope[aria-expanded='true'] {
   color: var(--ink);
 }
 .rail-do {
-  padding: 0 14px 8px;
+  padding: 2px 0 0;
 }
 .rail-do > small {
   display: block;
@@ -5089,20 +5135,43 @@ button.scope[aria-expanded='true'] {
   text-decoration: underline dotted color-mix(in oklab, var(--ink) 30%, transparent);
   text-underline-offset: 3px;
 }
+/* Under an answer: what it read on the left, and small actions on the right that show only while
+   you point at the answer (always on touch screens). One line instead of three rows of chips. */
+.rail-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+.rail-foot .rail-read {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
 .rail-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 2px;
+  margin: 0 0 0 auto;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.rail-answer:hover .rail-actions,
+.rail-answer:focus-within .rail-actions,
+.rail-actions:has([aria-expanded='true']) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .rail-actions {
+    opacity: 1;
+  }
 }
 .rail-actions button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  color: var(--ink-2);
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--ink-3);
 }
 .rail-actions button:hover,
 .rail-actions button[aria-expanded='true'] {
@@ -6069,6 +6138,21 @@ button.space-people:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.list-row.agent small.seat-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-3);
+}
+.list-row.agent small.seat-dot.connected {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.list-row.agent small.seat-dot.idle {
+  background: var(--ink-3);
+}
 /* ---------- popups: one frame ---------- */
 input:focus-visible,
 textarea:focus-visible,
@@ -6646,10 +6730,18 @@ select:focus-visible {
 .rail-asked span {
   color: var(--ink-2);
 }
-.rail-direct {
-  font-size: 12px;
-  margin-top: 4px;
-  align-self: flex-start;
+.rail-asked-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+  font-size: inherit;
+}
+.rail-asked-toggle:hover {
+  color: var(--ink-2);
+}
+.rail-asked-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
 }
 .msg-asked {
   font-size: 12px;
@@ -6900,23 +6992,25 @@ select:focus-visible {
 }
 .rail-read button,
 .rail-read i {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-style: normal;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--wash);
-  color: var(--ink-2);
+  padding: 0 3px;
+  color: var(--ink-3);
   font-size: 11.5px;
 }
 .rail-read button:hover {
   color: var(--ink);
-  background: var(--wash-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .rail-read .rail-read-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  background: none;
-  border: 1px dashed var(--line);
+  opacity: 0;
+}
+.rail-answer:hover .rail-read-add,
+.rail-read-add:focus-visible {
+  opacity: 1;
 }
 .rail-replies {
   display: flex;
@@ -7148,6 +7242,11 @@ select:focus-visible {
   color: #666;
   font-size: 13px;
 }
+/* Over the last picture the browser sent, so it reads as paused, not live. */
+.browser-wait.over {
+  background: rgb(255 255 255 / 0.78);
+  color: #333;
+}
 .browser-pointer {
   position: absolute;
   pointer-events: none;
@@ -7204,7 +7303,6 @@ select:focus-visible {
   gap: 8px;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: none;
   padding: 2px 0;
 }
 .space-tile {
@@ -7606,6 +7704,54 @@ select:focus-visible {
 .seat-new-token {
   display: flex;
   gap: 6px;
+}
+/* Connecting one that signs in with its browser: paste a line, allow it, and watch it connect. */
+.seat-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 12px 12px 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.seat-steps .seat-line {
+  margin-top: 6px;
+}
+.seat-live {
+  list-style: none;
+  margin-left: -18px;
+  color: var(--ink-2);
+}
+.seat-live::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-3);
+  vertical-align: 0;
+}
+.seat-live.connected {
+  color: var(--ink);
+}
+.seat-live.connected::before {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.seat-more summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.seat-more[open] summary {
+  margin-bottom: 8px;
+}
+.seat-more .seat-line + .seat-line {
+  margin-top: 10px;
 }
 .seat-new-token input {
   flex: 1;

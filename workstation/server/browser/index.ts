@@ -42,6 +42,8 @@ export type BrowserInput =
   | { t: 'click'; x: number; y: number; button?: 'left' | 'right' | 'middle'; count?: number }
   | { t: 'wheel'; dx: number; dy: number }
   | { t: 'key'; key: string }
+  /** Keys typed while the last input was on its way, pressed in order. */
+  | { t: 'keys'; keys: string[] }
   | { t: 'text'; text: string }
   | { t: 'go'; url: string }
   | { t: 'back' | 'forward' | 'reload' | 'take' | 'release' }
@@ -168,16 +170,31 @@ export class SharedBrowsers {
     const room = this.rooms.get(resourceId);
     if (!room) return;
     this.rooms.delete(resourceId);
+    if (room.closing) clearTimeout(room.closing);
     room.frame = null;
-    this.send(room, { t: 'error', text: 'The shared browser restarted. Reopen the page.' });
+    // Everyone watching is let go, so their page connects again at once and the browser reopens
+    // with the tabs it had, instead of leaving a frozen screen whose clicks go nowhere they can see.
+    this.send(room, { t: 'error', text: 'The shared browser restarted. Reconnecting…' });
+    for (const res of room.viewers.keys()) res.end();
+    room.viewers.clear();
   }
 
   private track(room: Room, page: Page): Tab {
     const tab: Tab = { id: `t${++this.tabCount}`, page, title: '', openedAt: Date.now() };
     room.tabs.push(tab);
     page.on('load', () => void this.remember(room));
-    page.on('framenavigated', (frame) => frame === page.mainFrame() && this.state(room));
+    page.on('framenavigated', (frame) => {
+      if (frame !== page.mainFrame()) return;
+      // The shown tab has no stream (it moved process while one was starting): start it now.
+      if (room.active === tab.id && !room.cast && this.rooms.get(room.resourceId) === room)
+        void this.stream(room, tab);
+      this.state(room);
+    });
     page.on('close', () => {
+      // The whole browser went away (the service restarted): the page reopens its tabs from what
+      // was kept, so closing them one by one here must not shrink that list.
+      if (this.rooms.get(room.resourceId) !== room || !page.context().browser()?.isConnected())
+        return;
       room.tabs = room.tabs.filter((t) => t !== tab);
       // Nobody here closed it: the browser service did (unused for a while, or memory running low).
       // A popup that closes itself soon after opening, as sign-in windows do, needs no word.
@@ -218,11 +235,20 @@ export class SharedBrowsers {
     ws.rooms.add(resourceId);
     const body = readBrowser(resource.body);
     const urls = body.tabs.length ? body.tabs.map((t) => t.url) : [addressFor('', body.engine)];
-    for (const url of urls.slice(0, 8)) {
-      const tab = this.track(room, await ws.context.newPage());
-      void tab.page.goto(url).catch(() => {});
+    try {
+      for (const url of urls.slice(0, 8)) {
+        const tab = this.track(room, await ws.context.newPage());
+        void tab.page.goto(url).catch(() => {});
+      }
+      await this.show(room, room.tabs[Math.min(body.active, room.tabs.length - 1)]?.id ?? null);
+    } catch (error) {
+      // A half-opened room would be found next time with no tabs and nothing on screen.
+      if (this.rooms.get(resourceId) === room) this.rooms.delete(resourceId);
+      ws.rooms.delete(resourceId);
+      for (const t of room.tabs) this.closedHere.add(t.page);
+      await Promise.all(room.tabs.map((t) => t.page.close().catch(() => {})));
+      throw error;
     }
-    await this.show(room, room.tabs[Math.min(body.active, room.tabs.length - 1)]?.id ?? null);
     return room;
   }
 
@@ -238,33 +264,47 @@ export class SharedBrowsers {
     const tab = room.tabs.find((t) => t.id === tabId);
     if (tab) {
       await tab.page.bringToFront().catch(() => {});
-      const cast = await tab.page.context().newCDPSession(tab.page);
-      room.cast = cast;
-      cast.on('Page.screencastFrame', ({ data, sessionId }) => {
-        if (room.cast !== cast) return;
-        room.frame = data;
-        this.send(room, { t: 'frame', data });
-        void cast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
-      });
-      // The tab can close between picking it and starting the stream (the
-      // browser service closes idle pages). Then there is nothing to show, so
-      // carry on without a stream instead of failing whoever opened the room.
-      const started = await cast
-        .send('Page.startScreencast', {
-          format: 'jpeg',
-          quality: 70,
-          maxWidth: WIDTH,
-          maxHeight: HEIGHT,
-        })
-        .then(() => true)
-        .catch(() => false);
-      if (!started && room.cast === cast) {
-        room.cast = null;
-        await cast.detach().catch(() => {});
-      }
+      // A tab that has just started loading can move to a new Chrome process as it goes, and a
+      // stream begun on the old one fails ("Not attached to an active page"). Then it is begun
+      // once more on the page as it is now; if that misses too, the tab's next navigation does it.
+      if (!(await this.stream(room, tab)) && room.active === tab.id && !tab.page.isClosed())
+        await this.stream(room, tab);
     }
     this.state(room);
     void this.remember(room);
+  }
+
+  /** Starts streaming the tab's screen to everyone watching. Says whether it started. */
+  private async stream(room: Room, tab: Tab): Promise<boolean> {
+    const cast = await tab.page
+      .context()
+      .newCDPSession(tab.page)
+      .catch(() => null);
+    if (!cast) return false;
+    room.cast = cast;
+    cast.on('Page.screencastFrame', ({ data, sessionId }) => {
+      if (room.cast !== cast) return;
+      room.frame = data;
+      this.send(room, { t: 'frame', data });
+      void cast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    });
+    // The tab can close between picking it and starting the stream (the browser service closes
+    // idle pages). Then there is nothing to show, so carry on without a stream instead of failing
+    // whoever opened the room.
+    const started = await cast
+      .send('Page.startScreencast', {
+        format: 'jpeg',
+        quality: 70,
+        maxWidth: WIDTH,
+        maxHeight: HEIGHT,
+      })
+      .then(() => true)
+      .catch(() => false);
+    if (!started && room.cast === cast) {
+      room.cast = null;
+      await cast.detach().catch(() => {});
+    }
+    return started;
   }
 
   private send(room: Room, message: unknown) {
@@ -316,9 +356,14 @@ export class SharedBrowsers {
     const text = active
       ? await active.page.evaluate(() => document.body?.innerText ?? '').catch(() => '')
       : '';
+    const open = tabs.filter((t) => t.url && t.url !== 'about:blank');
+    const kept = readBrowser((await this.store.resource(room.resourceId))?.body ?? '');
+    // With nothing open (tabs still starting, or all closed because the browser service
+    // restarted), the tabs kept from before stay, so the page reopens where the team was.
+    if (!open.length && kept.tabs.length) return this.state(room);
     const body: BrowserBody = {
-      engine: await this.engine(room),
-      tabs: tabs.filter((t) => t.url && t.url !== 'about:blank'),
+      engine: kept.engine ?? 'google',
+      tabs: open,
       active: Math.max(
         0,
         room.tabs.findIndex((t) => t.id === room.active),
@@ -340,7 +385,13 @@ export class SharedBrowsers {
     room.viewers.set(res, userId);
     if (room.frame) res.write(`data: ${JSON.stringify({ t: 'frame', data: room.frame })}\n\n`);
     this.state(room);
+    // A still page sends nothing; a comment now and then keeps proxies from closing the stream.
+    const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+    ping.unref?.();
     res.on('close', () => {
+      clearInterval(ping);
+      // The room was replaced (the shared browser restarted): nothing more to do with this one.
+      if (this.rooms.get(resourceId) !== room) return;
       room.viewers.delete(res);
       room.pointers.delete(userId);
       if (room.driver === userId && ![...room.viewers.values()].includes(userId))
@@ -348,7 +399,10 @@ export class SharedBrowsers {
       this.state(room);
       // Nobody left watching: the tabs close after a while, and are reopened from the page later.
       if (!room.viewers.size)
-        room.closing = setTimeout(() => void this.close(resourceId), this.idleMs);
+        room.closing = setTimeout(
+          () => this.rooms.get(resourceId) === room && void this.close(resourceId),
+          this.idleMs,
+        );
     });
   }
 
@@ -408,8 +462,11 @@ export class SharedBrowsers {
         await page?.mouse.wheel(clampWheel(input.dx), clampWheel(input.dy));
         break;
       case 'key':
-        if (/^[\w+ -]{1,40}$/.test(input.key) || input.key.length === 1)
-          await page?.keyboard.press(input.key);
+        if (pressable(input.key)) await page?.keyboard.press(input.key);
+        break;
+      case 'keys':
+        for (const key of Array.isArray(input.keys) ? input.keys.slice(0, 200) : [])
+          if (pressable(key)) await page?.keyboard.press(key);
         break;
       case 'text':
         await page?.keyboard.insertText(String(input.text).slice(0, 5000));
@@ -486,6 +543,8 @@ export class SharedBrowsers {
   }
 }
 
+const pressable = (key: unknown): key is string =>
+  typeof key === 'string' && (/^[\w+ -]{1,40}$/.test(key) || key.length === 1);
 const count = (n: number | undefined) => Math.min(3, Math.max(1, Number(n) || 1));
 const clamp = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0);
 const clampWheel = (n: number) => (Number.isFinite(n) ? Math.max(-2000, Math.min(2000, n)) : 0);

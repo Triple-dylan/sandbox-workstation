@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isFileBody } from '../shared/files.ts';
 import { AccessError, InputError, type Store } from './store.ts';
 import { inLibrary } from '../shared/library.ts';
 import type { Seats } from './seats.ts';
@@ -9,6 +10,7 @@ import { OutsideAgent } from './api.ts';
 import { changes } from './changes.ts';
 import { cellEdits, colName, evaluate } from '../shared/formula.ts';
 import { readSheet, toTsv } from '../shared/sheet.ts';
+import { replaceInDeck } from '../shared/deck.ts';
 import {
   isPage,
   type Conversation,
@@ -385,7 +387,7 @@ export class Mcp {
       };
     }
     if (page.kind === 'doc') return { format: 'markdown', text: page.body };
-    if (page.kind === 'asset' && page.body.startsWith('data:'))
+    if (page.kind === 'asset' && isFileBody(page.body))
       return { format: 'binary', text: '(A picture or file; its contents are not text.)' };
     return { format: 'json', text: page.body.slice(0, 200_000) };
   }
@@ -617,8 +619,7 @@ export class Mcp {
           )
             .map((r) => {
               const title = r.title.toLowerCase();
-              const body =
-                r.kind === 'asset' && r.body.startsWith('data:') ? '' : r.body.toLowerCase();
+              const body = r.kind === 'asset' && isFileBody(r.body) ? '' : r.body.toLowerCase();
               const score = words.reduce(
                 (n, w) => n + (title.includes(w) ? 3 : 0) + (body.includes(w) ? 1 : 0),
                 0,
@@ -1023,7 +1024,7 @@ export class Mcp {
         name: 'edit_page',
         title: 'Edit a page',
         description:
-          'Replace exact text in a document, or rename a page. With edit access from your owner it changes at once, under your name; without it, the text change becomes a suggestion a person accepts and renaming is refused.',
+          "Replace exact text in a document or in a deck's slides, or rename a page. With edit access from your owner it changes at once, under your name; without it, the text change becomes a suggestion a person accepts and renaming is refused.",
         inputSchema: obj(
           {
             page_id: str('The page.'),
@@ -1040,15 +1041,24 @@ export class Mcp {
             typeof args.title === 'string' && args.title.trim() ? args.title : undefined;
           const find = typeof args.find === 'string' && args.find ? args.find : undefined;
           if (!title && !find) throw new ToolError('Give find and replace, or a title.');
-          if (find && page.kind !== 'doc')
-            throw new ToolError('Text is replaced in documents. Use set_cells for sheets.');
-          if (find && !page.body.includes(find))
+          if (find && page.kind !== 'doc' && page.kind !== 'deck')
+            throw new ToolError(
+              'Text is replaced in documents and decks. Use set_cells for sheets.',
+            );
+          const replaced = !find
+            ? undefined
+            : page.kind === 'deck'
+              ? replaceInDeck(page.body, find, String(args.replace ?? ''))
+              : page.body.includes(find)
+                ? page.body.replace(find, () => String(args.replace ?? ''))
+                : null;
+          if (replaced === null)
             throw new ToolError('That text is not in the page. Read it again and copy it exactly.');
           const direct = await this.mayEdit(seat, page);
           if (direct) {
             await new OutsideAgent(this.store, seat, { direct: true }).editPage(page.id, {
               ...(title ? { title } : {}),
-              ...(find ? { body: page.body.replace(find, String(args.replace ?? '')) } : {}),
+              ...(replaced !== undefined ? { body: replaced } : {}),
             });
             return this.changed(page);
           }

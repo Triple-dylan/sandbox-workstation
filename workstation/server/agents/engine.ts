@@ -1,4 +1,5 @@
 import { colIndex, colName, evaluate, sheetText, toNumber } from '../../shared/formula.ts';
+import { isFileBody } from '../../shared/files.ts';
 import { rangeTable, readSheet } from '../../shared/sheet.ts';
 import { readOp, writeOp } from '../../shared/sheetOps.ts';
 import {
@@ -50,6 +51,8 @@ export class AgentEngine {
   readonly retriever = new Retriever();
   readonly answers = new AnswerCache<AgentResult>();
   private clock: ReturnType<typeof setInterval>;
+  /** Set by stop(): no new work starts, so the database can be closed under what is left. */
+  private stopped = false;
   /** How many answers needed a second try; reported for tests and tuning. */
   retries = 0;
   private store: Store;
@@ -80,10 +83,10 @@ export class AgentEngine {
   ) {
     this.vectors = options.embedder ? new VectorIndex(store, options.embedder) : null;
     // Routines are checked twice a minute; the clock never keeps the process alive on its own.
-    this.clock = setInterval(
-      () => this.track(this.runDueRoutines().catch((error) => console.error('routines', error))),
-      30_000,
-    );
+    this.clock = setInterval(() => {
+      if (!this.stopped)
+        this.track(this.runDueRoutines().catch((error) => console.error('routines', error)));
+    }, 30_000);
     this.clock.unref?.();
     this.store = store;
     this.runtime = runtime;
@@ -144,10 +147,24 @@ export class AgentEngine {
       );
     }
   }
-  stop() {
+  /**
+   * Starts nothing new and waits for the work under way (up to `drainMs`), so closing the database
+   * afterwards never pulls it out from under a job.
+   */
+  async stop(drainMs = 10_000) {
+    this.stopped = true;
     clearInterval(this.clock);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    const deadline = Date.now() + drainMs;
+    while (this.pending.size && Date.now() < deadline) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled([...this.pending]),
+        new Promise((r) => (timer = setTimeout(r, deadline - Date.now()))),
+      ]);
+      clearTimeout(timer);
+    }
   }
 
   private track(work: Promise<void>) {
@@ -156,6 +173,7 @@ export class AgentEngine {
   }
 
   private onChange(event: ChangeEvent) {
+    if (this.stopped) return;
     this.track(this.onEvent(event).catch((error) => console.error('agent event failed', error)));
   }
   private async onEvent(event: ChangeEvent) {
@@ -200,8 +218,7 @@ export class AgentEngine {
   private async consolidateSource(resource: Resource, actorId: Id) {
     const space = await this.store.space(resource.spaceId);
     if (space?.kind !== 'personal' || space.ownerId !== actorId) return;
-    const raw =
-      !!resource.source || (resource.kind === 'asset' && !resource.body.startsWith('data:'));
+    const raw = !!resource.source || (resource.kind === 'asset' && !isFileBody(resource.body));
     if (!raw || resource.role || this.consolidated.has(resource.id)) return;
     this.consolidated.add(resource.id);
     const agent = await this.store.personalAgent(actorId);
@@ -227,6 +244,7 @@ export class AgentEngine {
     const watchers = (await this.store.watchersOf(resourceId)).filter((w) => w.agentId !== actorId);
     if (!watchers.length) return;
     const key = `watch:${resourceId}`;
+    if (this.stopped) return;
     clearTimeout(this.timers.get(key));
     this.timers.set(
       key,
@@ -475,7 +493,7 @@ export class AgentEngine {
         return target ? `${target.title}\n${await this.readable(target)}` : r.title;
       }
       if (r.kind === 'arrow' || r.kind === 'plan' || r.kind === 'image') return r.title;
-      if (r.kind === 'asset' && r.body.startsWith('data:')) return r.title;
+      if (r.kind === 'asset' && isFileBody(r.body)) return r.title;
       if (r.kind === 'sheet') return sheetText(JSON.parse(r.body).rows as string[][]);
       if (r.kind === 'browser') {
         const b = JSON.parse(r.body) as BrowserBody;
@@ -523,6 +541,7 @@ export class AgentEngine {
   }
 
   scheduleMaintenance(spaceId: Id) {
+    if (this.stopped) return;
     clearTimeout(this.timers.get(spaceId));
     this.timers.set(
       spaceId,
@@ -724,7 +743,8 @@ export class AgentEngine {
         return {
           title: r.title,
           kind: r.kind,
-          body: (await read(r, chosenPieces)).slice(0, 6000),
+          // The page in question is read whole, so the agent can restructure or rewrite all of it.
+          body: (await read(r, chosenPieces)).slice(0, r.id === focusIds[0] ? 40_000 : 6000),
           ...(goals.length
             ? {
                 goals: await this.goalViews(goals, r.spaceId === spaceId ? initiatives : undefined),

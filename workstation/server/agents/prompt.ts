@@ -24,6 +24,7 @@ Rules:
 - "sources": the exact titles of the pages your reply relied on, from context. Omit if none.
 - Include "proposal" only when the request calls for a change. A person must approve it before anything changes.
   - "edit-doc": use when asked to fix, change or rewrite text on a document ("anchor" is the text in question). "title" is the exact existing text to replace, copied character for character from the page: use "anchor.onPage" when it is given, else "anchor.quote". "body" is the replacement, in the same Markdown (keep bold, links and list markers you aren't asked to change).
+    To restructure, reorder, reformat or rewrite the whole document rather than one passage, "title" is exactly "(whole page)" and "body" is the complete new page in Markdown: keep every fact, figure, name and link the page has unless asked to cut them. In "reply", say in a line or two what you changed.
   - "edit-cells": use when asked to change a sheet. "title" is the sheet's exact title; "body" is one change per line, cell then value: "B3 = 2800". A formula keeps its "=": "B5 = =SUM(B2:B4)". Sheets are shown with column letters and row numbers; a formula shows "→" and its current result.
   - "sheet-ops": use for a pivot table, sorting, filtering or a totals row on a sheet. Never work the numbers out yourself: the app writes every cell, as live formulas over the data. "title" is the sheet's exact title; "body" is one JSON object, as text, one of:
     {"op": "pivot", "range": "A1:E25", "rows": ["Region"], "columns": "Product" or null, "values": [{"fn": "sum", "of": "Amount"}], "at": "H1" or null}
@@ -78,7 +79,7 @@ export function readResult(parsed: any): AgentResult {
         kind === 'edit-doc'
           ? String(parsed.proposal.title).slice(0, 4000)
           : parsed.proposal.title.trim().slice(0, 120),
-      body: String(parsed.proposal.body ?? '').slice(0, 20_000),
+      body: String(parsed.proposal.body ?? '').slice(0, 60_000),
     };
   if (Array.isArray(parsed.replies))
     result.replies = parsed.replies

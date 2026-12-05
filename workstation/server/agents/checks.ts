@@ -2,7 +2,7 @@ import { cellEdits } from '../../shared/formula.ts';
 import { readOp, runOp } from '../../shared/sheetOps.ts';
 import { readCanvasOp, type CanvasPiece } from '../../shared/canvasOps.ts';
 import { exactOnPage } from '../../shared/markdownQuote.ts';
-import type { CellRange, JobKind, Proposal } from '../../shared/types.ts';
+import { NO_ANSWER, type CellRange, type JobKind, type Proposal } from '../../shared/types.ts';
 import type { AgentResult } from './runtime.ts';
 
 /** What an answer is checked against: only things the agent was actually given. */
@@ -25,14 +25,20 @@ export type CheckContext = {
   goals?: Set<string>;
 };
 
+/** What an edit-doc gives as its "title" to replace the whole page in question. */
+export const WHOLE_PAGE = '(whole page)';
+
 /**
  * An edit to a document that quotes the words as a person sees them ("We ship on Friday") is
  * pointed at the Markdown those words are written in ("We **ship** on Friday"), so it applies.
  */
 export function fitToPage(result: AgentResult, ctx: CheckContext): AgentResult {
   const p = result.proposal;
-  if (p?.kind !== 'edit-doc' || !ctx.editTarget || ctx.editTarget.body.includes(p.title))
-    return result;
+  if (p?.kind !== 'edit-doc' || !ctx.editTarget) return result;
+  // A restructure or rewrite of the whole page names the page, not every word of it.
+  if (p.title.trim() === WHOLE_PAGE || p.title === ctx.editTarget.body)
+    return { ...result, proposal: { ...p, title: ctx.editTarget.body, whole: true } };
+  if (ctx.editTarget.body.includes(p.title)) return result;
   const exact = exactOnPage(ctx.editTarget.body, p.title);
   return exact ? { ...result, proposal: { ...p, title: exact } } : result;
 }
@@ -199,8 +205,7 @@ export function keepOnlyValid(result: AgentResult, ctx: CheckContext): AgentResu
     );
     delete out.handoff;
   }
-  if (out.malformed && !out.reply)
-    out.reply = "I couldn't put an answer together. Try asking again.";
+  if (out.malformed && !out.reply) out.reply = NO_ANSWER;
   delete out.malformed;
   if (notes.length) out.reply = [out.reply, ...notes].filter(Boolean).join('\n\n');
   return out;

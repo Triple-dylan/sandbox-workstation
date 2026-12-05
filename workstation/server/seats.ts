@@ -26,6 +26,10 @@ export type SeatToken = {
   createdAt: string;
   lastUsedAt: string | null;
 };
+/** What a new seat starts with. */
+type NewSeat = { name: string; purpose?: string; spaceId?: Id | null };
+type NewToken = ReturnType<typeof tokenRow>['token'];
+
 export type Seat = {
   agent: User;
   /** The shared workspaces it has joined. */
@@ -164,6 +168,20 @@ export class Seats {
     return out;
   }
 
+  /**
+   * Whether any seat went quiet (its last call passed the connected window) between `from` and
+   * `to`. Nothing else announces that, so the app checks now and then and tells browsers.
+   */
+  async wentQuiet(from: number, to: number) {
+    const rows = await this.all(
+      'select max(last_used_at) as seen from agent_tokens where revoked = 0 group by agent_id',
+    );
+    return rows.some((r) => {
+      const quietAt = r.seen ? Date.parse(String(r.seen)) + LIVE_MS : NaN;
+      return quietAt > from && quietAt <= to;
+    });
+  }
+
   /** The seat, if this person owns it. */
   private async owned(actorId: Id, agentId: Id) {
     const agent = await this.store.user(agentId);
@@ -173,7 +191,19 @@ export class Seats {
   }
 
   /** A new seat and its first token. The token is returned once and only its hash is kept. */
-  async create(actorId: Id, input: { name: string; purpose?: string; spaceId?: Id | null }) {
+  /**
+   * A new seat, with a first token unless `token` is false: an agent that signs in with its browser
+   * gets its token then, and one made here would only sit unused.
+   */
+  async create(
+    actorId: Id,
+    input: NewSeat & { token?: true },
+  ): Promise<{ seat: Seat; token: NewToken }>;
+  async create(
+    actorId: Id,
+    input: NewSeat & { token: boolean },
+  ): Promise<{ seat: Seat; token: NewToken | null }>;
+  async create(actorId: Id, input: NewSeat & { token?: boolean }) {
     const actor = await this.store.user(actorId);
     if (!actor || actor.kind !== 'human') throw new AccessError('Only people make agent seats.');
     const name = String(input.name ?? '')
@@ -189,11 +219,12 @@ export class Seats {
         agentId,
       );
       if (input.spaceId) await tx.run(JOIN, input.spaceId, agentId, 'agent');
+      if (input.token === false) return { agentId, token: null };
       const { token, row } = tokenRow(agentId, 'First token');
       await tx.run(...row);
       return { agentId, token };
     });
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
     return { seat: await this.seat(made.agentId), token: made.token };
   }
 
@@ -268,7 +299,7 @@ export class Seats {
         now(),
       );
     }
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
     return this.seat(agentId);
   }
 
@@ -289,7 +320,7 @@ export class Seats {
       actorId,
       now(),
     );
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
     return this.seat(agentId);
   }
   spacesOf(agentId: Id) {
@@ -308,7 +339,7 @@ export class Seats {
     if (agent.retired) throw new InputError('This agent is retired.');
     await this.checkJoin(actorId, spaceId);
     await this.store.sql.run(JOIN, spaceId, agentId, 'agent');
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
   }
   /** Its owner takes it out, or the workspace's owner does. It loses that workspace at once. */
   async leave(actorId: Id, agentId: Id, spaceId: Id) {
@@ -322,7 +353,7 @@ export class Seats {
       spaceId,
       agentId,
     );
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
   }
 
   /** Another token, for another machine or tool. Shown once. */
@@ -331,7 +362,7 @@ export class Seats {
     if (agent.retired) throw new InputError('This agent is retired.');
     const { token, row } = tokenRow(agentId, rawLabel);
     await this.store.sql.run(...row);
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
     return token;
   }
   async revokeToken(actorId: Id, agentId: Id, tokenId: Id) {
@@ -341,7 +372,7 @@ export class Seats {
       tokenId,
       agentId,
     );
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
   }
 
   /** Retiring stops it for good: every token stops working and it leaves its workspaces' work. */
@@ -349,7 +380,7 @@ export class Seats {
     await this.owned(actorId, agentId);
     await this.store.retireAgent(actorId, agentId);
     await this.store.sql.run('update agent_tokens set revoked = 1 where agent_id = ?', agentId);
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
     return this.seat(agentId);
   }
 
@@ -537,7 +568,7 @@ export class Seats {
     );
     // Back after a while (or for the first time): the people it works with see it connected.
     if (!row.last_used_at || Date.now() - Date.parse(String(row.last_used_at)) >= LIVE_MS)
-      this.store.changed();
+      this.store.changed({ type: 'other', touched: { parts: true } });
     return agent;
   }
 }
@@ -562,6 +593,7 @@ export async function seatsApi(
       name: str('name'),
       purpose: str('purpose'),
       spaceId: str('spaceId') || null,
+      token: input.token !== false,
     });
   if (agentId && part === 'spaces' && !partId && method === 'POST') {
     await seats.join(me.id, agentId, str('spaceId'));

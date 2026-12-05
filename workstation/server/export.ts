@@ -1,6 +1,7 @@
 import { InputError, type Store } from './store.ts';
 import { list, oneOf } from './sql/index.ts';
 import type { Id } from '../shared/types.ts';
+import { filePointer } from '../shared/files.ts';
 
 /**
  * A person downloads their data: what is theirs, as far as they can still read it. Their profile
@@ -75,18 +76,26 @@ export async function exportMyData(store: Store, userId: Id) {
       space: c.spaceId ? (spaceName.get(c.spaceId) ?? null) : null,
     }));
 
-  const pages = view.resources
-    .filter((r) => r.ownerId === userId)
-    .map((r) => ({
-      id: r.id,
-      space: spaceName.get(r.spaceId) ?? null,
-      kind: r.kind,
-      title: r.title,
-      body: r.body,
-      visibility: r.visibility,
-      parentId: r.parentId ?? null,
-      updatedAt: r.updatedAt,
-    }));
+  // A stored picture goes in the download itself, as a data: URL, not as a link into this server.
+  const inline = async (body: string) => {
+    const pointer = filePointer(body);
+    const file = pointer && (await store.readFile(userId, `${pointer.id}.${pointer.ext}`));
+    return file ? `data:${file.type};base64,${Buffer.from(file.bytes).toString('base64')}` : body;
+  };
+  const pages = await Promise.all(
+    view.resources
+      .filter((r) => r.ownerId === userId)
+      .map(async (r) => ({
+        id: r.id,
+        space: spaceName.get(r.spaceId) ?? null,
+        kind: r.kind,
+        title: r.title,
+        body: await inline(r.body),
+        visibility: r.visibility,
+        parentId: r.parentId ?? null,
+        updatedAt: r.updatedAt,
+      })),
+  );
 
   const routines = (
     (await sql.all(

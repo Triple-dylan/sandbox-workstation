@@ -20,6 +20,7 @@ import { cellEdits, colName, evaluate } from '../../../shared/formula.ts';
 import { readSheet } from '../../../shared/sheet.ts';
 import { readOp, runOp } from '../../../shared/sheetOps.ts';
 import { storedCanvasOp } from '../../../shared/canvasOps.ts';
+import { seenText } from '../../../shared/markdownQuote.ts';
 import { REACTIONS } from '../../../shared/types.ts';
 import { seatHears } from '../agents/presence.ts';
 import type { Conversation, Id, Message, Proposal, Resource, User } from '../../../shared/types.ts';
@@ -107,7 +108,7 @@ function CanvasChanges({ proposal }: { proposal: Proposal }) {
 
 /** An agent's suggestion, waiting on a person. */
 export function ApprovalCard({ approvalId }: { approvalId: Id }) {
-  const { s, run, resource, open, user, jump } = useWorkspace();
+  const { s, ui, run, resource, open, user, jump } = useWorkspace();
   const a = s.approvals.find((x) => x.id === approvalId);
   const [editing, setEditing] = useState<string | null>(null);
   if (!a) return null;
@@ -136,9 +137,11 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
           'Shown on the sheet',
         );
       else open({ type: 'page', id: page.id }, true);
-    } else if (a.proposal.kind === 'edit-doc')
-      jump({ resourceId: page.id, quote: a.proposal.title });
-    else open({ type: 'page', id: page.id }, true);
+    } else if (a.proposal.kind === 'edit-doc') {
+      // The editor finds words as a person sees them, so the Markdown's first line is lit by its words.
+      const line = a.proposal.title.split('\n').find((l) => seenText(l)) ?? '';
+      jump({ resourceId: page.id, quote: seenText(line) });
+    } else open({ type: 'page', id: page.id }, true);
   };
   const editable = ['edit-cells', 'edit-doc', 'create-doc', 'create-skill'].includes(
     a.proposal.kind,
@@ -162,10 +165,7 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
       ) : a.proposal.kind === 'edit-canvas' ? (
         <CanvasChanges proposal={a.proposal} />
       ) : a.proposal.kind === 'edit-doc' ? (
-        <p className="diff">
-          <del>{a.proposal.title}</del>
-          <ins>{a.proposal.body}</ins>
-        </p>
+        <DocChange proposal={a.proposal} />
       ) : (
         a.proposal.body && (
           <p className="approval-body">{a.proposal.body.replace(/[#*_`]/g, '').slice(0, 220)}</p>
@@ -215,18 +215,52 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
               </button>
             </>
           )}
-          {a.status === 'approved' && resource(a.resultResourceId) && (
-            <>
-              {' · '}
-              <button
-                className="link"
-                onClick={() => open({ type: 'page', id: a.resultResourceId! }, true)}
-              >
-                Open {resource(a.resultResourceId)!.title}
-              </button>
-            </>
-          )}
+          {a.status === 'approved' &&
+            resource(a.resultResourceId) &&
+            // No link to the page you are already looking at.
+            !ui.panes.some((t) => t.type === 'page' && t.id === a.resultResourceId) && (
+              <>
+                {' · '}
+                <button
+                  className="link"
+                  onClick={() => open({ type: 'page', id: a.resultResourceId! }, true)}
+                >
+                  Open {resource(a.resultResourceId)!.title}
+                </button>
+              </>
+            )}
         </small>
+      )}
+    </div>
+  );
+}
+
+/** A proposed document change, written out as it will read: what goes and what replaces it. */
+function DocChange({ proposal }: { proposal: Proposal }) {
+  const [all, setAll] = useState(false);
+  if (!proposal.whole)
+    return (
+      <div className="diff">
+        <del>
+          <Md text={proposal.title} />
+        </del>
+        <ins>
+          <Md text={proposal.body} />
+        </ins>
+      </div>
+    );
+  // A whole page rewritten: the new page, shortened until asked for in full.
+  const long = proposal.body.length > 700;
+  return (
+    <div className="diff is-whole">
+      <small>The whole page, rewritten:</small>
+      <ins className={long && !all ? 'is-short' : undefined}>
+        <Md text={proposal.body} />
+      </ins>
+      {long && (
+        <button className="link" onClick={() => setAll(!all)}>
+          {all ? 'Show less' : 'Show the whole page'}
+        </button>
       )}
     </div>
   );

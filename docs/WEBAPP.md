@@ -1,11 +1,14 @@
 # Becoming a web app
 
-Where the build stands against what a hosted, multi-team version needs. Updated 2026-11-14.
+Where the build stands against what a hosted, multi-team version needs. Updated 2026-12-04.
 
 ## Ready now
 
-- **One deployable unit.** The root `Dockerfile` builds the client and runs the server that serves it; Railway builds it and checks `/healthz` (set in the service's settings, not a file: Railway stops reading `railway.json` on 2026-12-01). Settings come from the environment: `PORT`, `HOST`, `WORKSTATION_DB`, `SIGN_IN`, `ACCESS_CODE`, `GOOGLE_CLIENT_ID`, `WORKSPACE_CREATORS`, `WORKSPACES_PER_PERSON`, `OPENAI_API_KEY`, `OPENAI_DAILY_TOKEN_LIMIT`, `AGENT_SPACE_DAILY_TOKENS`, `AGENT_PERSON_DAILY_TOKENS`, `AGENT_REQUESTS_PER_MINUTE`, `PURGE_AFTER_DAYS`.
+- **One deployable unit.** The root `Dockerfile` builds the client and runs the server that serves it; Railway builds it and checks `/healthz` (set in the service's settings, not a file: Railway stops reading `railway.json` on 2026-12-01). Settings come from the environment; the full list is the table under "Set the variables" below.
 - **Health check** at `/healthz`.
+- **Hosted database.** The live copy runs on Railway Postgres with pgvector since 2026-12-01 ("Moving the data to Postgres" below). Without `DATABASE_URL` the server keeps a SQLite file; CI runs every test on both.
+- **Backups.** The app copies its database every night, on SQLite and Postgres, and a `BACKUP_OWNERS` person can take one or download the newest from Settings (`docs/BACKUPS.md`). Restoring a copy is SQLite-only; Postgres restores go through `npm run db:copy`.
+- **Data lifecycle.** A person can download their data or delete it, and deleted workspaces and pages are purged for good after `PURGE_AFTER_DAYS` (default 30).
 - **Sign-in by invitation** (`SIGN_IN=invite`, set in the container). New people join only through a space's invite link (good for 14 days, replaceable) or, for the first people in, the setup code in `ACCESS_CODE`. Someone signs in on another device with a one-time link they make in Settings (15 minutes). Session and sign-in tokens are stored only as hashes. People outside your spaces are not visible and cannot be messaged. The doors in are rate limited.
 - **Google sign-in** (set `GOOGLE_CLIENT_ID`). Anyone with a verified Google account can sign up; the same Google account always comes back as the same person. Someone in no workspace yet chooses to start one they own or join one with an invite link; both stay in the space switcher, and a person can be in any number of workspaces. `WORKSPACE_CREATORS` (emails and/or `@domain`s, comma-separated) limits who may start workspaces; unset, anyone signed in may. `WORKSPACES_PER_PERSON` is the shared-workspace cap: the most workspaces one person may own at once (unset, no cap); at the cap they can still join others, and deleting or handing over one of theirs frees a place. What anyone can see is still only their private space and the workspaces they start or are invited to. With Google on, joining by name alone is turned off and no setup code is needed. Device sign-in links still work.
 - **Safe defaults for a public address:** a content security policy, no framing, session cookies that are `HttpOnly`, `SameSite=Lax` and `Secure` behind HTTPS, a request header check on every write, fingerprinted files cached for a year and the page itself never cached.
@@ -15,25 +18,22 @@ Where the build stands against what a hosted, multi-team version needs. Updated 
 - **Meaning-based search.** With an OpenAI key, page passages are turned into vectors with `text-embedding-3-small` (search only; every answer is still written by gpt-6-luna), stored in the database and redone only when a page changes. Each question is matched by keyword and by meaning, and the two rankings are merged. A page is embedded in the background the first time an agent could search it, so a brand-new page is found by keyword only until then. Embedding tokens are not counted against allowances (they cost about a fiftieth of an answer).
 - **Spend safety nets.** One agent call is about 3-4k tokens. Daily limits default to 10M for the server, 3M per space and 1M per person (about 300 questions), and one person can ask agents at most 20 times a minute. They stop a runaway loop or a surprise bill; they are not meant to ration use. Background upkeep counts against its space. Over an allowance, or asking too fast, the agent says so and answers nothing. When OpenAI itself is busy (its per-minute limit for the key, or an error on its side), a call waits as long as OpenAI asks and tries again, for up to 45 seconds, then the agent says OpenAI is busy.
 - **Live window sharing** goes browser to browser; the server only relays set-up messages.
+- **Files out of the database.** A picture brought in or put on a canvas is stored as a file and the page keeps only a pointer (`/api/files/<id>.<ext>`, with a row in the `files` table). The app serves it only to someone who can read that page, the same check as the page itself. With the `S3_*` variables set the files go to an S3-compatible bucket (see "Turning on object storage"); unset, they go in a `files/` folder beside the SQLite file (`WORKSTATION_DB`, also on Postgres; on Railway that is the volume at `/data/files`), or in `FILES_DIR`. Pictures saved before this keep showing as they were; `npm run files:move` moves them out once. A page purged for good takes its files with it; a person's data download carries the pictures themselves.
+- **Upload size limit.** One upload holds at most 10 MB (`UPLOAD_LIMIT_MB`); larger is refused with a plain message (HTTP 413). Pictures are also scaled down in the browser before they are sent.
 
 ## Must be done before real teams use it
 
-1. **Email sign-in.** Invite and device links work without email. Signing in by email (for a lost device) needs an email service such as Resend; not built.
-2. **A hosted database.** The code is ready: with `DATABASE_URL` set to a Postgres URL the server keeps everything there (search vectors in pgvector), and CI runs every test on Postgres as well as SQLite. The live copy still runs on the SQLite file on the Railway volume at `/data` until the switch below is done; creating the Postgres database waits for Dylan's yes, since it costs money.
-3. **Files out of the database.** Pictures are stored inline as text. Move them to object storage and keep a pointer.
-4. **Two people on one slide.** Sheets save per cell and documents merge edits as people type (Yjs, 2026-11-26). Slides are still last-save-wins.
-5. **Live updates at scale.** Each change tells every browser to refetch everything it can see. Send changes, not snapshots, and move to WebSockets.
-6. **Relay for window sharing.** Across office networks, direct browser-to-browser connections often fail; a TURN relay is needed.
-7. **Retrieval at scale.** Keyword ranking is still rebuilt in memory and vectors are compared by brute force, which is fine for thousands of passages; a large corpus wants a vector index (pgvector with Postgres). PDF import is not built.
-8. **Limits and abuse.** Upload size policy. (Agent spend limits per space and per person, and a per-person rate, are done.)
+Done from this list: the hosted database (Postgres, 2026-12-01), backups and purging deleted data, two people on one slide (slides merge edits as people type, #189; sheets save per cell), and files out of the database with an upload size limit (#187; the live copy keeps files on its volume until a bucket is made, which waits for Dylan's yes). The rest, in suggested order; a number in brackets is an open pull request, not yet on `main`.
 
-## Suggested order
-
-Accounts and invitations, then Postgres and object storage, then merging slide edits, then change-based live updates. The rest follows demand.
+1. **Email sign-in.** Invite and device links work without email. Signing in by email (for a lost device) needs an email service such as Resend; not built. (#186)
+2. **Live updates at scale.** Done: every change goes out as the records it touched, scoped to who may see them (STATE 2026-12-04). A full snapshot is fetched on load, after a server restart or a long gap, and by the people concerned when who may see what changes. WebSockets are optional.
+3. **Error reporting.** Nothing reports server or browser errors today.
+4. **Relay for window sharing.** Across office networks, direct browser-to-browser connections often fail; a TURN relay is needed.
+5. **Retrieval at scale.** Vectors use pgvector with an HNSW index on Postgres; keyword ranking is still rebuilt in memory. PDF import is not built.
 
 ## Deploying to Railway
 
-Built from the root `Dockerfile`, which runs by invitation and keeps its database at `/data/workstation.db`. Railway sets `PORT` and handles HTTPS; the server marks its cookie `Secure` when it sees HTTPS.
+Built from the root `Dockerfile`, which runs by invitation and keeps its database at `/data/workstation.db` unless `DATABASE_URL` is set (the live copy uses Railway Postgres; the volume holds its nightly backups). Railway sets `PORT` and handles HTTPS; the server marks its cookie `Secure` when it sees HTTPS.
 
 Three accounts are needed. Do them in this order, because Google needs the address Railway gives you.
 
@@ -50,7 +50,7 @@ Three accounts are needed. Do them in this order, because Google needs the addre
 2. **APIs & Services → OAuth consent screen**: user type **External**, app name "Sandbox Workstation", your email as support and developer contact. Save. While it is in Testing, add your testers' Google emails under **Test users**, or choose **Publish app** so anyone with an invite can sign in (basic sign-in needs no Google review).
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID**, type **Web application**.
 4. Under **Authorized JavaScript origins** add the Railway address from step 1.3 (no trailing slash). No redirect URI is needed.
-5. Create, then copy the **Client ID** (it ends in `.apps.googleusercontent.com`). The client secret is not used.
+5. Create, then copy the **Client ID** (it ends in `.apps.googleusercontent.com`). The client secret is not needed for sign-in (only for linking Sheets, below).
 
 ### 3. Railway: set the variables
 
@@ -67,10 +67,16 @@ In the service, **Variables**, add:
 | `WORKSPACE_CREATORS` | optional; emails and/or `@domain`s allowed to start workspaces. Unset, anyone signed in may |
 | `WORKSPACES_PER_PERSON` | optional; the shared-workspace cap, the most workspaces one person may own at once (a whole number). Unset, there is no cap |
 | `OPENAI_API_KEY` | your OpenAI key. Without it, agents say they are not connected and answer nothing |
+| `NOUS_API_KEY` | optional; the fallback when OpenAI cannot answer (Claude Sonnet 5.5 through Nous Research, labelled on each reply). Never a choice or a setting |
 | `OPENAI_DAILY_TOKEN_LIMIT` | optional; default 10000000 per day for the whole server |
 | `AGENT_SPACE_DAILY_TOKENS`, `AGENT_PERSON_DAILY_TOKENS`, `AGENT_REQUESTS_PER_MINUTE` | optional; defaults 3000000, 1000000 and 20 |
 | `DATABASE_URL` | optional; a `postgres://` URL puts the data in Postgres (see "Moving the data to Postgres"). Unset, it is the SQLite file at `WORKSTATION_DB` |
+| `DATABASE_POOL_SIZE` | optional; Postgres connections the server holds open. Default 10 |
+| `PURGE_AFTER_DAYS` | optional; days a deleted workspace or page is kept before it is removed for good. Default 30 |
+| `ACCESS_CODE` | optional with Google sign-in; the setup code that lets the first people in without an invite |
 | `BACKUP_KEEP`, `BACKUP_HOUR`, `BACKUP_DIR`, `BACKUPS` | optional; nightly copies of the database (see `docs/BACKUPS.md`). Defaults: keep 7, at 3:00 UTC, in `backups/` beside the database (on Postgres, beside `WORKSTATION_DB`, or in `BACKUP_DIR`; with neither, none are taken). `BACKUPS=off` turns them off |
+| `S3_BUCKET`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | optional; all four together put uploaded files in an S3-compatible bucket (see "Turning on object storage"). `S3_REGION` defaults to `auto`; `S3_PATH_STYLE=1` for a store that wants `<endpoint>/<bucket>` addresses (MinIO). Unset, files go in `files/` beside the database, or `FILES_DIR` |
+| `UPLOAD_LIMIT_MB` | optional; the most one upload may hold, default 10 |
 | `BACKUP_OWNERS` | optional; emails of the people who run this copy. Signed in with one of them, `https://<your address>/api/backup` downloads the newest backup. Unset, nobody can |
 
 Railway redeploys when variables change.
@@ -85,7 +91,7 @@ Railway redeploys when variables change.
 
 Chrome runs in a second Railway service, not in the app. In the same Railway project:
 
-1. **New → Empty service**, named `browser`, connected to this repository. In its **Settings**, set **Root Directory** to `/browser-service` (it builds that folder's `Dockerfile` on its own). Give it at least 2 GB of memory.
+1. **New → Empty service**, named `browser`, connected to this repository. In its **Settings**, set **Root Directory** to `/browser-service` (it builds that folder's `Dockerfile` on its own). Give it at least 2 GB of memory (the live one has Railway's default of about 7.6 GB). Set **Watch Paths** to `/browser-service/**`, so only changes in that folder redeploy it.
 2. In its **Variables**: `PORT=3000` and `BROWSER_TOKEN=${{ secret(48, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") }}` (Railway generates it). Don't give it a public domain; the app reaches it on Railway's private network.
 3. In the app service's **Variables**: `BROWSER_SERVICE_URL=ws://${{browser.RAILWAY_PRIVATE_DOMAIN}}:3000/${{browser.BROWSER_TOKEN}}`.
 
@@ -97,9 +103,26 @@ Done on the live copy on 2026-12-01 (Dylan's yes). These are the steps, in order
 
 On the live copy: Railway's plain **PostgreSQL** (Postgres 18) offers `vector` (0.8.7), so it was used and the extension installed. The SQLite file had no rows in any table (its last backup was the size of an empty schema), so nothing was copied. Railway's scheduled database backups need a Pro workspace and are off; instead the app copies the Postgres data to `/data/backups/` every night (`docs/BACKUPS.md`).
 
-1. **Create the database.** In the Railway project, add a Postgres with pgvector (Railway's **pgvector** template; its plain PostgreSQL may lack the extension). The server runs `create extension if not exists vector` itself on first start and stops with an error if it can't. The app backs it up nightly into `/data/backups/` on the volume (`docs/BACKUPS.md`); Railway's own scheduled backups (Pro workspaces) are a second copy off the volume.
+1. **Create the database.** In the Railway project, add Railway's plain **PostgreSQL** (Postgres 18 offers `vector`, as on the live copy). The server runs `create extension if not exists vector` itself on first start and stops with an error if it can't. The app backs it up nightly into `/data/backups/` on the volume (`docs/BACKUPS.md`); Railway's own scheduled backups (Pro workspaces) are a second copy off the volume.
 2. **Take a fresh copy of the live data.** Signed in as a `BACKUP_OWNERS` person, Settings → Backups → **Back up now**. Do this at a quiet moment: anything written after this copy and before step 4 is not carried over.
 3. **Copy it into Postgres.** In a shell on the app service (`railway ssh`), run `npm run db:copy -- /data/backups/<newest backup>.db "$POSTGRES_URL"`, with the database's private URL (`${{Postgres.DATABASE_URL}}`). It brings the schema up to date, refuses a database that already has rows, and copies everything in one transaction, printing rows per table.
 4. **Switch.** In the app service's **Variables**, add `DATABASE_URL=${{Postgres.DATABASE_URL}}`. Railway redeploys; the start-up log says `Data: Postgres at <host>/<database>`.
 5. **Check.** `https://<your address>/healthz` says `"ok":true`, `"storage":"postgres"` and `"backups":{"count":…}` once the first nightly copy is taken. Sign in and open a workspace, a page and a chat; run `verify.sh live`. Restores load a copy into an empty Postgres with `npm run db:copy` (`docs/BACKUPS.md`), not `npm run restore`.
 6. **Keep the volume until Dylan confirms.** Leave `sandbox-data` and `WORKSTATION_DB` as they are. Going back is removing `DATABASE_URL` (the SQLite file is untouched, though it misses anything written on Postgres meanwhile). Only after Dylan confirms the Postgres copy is right is the volume detached.
+
+### Turning on object storage
+
+Not done on the live copy: a Railway bucket costs money and waits for Dylan's yes. Until then the live copy keeps files on its volume at `/data/files`, which survives deploys. Nothing here deletes anything; going back is removing the four `S3_*` variables (files uploaded meanwhile then stay in the bucket, unseen).
+
+1. **Create the bucket.** In the Railway project, **New → Bucket** (Storage Buckets), in the same region as the app. Buckets are private; the app reads them with the bucket's keys and serves files itself, so nothing is made public.
+2. **Point the app at it.** In the app service's **Variables**, add references to the bucket's own variables (its **Variables** or **Credentials** tab lists them; the names below are what the app reads):
+   - `S3_BUCKET=${{<bucket>.BUCKET}}`
+   - `S3_ENDPOINT=${{<bucket>.ENDPOINT}}`
+   - `S3_ACCESS_KEY_ID=${{<bucket>.ACCESS_KEY_ID}}`
+   - `S3_SECRET_ACCESS_KEY=${{<bucket>.SECRET_ACCESS_KEY}}`
+   - `S3_REGION=${{<bucket>.REGION}}` (optional)
+   If the bucket's page says it uses path-style URLs, also add `S3_PATH_STYLE=1`. Railway redeploys. A half-set group (some `S3_*` but not all four) stops the server at start with a message naming what is missing.
+3. **Check.** `https://<your address>/healthz` says `"files":"s3"`. Open a page, drop in a picture, reload: it still shows.
+4. **Move the existing files.** In a shell on the app service (`railway ssh`), run `npm run files:move`. It moves pictures still kept inline in the database into the bucket and prints how many. It does not copy files already in `/data/files` (pictures uploaded between this change and the bucket); copy that folder into the bucket with any S3 tool, keeping the same paths (`<space id>/<file id>.<ext>`), before relying on the bucket alone.
+5. **Backups.** The nightly database backups do not include the bucket. Railway buckets keep their contents across deploys; turn on the bucket's own backup or versioning if one is offered.
+

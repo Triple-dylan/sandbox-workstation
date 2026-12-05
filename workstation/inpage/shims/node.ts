@@ -88,6 +88,11 @@ export const statSync = readFileSync;
 export const renameSync = readFileSync;
 export const rmSync = () => {};
 export const createReadStream = readFileSync;
+// The page keeps pictures inline (no file store), so these only satisfy server/files.ts's imports.
+export const mkdir = readFile;
+export const writeFile = readFile;
+export const rename = readFile;
+export const unlink = readFile;
 export const sep = '/';
 export const dirname = (p: string) => p.replace(/\/[^/]*$/, '');
 export const extname = (p: string) => (p.match(/\.[^./]+$/) ?? [''])[0];

@@ -87,6 +87,8 @@ export class Webhooks {
   private pending = new Set<Promise<void>>();
   private pageTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private stopped = false;
+  /** Retries waiting for their turn; stop() wakes them so they end at once. */
+  private sleeping = new Set<() => void>();
   private unsubscribe: () => unknown;
   private before: () => Promise<unknown>;
 
@@ -303,7 +305,7 @@ export class Webhooks {
   private async deliver(hook: Row, event: WebhookEvent) {
     const body = JSON.stringify(event);
     for (let attempt = 0; attempt <= this.retryMs.length; attempt++) {
-      if (attempt > 0) await new Promise((r) => setTimeout(r, this.retryMs[attempt - 1]));
+      if (attempt > 0) await this.sleep(this.retryMs[attempt - 1]);
       if (this.stopped) return;
       const started = Date.now();
       let status: number | null = null;
@@ -352,10 +354,24 @@ export class Webhooks {
     while (this.pending.size) await Promise.allSettled([...this.pending]);
   }
 
-  stop() {
+  /** Sends nothing new and waits for deliveries under way, so the database outlasts them. */
+  async stop() {
     this.stopped = true;
     for (const timer of this.pageTimers.values()) clearTimeout(timer);
     this.pageTimers.clear();
     this.unsubscribe();
+    for (const wake of this.sleeping) wake();
+    await this.idle();
+  }
+  private sleep(ms: number) {
+    return new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.sleeping.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      this.sleeping.add(wake);
+    });
   }
 }

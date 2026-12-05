@@ -1,3 +1,4 @@
+import { isFileBody } from '../shared/files.ts';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
@@ -273,7 +274,7 @@ export async function saveLink(
 /** A library page as plain text, for searching: what an agent would read of it. */
 export function libraryText(r: Resource): string {
   try {
-    if (r.kind === 'asset' && r.body.startsWith('data:')) return r.title;
+    if (r.kind === 'asset' && isFileBody(r.body)) return r.title;
     if (r.kind === 'sheet') return sheetText(JSON.parse(r.body).rows as string[][]);
     if (r.kind === 'deck')
       return (JSON.parse(r.body).slides as { title: string; body: string }[])

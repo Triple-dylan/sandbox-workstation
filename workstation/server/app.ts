@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { OAuth2Client } from 'google-auth-library';
 import { isPostgresUrl, openSql } from './sql/open.ts';
 import { deleteMyData } from './erase.ts';
+import { Live } from './live.ts';
+import { PART_KEYS } from '../shared/live.ts';
 import { exportMyData } from './export.ts';
 import {
   clearDeadLinks,
@@ -16,7 +18,10 @@ import {
   purgeDeletedWorkspaces,
 } from './purge.ts';
 import { databaseAnswers, storageFor } from './storage.ts';
-import { AccessError, InputError, Store, workspaceCapNote } from './store.ts';
+import { COMPRESS_MIN_BYTES, COMPRESSIBLE, compress, pickEncoding } from './compress.ts';
+import { AccessError, InputError, Store, TooLargeError, workspaceCapNote } from './store.ts';
+import { fileStoreFor, uploadLimit, type FileStore } from './files.ts';
+import { PICTURE_TYPES } from '../shared/files.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
 import { GitHub } from './github/index.ts';
@@ -48,7 +53,14 @@ import {
 import { handOverProject } from './handover.ts';
 import { CANVAS_KINDS, PAGE_KINDS } from '../shared/types.ts';
 import { readRange, readSheet } from '../shared/sheet.ts';
-import type { GoalStatus, Id, InitiativeStatus, Presence, User } from '../shared/types.ts';
+import type {
+  GoalStatus,
+  Id,
+  InitiativeStatus,
+  Presence,
+  Snapshot,
+  User,
+} from '../shared/types.ts';
 
 const COOKIE = 'sw_session';
 /** How often a person's stay in one space is noted again (see `/api/presence`). */
@@ -88,6 +100,8 @@ export type AppOptions = {
   mcpCheckEvery?: number;
   /** Checks a Google sign-in credential. Tests pass a stand-in; by default Google's keys are used. */
   verifyGoogle?: (credential: string, clientId: string) => Promise<GoogleAccount>;
+  /** Where uploaded files go. By default chosen from the environment (`server/files.ts`); null keeps them inline. */
+  files?: FileStore | null;
   /** Outside agents' webhooks. Tests allow a local receiver and retry sooner. */
   webhooks?: ConstructorParameters<typeof Webhooks>[1];
 };
@@ -118,7 +132,13 @@ export async function createApp(options: AppOptions) {
   const env = options.env ?? process.env;
   // Hosted copies run by invitation; a local copy lets anyone pick a name.
   const mode: 'open' | 'invite' = env.SIGN_IN === 'invite' ? 'invite' : 'open';
-  const store = await Store.open(await openSql(options.database), { closed: mode === 'invite' });
+  const store = await Store.open(await openSql(options.database), {
+    closed: mode === 'invite',
+    files: options.files === undefined ? fileStoreFor(env, options.database) : options.files,
+    uploadLimit: uploadLimit(env),
+  });
+  // A picture travels as base64 text in its request: a third larger than the file, plus the rest.
+  const uploadBodyLimit = Math.ceil((store.uploadLimit * 4) / 3) + 100_000;
   const runtime = options.runtime ?? selectRuntime(options.env ?? process.env, store);
   const embedder =
     options.embedder === undefined
@@ -220,20 +240,29 @@ export async function createApp(options: AppOptions) {
   const cookieFor = (req: IncomingMessage, token: string) =>
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const presence = new Map<Id, Presence>();
+  /** Counts presence changes, so a browser can tell a snapshot's presence from a newer event's. */
+  let presenceSeq = 0;
   const visits = new Map<Id, { spaceId: Id; at: number }>();
   const streams = new Map<ServerResponse, Id>();
-  let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
-  const broadcast = () => {
-    if (broadcastTimer) return;
-    broadcastTimer = setTimeout(() => {
-      broadcastTimer = null;
-      for (const res of streams.keys()) res.write(`data: ${store.version}\n\n`);
-    }, 40);
-  };
-  store.onChange(broadcast);
-  const heartbeat = setInterval(() => {
-    for (const res of streams.keys()) res.write(': keepalive\n\n');
-  }, 25_000);
+  // What changed goes to each browser as the records its person may see (`server/live.ts`).
+  const live = new Live(store, {
+    parts: async (userId) => {
+      const snap = (await snapshotFor(userId)) as unknown as Record<string, unknown>;
+      return Object.fromEntries(PART_KEYS.filter((k) => k in snap).map((k) => [k, snap[k]]));
+    },
+  });
+  const heartbeat = setInterval(() => live.ping(), 25_000);
+  // An outside agent turns from connected to idle with time alone: say so when it happens.
+  let quietCheckedAt = Date.now();
+  const quietCheck = setInterval(() => {
+    const from = quietCheckedAt;
+    quietCheckedAt = Date.now();
+    void seats
+      .wentQuiet(from, quietCheckedAt)
+      .then((quiet) => quiet && store.changed({ type: 'other', touched: { parts: true } }))
+      .catch((error) => console.error('Seat check failed:', error));
+  }, 60_000);
+  quietCheck.unref();
   // Deleted workspaces and pages are purged for good once their grace period is over, and dead
   // invite and sign-in links are cleared out: now, then every few hours.
   let purging: Promise<void> = Promise.resolve();
@@ -244,6 +273,9 @@ export async function createApp(options: AppOptions) {
       if (purged.length) console.log(`Purged ${purged.length} deleted workspace(s).`);
       const pages = await purgeDeletedPages(store.sql, { afterDays });
       if (pages.length) console.log(`Purged ${pages.length} deleted page(s).`);
+      // Then the stored files of pages that are gone for good.
+      const files = await store.sweepFiles();
+      if (files) console.log(`Removed ${files} stored file(s).`);
       await clearDeadLinks(store.sql);
     } catch (error) {
       console.error('purge failed', error);
@@ -271,12 +303,17 @@ export async function createApp(options: AppOptions) {
       }),
     )[COOKIE];
 
-  async function body(req: IncomingMessage) {
+  async function body(req: IncomingMessage, limit = 1_000_000) {
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 1_000_000) throw new InputError('Request too large.');
+      if (size > limit)
+        throw new TooLargeError(
+          limit > 1_000_000
+            ? `That file is larger than ${Math.round(store.uploadLimit / 1024 / 1024)} MB, the most one upload can hold.`
+            : 'Request too large.',
+        );
       chunks.push(chunk);
     }
     if (!chunks.length) return {};
@@ -292,12 +329,33 @@ export async function createApp(options: AppOptions) {
     data: unknown,
     headers: Record<string, string> = {},
   ) => {
-    res.writeHead(status, {
+    const json = JSON.stringify(data);
+    const base = {
       'content-type': 'application/json',
       'cache-control': 'no-store',
+      // How far the changes go that this answer follows from: the browser waits for them, not a
+      // fetch. Read now, before compressing, so it names the changes this answer follows.
+      'x-version': live.tag(),
       ...headers,
-    });
-    res.end(JSON.stringify(data));
+    };
+    // The in-page build hands in a stand-in response with no request, so it is never compressed.
+    const encoding =
+      json.length >= COMPRESS_MIN_BYTES ? pickEncoding(res.req?.headers['accept-encoding']) : null;
+    if (!encoding) {
+      res.writeHead(status, base);
+      return void res.end(json);
+    }
+    // Compressed off the main thread; the request stays open until it is sent.
+    return compress(Buffer.from(json), encoding).then(
+      (packed) => {
+        res.writeHead(status, { ...base, 'content-encoding': encoding, vary: 'accept-encoding' });
+        res.end(packed);
+      },
+      () => {
+        res.writeHead(status, base);
+        res.end(json);
+      },
+    );
   };
   const setPresence = (userId: Id, patch: Partial<Presence>) => {
     const current = presence.get(userId) ?? {
@@ -309,8 +367,65 @@ export async function createApp(options: AppOptions) {
       online: false,
     };
     presence.set(userId, { ...current, ...patch });
-    store.changed();
+    presenceSeq++;
+    void sendPresence(userId, presenceSeq).catch((error) =>
+      console.error('Presence not sent:', error),
+    );
   };
+  /**
+   * Where someone is goes only to the people who may know it, as its own event: moving between
+   * pages is not a change to anyone's data, so it must not make every browser fetch its snapshot
+   * again. The rule is the snapshot's: someone in a space you are not in is not shown at all, and
+   * a page or conversation you can't open is left out.
+   */
+  const presenceSeenBy = async (viewerId: Id, p: Presence): Promise<Presence | null> => {
+    if (p.spaceId && !(await store.isMember(viewerId, p.spaceId))) return null;
+    const page = p.resourceId ? await store.resource(p.resourceId) : null;
+    const chat = p.conversationId ? await store.conversation(p.conversationId) : null;
+    return {
+      ...p,
+      resourceId: page && (await store.canReadResource(viewerId, page)) ? page.id : null,
+      conversationId: chat && (await store.canReadConversation(viewerId, chat)) ? chat.id : null,
+    };
+  };
+  const sendPresence = async (userId: Id, seq: number) => {
+    const current = presence.get(userId);
+    if (!current) return;
+    const viewers = new Map<Id, ServerResponse[]>();
+    for (const [stream, viewerId] of streams)
+      if (viewerId !== userId) viewers.set(viewerId, [...(viewers.get(viewerId) ?? []), stream]);
+    for (const [viewerId, open] of viewers) {
+      const seen = await presenceSeenBy(viewerId, current);
+      const data = JSON.stringify({ seq, userId, presence: seen });
+      for (const stream of open) stream.write(`event: presence\ndata: ${data}\n\n`);
+    }
+  };
+
+  /** Everything this person may see, as the app loads it (and live updates send its small lists). */
+  async function snapshotFor(userId: Id): Promise<Snapshot> {
+    const block = await startWorkspaceBlock(userId);
+    const seq = presenceSeq;
+    const snap = await store.snapshot(userId, [...presence.values()], runtimeInfo);
+    return {
+      ...snap,
+      epoch: live.epoch,
+      presenceSeq: seq,
+      seatPresence: await seats.presence(
+        snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
+      ),
+      signIn: mode,
+      mayStartWorkspace: !block,
+      ...(block ? { startWorkspaceNote: block } : {}),
+      connectors: await connectors.info(userId),
+      github: await github.info(userId),
+      mcpServers: await mcpServers.info(userId),
+      githubLive: await github.live(
+        snap.resources
+          .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
+          .map((r) => r.id),
+      ),
+    };
+  }
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const method = req.method ?? 'GET';
@@ -425,6 +540,7 @@ export async function createApp(options: AppOptions) {
       });
     if (path === '/api/me/delete' && method === 'POST') {
       await deleteMyData(store, me.id, String((await body(req)).confirm ?? ''));
+      await store.sweepFiles();
       for (const [stream, userId] of streams) if (userId === me.id) stream.end();
       return send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; Max-Age=0; Path=/` });
     }
@@ -472,25 +588,9 @@ export async function createApp(options: AppOptions) {
       return send(res, 200, { name: fresh.name, takenAt: fresh.takenAt, bytes: fresh.bytes });
     }
     if (path === '/api/snapshot' && method === 'GET') {
-      const block = await startWorkspaceBlock(me.id);
-      const snap = await store.snapshot(me.id, [...presence.values()], runtimeInfo);
-      return send(res, 200, {
-        ...snap,
-        seatPresence: await seats.presence(
-          snap.users.filter((u) => u.role === 'outside' && !u.retired).map((u) => u.id),
-        ),
-        signIn: mode,
-        mayStartWorkspace: !block,
-        ...(block ? { startWorkspaceNote: block } : {}),
-        connectors: await connectors.info(me.id),
-        github: await github.info(me.id),
-        mcpServers: await mcpServers.info(me.id),
-        githubLive: await github.live(
-          snap.resources
-            .filter((r) => r.kind === 'doc' && r.source?.name === 'GitHub')
-            .map((r) => r.id),
-        ),
-      });
+      const snap = await snapshotFor(me.id);
+      live.saw(me.id, snap);
+      return send(res, 200, snap);
     }
     // Adding GitHub to a workspace: off to GitHub to install the app, and back.
     if (path === '/api/github/install' && method === 'GET') {
@@ -575,7 +675,11 @@ export async function createApp(options: AppOptions) {
         'cache-control': 'no-store',
         connection: 'keep-alive',
       });
-      res.write(`data: ${store.version}\n\n`);
+      // Where the browser is up to: its last event on a reconnect, its snapshot's version at first.
+      const since =
+        (req.headers['last-event-id'] as string | undefined) ??
+        new URL(req.url ?? '/', 'http://local').searchParams.get('since');
+      live.connect(res, me.id, since || null);
       streams.set(res, me.id);
       setPresence(me.id, { online: true });
       res.on('close', () => {
@@ -585,7 +689,26 @@ export async function createApp(options: AppOptions) {
       });
       return;
     }
-    const input = method === 'GET' ? {} : await body(req);
+    // A stored picture or file, for someone who can read the page it belongs to.
+    if (segments0(path) === 'files' && method === 'GET') {
+      const file = await store.readFile(me.id, path.split('/')[3] ?? '');
+      if (!file) return send(res, 404, { error: 'Not found.' });
+      const picture = file.type in PICTURE_TYPES;
+      res.writeHead(200, {
+        'content-type': picture ? file.type : 'application/octet-stream',
+        'content-length': String(file.bytes.byteLength),
+        // A file never changes under its name; only someone who could read it has it cached.
+        'cache-control': 'private, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        ...(picture ? {} : { 'content-disposition': 'attachment' }),
+      });
+      return res.end(file.bytes);
+    }
+    const input =
+      method === 'GET'
+        ? {}
+        : await body(req, segments0(path) === 'resources' ? uploadBodyLimit : undefined);
     const str = (key: string) => (typeof input[key] === 'string' ? (input[key] as string) : '');
     const segments = path.split('/').slice(2);
     const seatResult = await seatsApi(seats, me, method, segments, input);
@@ -822,7 +945,11 @@ export async function createApp(options: AppOptions) {
       );
     if (segments[0] === 'collab' && segments[1]) {
       const page = await store.resource(segments[1]);
-      if (!page || page.kind !== 'doc' || !(await store.canReadResource(me.id, page)))
+      if (
+        !page ||
+        (page.kind !== 'doc' && page.kind !== 'deck') ||
+        !(await store.canReadResource(me.id, page))
+      )
         throw new AccessError('Not available.');
       if (method === 'GET') {
         const client = new URL(req.url ?? '/', 'http://local').searchParams.get('client') ?? '';
@@ -838,7 +965,7 @@ export async function createApp(options: AppOptions) {
       if (method === 'POST') {
         if (page.role === 'orientation') throw new AccessError('This page is kept by its agent.');
         return send(res, 200, {
-          ok: await collab.update(page.id, str('client'), str('update'), str('epoch')),
+          ok: await collab.update(page.id, str('client'), str('update'), str('epoch'), me.id),
         });
       }
     }
@@ -1232,7 +1359,24 @@ export async function createApp(options: AppOptions) {
     return send(res, 404, { error: 'Not found.' });
   }
 
-  async function serveStatic(res: ServerResponse, path: string) {
+  /**
+   * A built file as the client takes it: the .br or .gz copy written at build time
+   * (scripts/precompress.mjs), compressed here when that copy is missing, or as it is.
+   */
+  async function encoded(file: string, req: IncomingMessage) {
+    const encoding = COMPRESSIBLE.has(extname(file))
+      ? pickEncoding(req.headers['accept-encoding'])
+      : null;
+    if (encoding) {
+      const copy = await readFile(`${file}.${encoding === 'br' ? 'br' : 'gz'}`).catch(() => null);
+      if (copy) return { content: copy, encoding };
+    }
+    const content = await readFile(file);
+    if (!encoding || content.length < COMPRESS_MIN_BYTES) return { content, encoding: null };
+    return { content: await compress(content, encoding), encoding };
+  }
+
+  async function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
     if (!staticDir) return send(res, 404, { error: 'Not found.' });
     const root = normalize(staticDir.endsWith(sep) ? staticDir : staticDir + sep);
     let file = normalize(join(root, decodeURIComponent(path)));
@@ -1243,10 +1387,12 @@ export async function createApp(options: AppOptions) {
       file = join(root, 'index.html');
     }
     try {
-      const content = await readFile(file);
       const page = file.endsWith('index.html');
+      const { content, encoding } = await encoded(file, req);
       res.writeHead(200, {
         'content-type': types[extname(file)] ?? 'application/octet-stream',
+        ...(COMPRESSIBLE.has(extname(file)) ? { vary: 'accept-encoding' } : {}),
+        ...(encoding ? { 'content-encoding': encoding } : {}),
         'x-content-type-options': 'nosniff',
         // Built files carry a fingerprint in their name and never change; the page itself is always fresh.
         'cache-control': page ? 'no-cache' : 'public, max-age=31536000, immutable',
@@ -1269,7 +1415,15 @@ export async function createApp(options: AppOptions) {
     }
   }
 
-  const server = createServer(async (req, res) => {
+  // Requests still being answered, so close() can wait for them before the database goes: a
+  // long poll whose client went away is still reading when the server stops listening.
+  const answering = new Set<Promise<void>>();
+  const server = createServer((req, res) => {
+    const work = respond(req, res).catch((error) => console.error(error));
+    answering.add(work);
+    void work.finally(() => answering.delete(work));
+  });
+  const respond = async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://local').pathname;
     try {
       if (path === '/healthz') {
@@ -1278,6 +1432,7 @@ export async function createApp(options: AppOptions) {
           ok,
           version: store.version,
           ...storageFor(options.database),
+          files: store.files?.kind ?? 'inline',
           ...(noBackupFolder ? { backups: POSTGRES_BACKUPS } : backupHealth(backups)),
         };
         return send(
@@ -1303,20 +1458,23 @@ export async function createApp(options: AppOptions) {
         if (await oauth.handle(req, res, path, origin(req), await store.userForToken(cookie(req))))
           return;
       if (path.startsWith('/api/')) await api(req, res, path);
-      else await serveStatic(res, path);
+      else await serveStatic(req, res, path);
     } catch (error) {
       const status =
         error instanceof AccessError || error instanceof InputError ? error.status : 500;
       if (status === 500) console.error(error);
       if (!res.headersSent)
-        send(res, status, { error: status === 500 ? 'Server error.' : (error as Error).message });
+        await send(res, status, {
+          error: status === 500 ? 'Server error.' : (error as Error).message,
+        });
     }
-  });
+  };
 
   let closed = false;
   return {
     server,
     store,
+    live,
     engine,
     connectors,
     github,
@@ -1334,9 +1492,11 @@ export async function createApp(options: AppOptions) {
       if (closed) return;
       closed = true;
       clearInterval(heartbeat);
+      clearInterval(quietCheck);
+      live.close();
       clearInterval(purgeTimer);
-      engine.stop();
-      webhooks.stop();
+      await engine.stop();
+      await webhooks.stop();
       asks.stop();
       mcp.stop();
       connectors.close();
@@ -1346,6 +1506,7 @@ export async function createApp(options: AppOptions) {
       await browsers.stop();
       for (const res of streams.keys()) res.end();
       await new Promise((resolve) => server.close(resolve));
+      while (answering.size) await Promise.allSettled([...answering]);
       await purging;
       await store.sql.close();
     },
