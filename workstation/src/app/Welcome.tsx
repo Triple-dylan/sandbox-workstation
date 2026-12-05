@@ -140,6 +140,7 @@ export function SignIn({
   busy,
   error,
   onCredential,
+  email,
 }: {
   clientId: string;
   invited: { spaceName: string; invitedBy: string } | null;
@@ -148,6 +149,8 @@ export function SignIn({
   busy: boolean;
   error: string;
   onCredential: (credential: string) => void;
+  /** Offer a sign-in link by email (this server can send email). */
+  email?: boolean;
 }) {
   return (
     <Layout hero={<SignInHero />}>
@@ -172,6 +175,105 @@ export function SignIn({
             ? 'Your workspaces and pages are kept with your Google account. Sign in to pick up where you left off.'
             : "New here? Signing in makes your account, and everything you make is kept with it. Then start a workspace of your own, or join one you've been invited to."}
       </p>
+      {email && !invited && <EmailLink />}
+    </Layout>
+  );
+}
+
+/**
+ * For someone who lost the device they were signed in on: a one-time link sent to an address on
+ * their account. The answer reads the same whether or not the address has an account.
+ */
+export function EmailLink() {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!open)
+    return (
+      <button type="button" className="welcome-skip" onClick={() => setOpen(true)}>
+        Lost your device? Email me a sign-in link
+      </button>
+    );
+  if (sent)
+    return (
+      <p className="welcome-note" role="status">
+        If <b>{sent}</b> is on an account here, a sign-in link is on its way. It works once, for 15
+        minutes.{' '}
+        <button type="button" className="welcome-skip" onClick={() => setSent('')}>
+          Use another address
+        </button>
+      </p>
+    );
+  return (
+    <>
+      <form
+        className="welcome-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError('');
+          setBusy(true);
+          api('/auth/email', { body: { email } })
+            .then(
+              () => setSent(email.trim()),
+              (err) => setError((err as Error).message),
+            )
+            .finally(() => setBusy(false));
+        }}
+      >
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="Your email"
+          aria-label="Your email"
+          autoComplete="email"
+          autoFocus
+        />
+        <button className="primary" type="submit" disabled={!email.trim() || busy}>
+          Email me a link
+        </button>
+      </form>
+      {error && (
+        <p className="welcome-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Opening the link that confirms an address for signing in, from any browser. */
+export function ConfirmEmail({ token, onDone }: { token: string; onDone: () => void }) {
+  const [state, setState] = useState<{ email?: string; error?: string }>({});
+  useEffect(() => {
+    api<{ email: string }>('/auth/confirm-email', { body: { token } }).then(
+      (r) => setState({ email: r.email }),
+      (e) => setState({ error: (e as Error).message }),
+    );
+  }, [token]);
+  return (
+    <Layout hero={<SignInHero />}>
+      <h2>
+        {state.error ? 'That link did not work' : state.email ? 'Address confirmed' : 'Confirming…'}
+      </h2>
+      {state.error && (
+        <p className="welcome-error" role="alert">
+          {state.error}
+        </p>
+      )}
+      {state.email && (
+        <p className="welcome-note">
+          If you lose your device, ask for a sign-in link at <b>{state.email}</b> from the sign-in
+          page.
+        </p>
+      )}
+      {(state.email || state.error) && (
+        <button className="primary welcome-continue" onClick={onDone}>
+          Continue
+        </button>
+      )}
     </Layout>
   );
 }

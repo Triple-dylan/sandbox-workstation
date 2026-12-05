@@ -130,6 +130,7 @@ let app: Awaited<ReturnType<typeof createApp>>;
     staticDir: null,
     runtime: claudeRuntime,
     env: {},
+    mailer: null,
     files: null,
   });
   await import('../src/main.tsx');

@@ -256,6 +256,10 @@ One bar with three jobs. **Who you ask:** your own agent by default, or any of t
 
 - New agent → Runs elsewhere → Claude Code, Codex, Grok Build or Hermes makes the agent with no token. Its page shows that tool's one setup line (the address only), what to do on Sandbox's sign-in page, and "Waiting for it to sign in", which turns to "Connected" on its own when it does, along with the Connection panel, the token named for it, and a dot beside it in the sidebar (the sidebar shows a dot, with the words on hover, instead of cut-off text). A Grok bot or "Other" still gets a token, with its own line first and the rest folded away. The sign-in page starts on the agent waiting for it. Fixed: Allow on the sign-in page never worked in a real browser (`no-referrer` made the browser send `Origin: null`, and `form-action 'self'` blocked the redirect back to the client). Seen running with a scripted MCP client signing in through the Browser pane; not yet tried from Claude Code, Codex, Grok Build or Hermes themselves.
 
+## Added 2026-12-03
+
+- **Email sign-in for a lost device.** The sign-in page offers "Lost your device? Email me a sign-in link": a one-time link, good for 15 minutes, to an address on an account (the Google one, or one confirmed in Settings, Email for signing in, which people who joined by invite can add). The answer never says whether the address has an account. Limited to five emails an hour per address and twenty per network address. Sent through Resend (`RESEND_API_KEY`, `EMAIL_FROM`, `PUBLIC_URL`); without them a development server prints the email to its log and production hides the option. Not switched on on the live copy: that waits on Dylan's Resend account (steps in `docs/WEBAPP.md`). Tested on SQLite and Postgres (`tests/email-sign-in.test.ts`); seen running on a local server (ask for a link, open the logged link, signed in). Never sent through Resend for real.
+
 ## Known gaps
 
 - The preview is one person at a time; live multi-person use needs the local server. The example teammates are not live.

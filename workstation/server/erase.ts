@@ -142,6 +142,7 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
       ['delete from sessions where user_id = ?', userId],
       ['delete from identities where user_id = ?', userId],
       ['delete from signin_links where user_id = ?', userId],
+      ['delete from email_confirmations where user_id = ?', userId],
       ['delete from connections where user_id = ?', userId],
       // What stays shows as a deleted person, who can never be signed in as or messaged.
       [

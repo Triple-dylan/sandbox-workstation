@@ -29,7 +29,7 @@ import {
   type Workspace,
 } from './workspace.tsx';
 import type { Snapshot } from '../../shared/types.ts';
-import { StartOrJoin } from './Welcome.tsx';
+import { ConfirmEmail, StartOrJoin } from './Welcome.tsx';
 import { noteSignedInHere, takeSignedBackIn } from './returning.ts';
 import { landingSpace } from './landing.ts';
 
@@ -75,6 +75,19 @@ function skippedStart(userId: string) {
 export function App() {
   const { session, refresh } = useSession();
   const [skipped, setSkipped] = useState(false);
+  const [confirming, setConfirming] = useState(() => linkToken('confirm-email'));
+  // A link that confirms an email address works in any browser, signed in or not.
+  if (confirming)
+    return (
+      <ConfirmEmail
+        token={confirming}
+        onDone={() => {
+          clearLink();
+          setConfirming('');
+          void refresh();
+        }}
+      />
+    );
   if (session.status === 'loading') return <div className="boot" aria-busy="true" />;
   if (session.status === 'offline')
     return (
