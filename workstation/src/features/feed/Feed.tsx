@@ -19,6 +19,7 @@ import { GitHubCards } from '../connectors/GitHubCards.tsx';
 import { cellEdits, colName, evaluate } from '../../../shared/formula.ts';
 import { readSheet } from '../../../shared/sheet.ts';
 import { readOp, runOp } from '../../../shared/sheetOps.ts';
+import { storedCanvasOp } from '../../../shared/canvasOps.ts';
 import { REACTIONS } from '../../../shared/types.ts';
 import { seatHears } from '../agents/presence.ts';
 import type { Conversation, Id, Message, Proposal, Resource, User } from '../../../shared/types.ts';
@@ -72,9 +73,41 @@ function SheetOpSays({
   );
 }
 
+/** What a canvas change would put on the canvas, piece by piece. */
+function CanvasChanges({ proposal }: { proposal: Proposal }) {
+  const { resource } = useWorkspace();
+  const op = storedCanvasOp(proposal.body);
+  if (!op) return null;
+  const added = (end: string) =>
+    end.startsWith('+') ? op.add[Number(end.slice(1)) - 1]?.text : resource(end)?.body;
+  const lines = [
+    ...op.change.map((c) => {
+      const was = resource(c.piece)?.body ?? '';
+      return c.text
+        ? `“${was.slice(0, 40)}” → “${c.text.slice(0, 60)}”`
+        : `Recolour “${was.slice(0, 40)}”`;
+    }),
+    ...op.add.map(
+      (p) =>
+        `${p.kind === 'note' ? 'Text' : p.kind[0].toUpperCase() + p.kind.slice(1)}: ${p.text.slice(0, 80)}`,
+    ),
+    ...op.connect.map(
+      (c) => `Arrow: ${added(c.from)?.slice(0, 30) ?? '?'} → ${added(c.to)?.slice(0, 30) ?? '?'}`,
+    ),
+  ];
+  return (
+    <ul className="approval-body canvas-changes">
+      {lines.slice(0, 8).map((line, i) => (
+        <li key={i}>{line}</li>
+      ))}
+      {lines.length > 8 && <li>and {lines.length - 8} more</li>}
+    </ul>
+  );
+}
+
 /** An agent's suggestion, waiting on a person. */
 export function ApprovalCard({ approvalId }: { approvalId: Id }) {
-  const { s, run, resource, open, user, jump } = useWorkspace();
+  const { s, ui, run, resource, open, user, jump } = useWorkspace();
   const a = s.approvals.find((x) => x.id === approvalId);
   const [editing, setEditing] = useState<string | null>(null);
   if (!a) return null;
@@ -126,6 +159,8 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
         <CellChanges proposal={a.proposal} page={page} done={a.status !== 'pending'} />
       ) : a.proposal.kind === 'sheet-ops' ? (
         <SheetOpSays proposal={a.proposal} page={page} done={a.status !== 'pending'} />
+      ) : a.proposal.kind === 'edit-canvas' ? (
+        <CanvasChanges proposal={a.proposal} />
       ) : a.proposal.kind === 'edit-doc' ? (
         <p className="diff">
           <del>{a.proposal.title}</del>
@@ -154,7 +189,8 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
               {page &&
                 (a.proposal.kind === 'edit-cells' ||
                   a.proposal.kind === 'edit-doc' ||
-                  a.proposal.kind === 'sheet-ops') && <button onClick={showMe}>Show me</button>}
+                  a.proposal.kind === 'sheet-ops' ||
+                  a.proposal.kind === 'edit-canvas') && <button onClick={showMe}>Show me</button>}
               <button onClick={() => decide('declined')}>{words.no}</button>
             </>
           )}
@@ -179,17 +215,20 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
               </button>
             </>
           )}
-          {a.status === 'approved' && resource(a.resultResourceId) && (
-            <>
-              {' · '}
-              <button
-                className="link"
-                onClick={() => open({ type: 'page', id: a.resultResourceId! }, true)}
-              >
-                Open {resource(a.resultResourceId)!.title}
-              </button>
-            </>
-          )}
+          {a.status === 'approved' &&
+            resource(a.resultResourceId) &&
+            // No link to the page you are already looking at.
+            !ui.panes.some((t) => t.type === 'page' && t.id === a.resultResourceId) && (
+              <>
+                {' · '}
+                <button
+                  className="link"
+                  onClick={() => open({ type: 'page', id: a.resultResourceId! }, true)}
+                >
+                  Open {resource(a.resultResourceId)!.title}
+                </button>
+              </>
+            )}
         </small>
       )}
     </div>

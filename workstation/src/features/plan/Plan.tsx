@@ -4,16 +4,36 @@ import { useState } from 'react';
 import { ArrowDown, ArrowUp, MessageSquareText, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../data/client.ts';
 import { useWorkspace } from '../../app/workspace.tsx';
-import type { Goal, Id } from '../../../shared/types.ts';
+import type { Goal, GoalStatus, Id } from '../../../shared/types.ts';
+
+export const STATUS_NAMES: Record<GoalStatus, string> = {
+  todo: 'To do',
+  doing: 'Doing',
+  done: 'Done',
+};
 
 /**
- * The space's steps in order. The board's plan and the Goals card are two views of these same
- * records, so a change in one shows in the other.
+ * The space's steps in order, or with `resourceId` the goals of one page. The board's plan and the
+ * Goals card are two views of the same records, so a change in one shows in the other.
  */
-export function PlanList({ spaceId, compact = false }: { spaceId: Id; compact?: boolean }) {
+export function PlanList({
+  spaceId,
+  resourceId = null,
+  compact = false,
+  autoFocus = false,
+}: {
+  spaceId: Id;
+  resourceId?: Id | null;
+  compact?: boolean;
+  autoFocus?: boolean;
+}) {
   const { s, run, user, open } = useWorkspace();
   const [draft, setDraft] = useState('');
-  const goals = s.goals.filter((g) => g.spaceId === spaceId);
+  const goals = s.goals.filter(
+    (g) => g.spaceId === spaceId && (g.resourceId ?? null) === resourceId,
+  );
+  const initiatives = s.initiatives.filter((i) => i.spaceId === spaceId);
+  const noun = resourceId ? 'goal' : 'step';
   const members = s.members.filter((m) => m.spaceId === spaceId).map((m) => user(m.userId)!);
   const people = members.filter((u) => u?.kind === 'human');
   const agents = members.filter((u) => u?.kind === 'agent' && !u.retired);
@@ -25,13 +45,15 @@ export function PlanList({ spaceId, compact = false }: { spaceId: Id; compact?: 
     const title = draft.trim();
     if (!title) return;
     setDraft('');
-    await run(() => api('/goals', { body: { spaceId, title } }));
+    await run(() => api('/goals', { body: { spaceId, title, resourceId } }));
   };
   const shown = compact ? goals.filter((g) => !g.done).slice(0, 4) : goals;
   return (
     <div className={`plan ${compact ? 'compact' : ''}`}>
       {goals.length === 0 && (
-        <p className="card-empty">No steps yet.{compact ? '' : ' Add the first one below.'}</p>
+        <p className="card-empty">
+          No {noun}s yet.{compact ? '' : ' Add the first one below.'}
+        </p>
       )}
       <ol>
         {shown.map((g, index) => {
@@ -52,7 +74,7 @@ export function PlanList({ spaceId, compact = false }: { spaceId: Id; compact?: 
                   className="plan-title"
                   defaultValue={g.title}
                   key={g.title}
-                  aria-label="Step"
+                  aria-label={resourceId ? 'Goal' : 'Step'}
                   onBlur={(e) =>
                     e.target.value.trim() !== g.title && patch(g, { title: e.target.value })
                   }
@@ -69,6 +91,27 @@ export function PlanList({ spaceId, compact = false }: { spaceId: Id; compact?: 
                     >
                       <MessageSquareText size={12} />
                     </button>
+                  )}
+                  {resourceId && (
+                    <Choice
+                      label="Where it stands"
+                      value={g.status}
+                      options={(Object.keys(STATUS_NAMES) as GoalStatus[]).map(
+                        (k) => [k, STATUS_NAMES[k]] as const,
+                      )}
+                      onChange={(v) => patch(g, { status: v })}
+                    />
+                  )}
+                  {(initiatives.length > 0 || g.initiativeId) && (
+                    <Choice
+                      label="Initiative it serves"
+                      value={g.initiativeId ?? ''}
+                      options={[
+                        ['', 'Initiative'],
+                        ...initiatives.map((i) => [i.id, i.title] as const),
+                      ]}
+                      onChange={(v) => patch(g, { initiativeId: v || null })}
+                    />
                   )}
                   <Choice
                     label="Owner"
@@ -131,8 +174,9 @@ export function PlanList({ spaceId, compact = false }: { spaceId: Id; compact?: 
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Add a next step"
-            aria-label="Add a next step"
+            placeholder={resourceId ? 'Add a goal for this page' : 'Add a next step'}
+            aria-label={resourceId ? 'Add a goal for this page' : 'Add a next step'}
+            autoFocus={autoFocus}
           />
         </form>
       )}

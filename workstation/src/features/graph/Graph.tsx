@@ -5,7 +5,7 @@ import { KindIcon, ago, excerpt, kindName } from '../../app/util.tsx';
 import type { GraphFilter } from '../../app/saved.ts';
 import { useWorkspace } from '../../app/workspace.tsx';
 import { Avatar, Character } from '../agents/Character.tsx';
-import { agentLabel } from '../../app/scope.ts';
+import { agentLabel, jobsOutsideRail, workOutsideRail } from '../../app/scope.ts';
 import { talkTo } from '../../app/agentChat.ts';
 import { orbitLayout, orbitersOf, type OrbitLayout } from './orbiters.ts';
 import { graphOf, noFilter, overviewOf, relationsOf, type GraphNode } from './tree.ts';
@@ -316,9 +316,10 @@ export function Graph({
 
   const anchorFor = (resourceId: string | null) =>
     (resourceId && byId.get(resourceId)) || byId.get(rootId);
+  // Work you asked for in the rail is shown there, not also circling here.
   const orbiters = orbitersOf(
-    s.activity,
-    s.jobs,
+    workOutsideRail(s),
+    jobsOutsideRail(s),
     (id) => byId.has(id),
     rootId,
     everything ? null : space.id,

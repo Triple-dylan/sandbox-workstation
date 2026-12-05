@@ -110,3 +110,7 @@ export const createServer = (h: Handler) => {
     address: () => ({ port: 0 }),
   };
 };
+/** Reading other sites (saving a link) is for the hosted server only. */
+export const request = () => {
+  throw new Error('Reading other sites is not available in the single-page preview.');
+};

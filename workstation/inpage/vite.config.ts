@@ -22,6 +22,9 @@ export default defineConfig({
       'playwright-core': serverOnly,
       'node:net': serverOnly,
       'node:dns/promises': serverOnly,
+      // Saving links reads other sites, which only the hosted server does.
+      'node:https': serverOnly,
+      'node:dns': serverOnly,
       // Postgres: the page always runs on its own SQLite.
       pg: serverOnly,
     },

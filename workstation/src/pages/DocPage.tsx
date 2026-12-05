@@ -35,6 +35,7 @@ import TableRow from '@tiptap/extension-table-row';
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import { Markdown } from 'tiptap-markdown';
+import { MAX_QUOTE } from '../../shared/types.ts';
 import Collaboration from '@tiptap/extension-collaboration';
 import { ySyncPluginKey } from 'y-prosemirror';
 import { useCollab, type CollabDoc } from '../features/collab/useCollab.ts';
@@ -181,6 +182,12 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
   const { s, ui, setUi, run, user, ask, notify, open: openTarget } = useWorkspace();
   const { feed, ensure } = usePageFeed(page);
   const [addingField, setAddingField] = useState(false);
+  // A suggested edit waiting on someone is shown on the page it would change, folded to one line.
+  const [openWaiting, setOpenWaiting] = useState<string | null>(null);
+  const waiting = s.approvals.filter(
+    (a) =>
+      a.status === 'pending' && a.proposal.kind === 'edit-doc' && a.proposal.resourceId === page.id,
+  );
   const doneAdding = useMemo(() => () => setAddingField(false), []);
   // Kept by the space's agent, or following an issue or pull request on GitHub.
   const github = followsGitHub(page);
@@ -325,7 +332,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
       const box = sheet.current.getBoundingClientRect();
       const start = editor.view.coordsAtPos(from);
       setSelection({
-        quote: quote.slice(0, 280),
+        quote: quote.slice(0, MAX_QUOTE),
         top: start.top - box.top,
         left: Math.max(0, Math.min(start.left - box.left, box.width - 440)),
       });
@@ -769,7 +776,11 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
           </span>
         )}
         {github ? <GitHubStatus page={page} /> : null}
-        <span className="doc-meta">
+        {/* Who saved it is in the tooltip; the line itself stays short so the tools never spill. */}
+        <span
+          className="doc-meta"
+          title={by ? `Last changed by ${by.name}, ${ago(page.updatedAt)}` : undefined}
+        >
           {github
             ? 'Follows GitHub'
             : locked
@@ -777,7 +788,7 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
               : state === 'saving'
                 ? 'Saving…'
                 : 'Saved'}
-          {by ? ` · ${by.name}, ${ago(page.updatedAt)}` : ''}
+          {by ? ` · ${ago(page.updatedAt)}` : ''}
         </span>
         <button
           aria-expanded={!!revisions}
@@ -833,6 +844,19 @@ function DocEditor({ page, collab }: { page: Resource; collab: CollabDoc | null 
         {lit && <div className="spot-band" style={lit} aria-hidden />}
         {previewBand && <div className="spot-band preview" style={previewBand} aria-hidden />}
         <div className="doc-text">
+          {waiting.map((a) => (
+            <div key={a.id} className="doc-waiting">
+              <button
+                aria-expanded={openWaiting === a.id}
+                onClick={() => setOpenWaiting(openWaiting === a.id ? null : a.id)}
+              >
+                {user(a.agentId) && <Character agent={user(a.agentId)!} size={16} />}
+                {user(a.agentId)?.name ?? 'An agent'} suggested an edit to this page · waiting for a
+                yes
+              </button>
+              {openWaiting === a.id && <ApprovalCard approvalId={a.id} />}
+            </div>
+          ))}
           <DocFields page={page} locked={locked} adding={addingField} onAdded={doneAdding} />
           <EditorContent editor={editor} className="markdown reader-body" />
           {slash && offered.length > 0 && (

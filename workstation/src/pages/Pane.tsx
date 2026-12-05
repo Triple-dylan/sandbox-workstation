@@ -9,27 +9,35 @@ import {
   MessagesSquare,
   MoreHorizontal,
   SlidersHorizontal,
+  Target as GoalIcon,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
 import { api } from '../data/client.ts';
 import { Actor, Avatar, Character, agentState } from '../features/agents/Character.tsx';
-import { KindIcon, ago, chatTitle, kindName } from '../app/util.tsx';
+import { KindIcon, chatTitle, kindName } from '../app/util.tsx';
 import { useWorkspace, type Target } from '../app/workspace.tsx';
-import { agentLabel, atWork, usedIn } from '../app/scope.ts';
+import { agentLabel, atWork, jobsOutsideRail, usedIn } from '../app/scope.ts';
 import type { Resource, User } from '../../shared/types.ts';
 import { ChatPage } from './ChatPage.tsx';
 import { WhoPage } from './WhoPage.tsx';
 import { agentsIn } from '../features/feed/Feed.tsx';
+import { PageGoals, goalCount } from '../features/plan/PageGoals.tsx';
 
 // Each kind of page loads when one is first opened, so a first visit downloads only what a chat
 // needs: the editor, canvas, graph and sheet code stay out of the opening download.
 const DocPage = lazy(() => import('./DocPage.tsx').then((m) => ({ default: m.DocPage })));
 const SheetPage = lazy(() => import('./SheetPage.tsx').then((m) => ({ default: m.SheetPage })));
 const DeckPage = lazy(() => import('./DeckPage.tsx').then((m) => ({ default: m.DeckPage })));
+const ProjectPage = lazy(() =>
+  import('./ProjectPage.tsx').then((m) => ({ default: m.ProjectPage })),
+);
 const CanvasPage = lazy(() => import('./CanvasPage.tsx').then((m) => ({ default: m.CanvasPage })));
 const GraphPage = lazy(() => import('./GraphPage.tsx').then((m) => ({ default: m.GraphPage })));
+const LibraryPage = lazy(() =>
+  import('./LibraryPage.tsx').then((m) => ({ default: m.LibraryPage })),
+);
 const AssetPage = lazy(() => import('./AssetPage.tsx').then((m) => ({ default: m.AssetPage })));
 const BrowserPage = lazy(() =>
   import('./BrowserPage.tsx').then((m) => ({ default: m.BrowserPage })),
@@ -218,6 +226,8 @@ export function Pane({
 }) {
   const { s, setUi, space, resource, run, open, closePane, pick, user, columns } = useWorkspace();
   const [popover, setPopover] = useState<'share' | 'menu' | null>(null);
+  // A page's goals show along its top when it has any; the Goals button hides or shows them.
+  const [goalsShown, setGoalsShown] = useState<boolean | null>(null);
   const head = useRef<HTMLElement>(null);
   useClickAway(!!popover, () => setPopover(null), head);
   const page = target.type === 'page' ? resource(target.id) : undefined;
@@ -245,6 +255,8 @@ export function Pane({
     if (chatFor) open({ type: 'chat', id: chatFor.id }, true);
   };
   const locked = page?.role === 'orientation';
+  const goals = page ? goalCount(s.goals, page.id) : '';
+  const showGoals = !!page && page.kind !== 'project' && (goalsShown ?? !!goals);
   // A one-to-one chat with a workspace agent: the agent is who you are talking to.
   const chatAgent =
     chat?.kind === 'dm'
@@ -258,7 +270,9 @@ export function Pane({
         ? who.name
         : target.type === 'graph'
           ? 'Graph'
-          : '';
+          : target.type === 'library'
+            ? 'Library'
+            : '';
   const sub = page
     ? `${kindName[page.kind]} · ${
         space.kind === 'personal'
@@ -284,9 +298,11 @@ export function Pane({
             : 'Page feed'
       : target.type === 'graph'
         ? space.name
-        : who?.kind === 'agent'
-          ? `${who.role === 'personal' ? 'Your agent · private to you' : `Shared with ${space.name}`} · ${agentDoing[agentState(who.id, s.jobs)]}`
-          : 'Person';
+        : target.type === 'library'
+          ? `What ${space.kind === 'personal' ? 'your space' : space.name} keeps as context · agents search it`
+          : who?.kind === 'agent'
+            ? `${who.role === 'personal' ? 'Your agent · private to you' : `Shared with ${space.name}`} · ${agentDoing[agentState(who.id, s.jobs)]}`
+            : 'Person';
   // An agent is renamed where its name is shown, like a page: its owner, or anyone in its workspace.
   const renamable =
     who?.kind === 'agent' &&
@@ -383,14 +399,14 @@ export function Pane({
                   title={`${a.name} looks after this${s.watches.find((w) => w.agentId === a.id && w.resourceId === page.id)?.rule ? `: ${s.watches.find((w) => w.agentId === a.id && w.resourceId === page.id)!.rule}` : ''}. Ask it about this page.`}
                   onClick={() => setUi({ railOpen: true, railText: `@${a.name} ` })}
                 >
-                  <Character agent={a} size={18} state={agentState(a.id, s.jobs)} />
+                  <Character agent={a} size={18} state={agentState(a.id, jobsOutsideRail(s))} />
                   <small>Ask {a.name}</small>
                 </button>
               ))}
           {working.map((a) => (
             <span key={a.id} className="at-work" title={`${agentLabel(s, a.id)} is working here`}>
+              {/* A quiet presence: the tile alone, its name in the tooltip, so the title keeps its room. */}
               <Character agent={a} size={20} state="working" />
-              <small>{a.name} is working</small>
             </span>
           ))}
           {others.map((u) => (
@@ -436,11 +452,7 @@ export function Pane({
                     <Avatar key={u.id} user={u} size={16} />
                   ))}
               </span>
-              {said} said ·{' '}
-              {ago(
-                s.messages.filter((m) => m.conversationId === feed!.id && !m.anchor).at(-1)!
-                  .createdAt,
-              )}
+              {said}
             </button>
           )}
           {page && page.kind !== 'doc' && (
@@ -450,6 +462,16 @@ export function Pane({
               onClick={() => void talk()}
             >
               <MessagesSquare size={14} /> <span>{said || 'Talk'}</span>
+            </button>
+          )}
+          {page && page.kind !== 'project' && (
+            <button
+              aria-label="Goals for this page"
+              aria-pressed={showGoals}
+              title="What this page is for: its goals, who owns each, and the initiative it serves"
+              onClick={() => setGoalsShown(!showGoals)}
+            >
+              <GoalIcon size={14} /> <span>{goals || 'Goals'}</span>
             </button>
           )}
           {page && (
@@ -490,6 +512,9 @@ export function Pane({
         {popover === 'share' && page && <ShareBox page={page} close={() => setPopover(null)} />}
         {popover === 'menu' && page && <PageMenu page={page} close={() => setPopover(null)} />}
       </header>
+      {page && showGoals && (
+        <PageGoals page={page} adding={goalsShown === true} close={() => setGoalsShown(false)} />
+      )}
       <div className="pane-body">
         <Suspense fallback={null}>
           {page?.kind === 'doc' && <DocPage key={page.id} page={page} />}
@@ -498,8 +523,10 @@ export function Pane({
           {page?.kind === 'asset' && <AssetPage key={page.id} page={page} />}
           {page?.kind === 'browser' && <BrowserPage key={page.id} page={page} />}
           {page?.kind === 'canvas' && <CanvasPage key={page.id} page={page} active={active} />}
+          {page?.kind === 'project' && <ProjectPage key={page.id} page={page} />}
           {chat && <ChatPage key={chat.id} chat={chat} />}
           {target.type === 'graph' && <GraphPage />}
+          {target.type === 'library' && <LibraryPage />}
           {who && <WhoPage key={who.id} who={who} />}
         </Suspense>
       </div>

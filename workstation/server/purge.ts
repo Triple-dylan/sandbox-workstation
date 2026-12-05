@@ -66,6 +66,7 @@ export async function purgeDeletedPages(
 async function wipeResources(tx: Sql, resourceIds: Id[]) {
   const each = oneOf(tx.dialect);
   const resources = list(tx.dialect, resourceIds);
+  await lockResources(tx, resources);
   const discussions = list(
     tx.dialect,
     (await tx.all(`select id from conversations where resource_id in ${each}`, resources)).map(
@@ -93,6 +94,7 @@ async function wipeResources(tx: Sql, resourceIds: Id[]) {
     [`delete from doc_states where resource_id in ${each}`, resources],
     [`delete from github_items where resource_id in ${each}`, resources],
     [`delete from watches where resource_id in ${each}`, resources],
+    [`delete from goals where resource_id in ${each}`, resources],
     [`delete from resources where id in ${each}`, resources],
   ];
   for (const [query, ...args] of steps) await tx.run(query, ...args);
@@ -108,6 +110,18 @@ export async function clearDeadLinks(sql: Sql, now = new Date()) {
   const invites = await sql.run('delete from invites where revoked = 1 or expires_at <= ?', at);
   const signIns = await sql.run('delete from signin_links where used = 1 or expires_at <= ?', at);
   return { invites: invites.changes, signIns: signIns.changes };
+}
+
+/**
+ * Locks the pages about to be removed, before anything hanging off them. Saving a page locks its
+ * row and then its revision; a removal that took the revisions first could deadlock with a save
+ * (or an agent's upkeep) under way. Taken in id order, so two removals never cross either.
+ * SQLite has one writer at a time, so there it is a no-op.
+ */
+export async function lockResources(tx: Sql, resources: Value) {
+  if (tx.dialect !== 'postgres') return;
+  const each = oneOf(tx.dialect);
+  await tx.all(`select id from resources where id in ${each} order by id for update`, resources);
 }
 
 /**
@@ -136,6 +150,7 @@ export async function wipeSpace(tx: Sql, spaceId: Id) {
     tx.dialect,
     await ids('select id from resources where space_id = ?', spaceId),
   );
+  await lockResources(tx, resources);
   const messages = list(
     tx.dialect,
     await ids(`select id from messages where conversation_id in ${each}`, conversations),
@@ -168,6 +183,7 @@ export async function wipeSpace(tx: Sql, spaceId: Id) {
     ['delete from routines where space_id = ?', spaceId],
     ['delete from agent_requests where space_id = ?', spaceId],
     ['delete from goals where space_id = ?', spaceId],
+    ['delete from initiatives where space_id = ?', spaceId],
     ['delete from browser_states where space_id = ?', spaceId],
     ['delete from github_installs where space_id = ?', spaceId],
     [`delete from agent_usage where scope = 'space' and key = ?`, spaceId],

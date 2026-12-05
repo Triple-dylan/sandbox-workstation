@@ -1,5 +1,5 @@
 import { InputError, type Store } from './store.ts';
-import { wipeSpace } from './purge.ts';
+import { lockResources, wipeSpace } from './purge.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
 import type { Id } from '../shared/types.ts';
 
@@ -60,6 +60,7 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
       userId,
     );
     const pageList = list(tx.dialect, pages);
+    await lockResources(tx, pageList);
     const discussions = list(
       tx.dialect,
       await ids(`select id from conversations where resource_id in ${each}`, pageList),
@@ -107,6 +108,7 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
         agentList,
         userId,
       ],
+      [`delete from goals where resource_id in ${each}`, pageList],
       [`delete from resources where id in ${each}`, pageList],
       // What their agents were doing, and what they set other agents to do.
       [
@@ -129,6 +131,7 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
       [`delete from seat_edit_access where agent_id in ${each}`, agentList],
       [`delete from seat_private_folders where agent_id in ${each}`, agentList],
       [`update goals set owner_id = null where owner_id = ?`, userId],
+      [`update initiatives set owner_id = null where owner_id = ?`, userId],
       [`update goals set agent_id = null where agent_id in ${each}`, agentList],
       [`delete from agent_usage where scope = 'person' and key = ?`, userId],
       // Their agents leave every chat and workspace; one-to-one chats keep the other person's side.

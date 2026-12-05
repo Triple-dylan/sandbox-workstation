@@ -54,7 +54,13 @@ async function read(
  */
 export async function bringIn(
   files: File[],
-  where: { spaceId: string; parentId?: string | null; visibility?: 'space' | 'private' },
+  where: {
+    spaceId: string;
+    parentId?: string | null;
+    visibility?: 'space' | 'private';
+    /** Straight into the space's library. */
+    library?: boolean;
+  },
 ): Promise<Brought> {
   const made: Made[] = [];
   const skipped: string[] = [];
@@ -77,6 +83,7 @@ export async function bringIn(
               title: parsed.title,
               body: parsed.body,
               source: { name: file.name, type: parsed.type },
+              ...(where.library ? { library: true } : {}),
             },
           }),
         );

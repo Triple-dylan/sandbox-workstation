@@ -2,9 +2,11 @@
 
 ## What is kept
 
+The live copy on Railway keeps its data in Postgres; its copies work as under "On Postgres" below and land on the volume at `/data/backups/`. A copy on a SQLite file works as this section says.
+
 Every night at 3:00 UTC the server copies its database into `backups/` beside it (on Railway, `/data/backups/`), keeping the last 7. It also takes one soon after starting when the newest is more than a day old. Each copy is a complete SQLite database named by when it was taken, for example `backup-2026-11-27T030000Z.db`. Settings are in `docs/WEBAPP.md` (`BACKUP_KEEP`, `BACKUP_HOUR`, `BACKUP_DIR`, `BACKUPS=off`).
 
-The copies sit on the same disk as the database. They protect against bad writes and mistakes, not against losing the disk. On Railway that disk is the volume at `/data`; without a volume, the database and its backups are both wiped on every deploy.
+The copies sit on the same disk as the database. They protect against bad writes and mistakes, not against losing the disk. On Railway that disk is the volume at `/data`: on SQLite it holds the database and its copies, on Postgres only the copies. Without a volume, whatever is on it is wiped on every deploy.
 
 To check they are running, open `https://<your address>/healthz`: `backups.newest` is when the last copy was taken, `backups.ageHours` how long ago, and `backups.stale` is true when there is none or the newest is over 26 hours old.
 
@@ -26,9 +28,9 @@ Sign in with an email listed in `BACKUP_OWNERS` and open **Settings**. Its **Bac
 
 To take a copy now (for example before a risky change), press **Back up now** (it sends `POST /api/backup`). It answers with the new copy's name, which you can then restore by name. A copy taken within the last minute is returned instead of taking another. On-demand copies count toward the 7 kept, so several in a row push out the oldest nightly ones.
 
-To take a copy now (for example before a risky change), an owner's signed-in app sends `POST /api/backup` (there is no button for it in the interface yet; this is what one would call). It answers with the new copy's name, which you can then restore by name. A copy taken within the last minute is returned instead of taking another. On-demand copies count toward the 7 kept, so several in a row push out the oldest nightly ones.
+## Restoring a SQLite server
 
-## Restoring
+This is for a server on a SQLite file; `npm run restore` refuses on Postgres. For the live copy, see "On Postgres" above.
 
 A restore is staged while the server runs and put in place the next time it starts, before anything opens the database. This is because on Railway the server is the only thing running in its container, so it cannot be stopped first.
 

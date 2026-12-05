@@ -3,6 +3,12 @@ import { Copy, Link2, Lock, Plus, Upload, X } from 'lucide-react';
 import { api } from '../data/client.ts';
 import { Actor, Character } from '../features/agents/Character.tsx';
 import { AGENT_FORMS, PAGE_KINDS, type PageKind, type User } from '../../shared/types.ts';
+import {
+  AGENT_TEMPLATES,
+  OUTSIDE_PRESETS,
+  agentTemplate,
+  outsidePreset,
+} from '../../shared/agentTemplates.ts';
 import { KindIcon, kindName } from './util.tsx';
 import { useWorkspace } from './workspace.tsx';
 import { inviteFrom } from './invite.ts';
@@ -109,6 +115,7 @@ const KIND_SAYS: Record<string, string> = {
   deck: 'Deck · slides to present',
   canvas: 'Canvas · a board to lay things out',
   browser: 'Browser · the web, shared with your team',
+  project: 'Project · tasks with owners and dates, toward the space’s initiatives',
   link: 'Linked · a Google Sheet, an Excel workbook, or a GitHub issue or pull request',
   file: 'From a file · .xlsx, .csv, .docx, .pptx and more',
 };
@@ -219,7 +226,16 @@ export function NewPage() {
             'A spreadsheet stays in sync both ways; an issue or pull request follows GitHub.'
           ) : github ? (
             !s.github?.ready ? (
-              'GitHub is not set up on this server yet.'
+              <>
+                GitHub isn&rsquo;t turned on for this site yet.{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setUi({ creating: false, dialog: 'connections' })}
+                >
+                  How to turn it on
+                </button>
+              </>
             ) : githubHere ? (
               `Through the ${githubHere.account} GitHub app. It follows GitHub as it changes.`
             ) : space.ownerId === s.me.id ? (
@@ -236,12 +252,21 @@ export function NewPage() {
                 on the repositories you choose. You come back to it.
               </>
             ) : (
-              `GitHub isn't added to ${space.name} yet. Its owner can add it in Settings.`
+              `GitHub isn't added to ${space.name} yet. Its owner can add it in Connections.`
             )
           ) : !provider ? (
             'That is not a Google Sheets, Excel or GitHub issue or pull request link.'
           ) : !provider.ready ? (
-            `${provider.name} is not set up on this server yet.`
+            <>
+              {provider.name} isn&rsquo;t turned on for this site yet.{' '}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setUi({ creating: false, dialog: 'connections' })}
+              >
+                How to turn it on
+              </button>
+            </>
           ) : needsSignIn ? (
             <>
               <button
@@ -343,7 +368,10 @@ export function NewChannel() {
   );
 }
 
-/** A new agent: a name and what it is for. Its instructions, look and skills are on its page. */
+/**
+ * A new agent: a name and what it is for, or a ready-made one to start from (Researcher, Editor and
+ * the rest, shared/agentTemplates.ts). Its instructions, look and skills are on its page.
+ */
 export function NewAgent() {
   const ws = useWorkspace();
   const { s, space, setUi, run, open } = ws;
@@ -351,9 +379,29 @@ export function NewAgent() {
   const [purpose, setPurpose] = useState('');
   const [mine, setMine] = useState(space.kind !== 'project');
   // Elsewhere: an agent like Claude Code or Codex that runs on your machine and signs in here.
-  const [where, setWhere] = useState<'here' | 'elsewhere'>('here');
+  const [where, setWhere] = useState<'here' | 'elsewhere'>(
+    ws.ui.making === 'seat' ? 'elsewhere' : 'here',
+  );
   const outside = where === 'elsewhere' && space.kind === 'project';
-  const form = AGENT_FORMS[s.users.filter((u) => u.kind === 'agent').length % AGENT_FORMS.length];
+  // What it starts from: a template here, or a preset for the tool it runs in elsewhere.
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [presetId, setPresetId] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const template = outside ? undefined : agentTemplate(templateId);
+  const preset = outside ? outsidePreset(presetId) : undefined;
+  const shown = outside ? undefined : (agentTemplate(hover) ?? template);
+  const picked = outside ? preset : template;
+  const pick = (id: string | null) => {
+    const next = outside ? outsidePreset(id) : agentTemplate(id);
+    // The name and purpose follow the pick, unless they were typed over.
+    if (!name.trim() || name === picked?.name) setName(next?.name ?? '');
+    if (!purpose.trim() || purpose === picked?.purpose) setPurpose(next?.purpose ?? '');
+    if (outside) setPresetId(next?.id ?? null);
+    else setTemplateId(next?.id ?? null);
+  };
+  const form =
+    template?.form ??
+    AGENT_FORMS[s.users.filter((u) => u.kind === 'agent').length % AGENT_FORMS.length];
   const preview = {
     id: 'preview',
     name,
@@ -384,6 +432,7 @@ export function NewAgent() {
           purpose,
           instructions: '',
           spaceId: mine ? null : space.id,
+          ...(template ? { template: template.id } : {}),
         },
       });
       await api(`/agents/${agent.id}`, { method: 'PATCH', body: { form } });
@@ -439,9 +488,57 @@ export function NewAgent() {
         aria-label="What it's for"
         onChange={(e) => setPurpose(e.target.value)}
       />
+      <div
+        className="list-new-templates"
+        role="radiogroup"
+        aria-label={outside ? 'Runs in' : 'Start from'}
+        onMouseLeave={() => setHover(null)}
+      >
+        {(outside
+          ? [null, ...OUTSIDE_PRESETS.map((p) => ({ ...p, role: 'Setup line first' }))]
+          : [null, ...AGENT_TEMPLATES]
+        ).map((t) => (
+          <button
+            type="button"
+            key={t?.id ?? 'blank'}
+            role="radio"
+            aria-checked={(t?.id ?? null) === (picked?.id ?? null)}
+            onMouseEnter={() => setHover(t?.id ?? null)}
+            onFocus={() => setHover(t?.id ?? null)}
+            onClick={() => pick(t?.id ?? null)}
+          >
+            <b>{t?.name ?? (outside ? 'Other' : 'Blank')}</b>
+            {!t ? (
+              <span>{outside ? 'Any MCP client' : 'Start empty'}</span>
+            ) : (
+              t.role && <span>{t.role}</span>
+            )}
+          </button>
+        ))}
+      </div>
+      {outside ? (
+        <div className="list-new-says">
+          Its edits wait for someone to accept them, and it sees nothing of your private space,
+          until you allow more on its page.
+        </div>
+      ) : (
+        shown && (
+          <div className="list-new-says">
+            {shown.role ? `${shown.name} · ${shown.role}` : shown.name}. Comes with{' '}
+            {shown.skills.map((k) => k.name).join(', ')}, and {APPROVAL_SAYS[shown.approvals]}.
+          </div>
+        )
+      )}
     </ListForm>
   );
 }
+
+/** How a template's approval level reads in the form. */
+const APPROVAL_SAYS = {
+  ask: 'asks before each change',
+  small: 'makes small fixes without asking',
+  plan: 'shows its plan first',
+} as const;
 
 /** The workspace's people, opened from its member count: who is here, a message, the invite link. */
 export function PeoplePanel({ onClose }: { onClose: () => void }) {

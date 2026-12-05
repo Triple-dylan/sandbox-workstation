@@ -34,6 +34,7 @@ const KIND_NAMES: Record<string, string> = {
   doc: 'Document',
   sheet: 'Sheet',
   deck: 'Deck',
+  project: 'Project',
   canvas: 'Canvas',
   asset: 'File',
 };

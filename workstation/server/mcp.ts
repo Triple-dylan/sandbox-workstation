@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isFileBody } from '../shared/files.ts';
 import { AccessError, InputError, type Store } from './store.ts';
+import { inLibrary } from '../shared/library.ts';
 import type { Seats } from './seats.ts';
 import { AllowanceUsed, type SeatAsks } from './seat-asks.ts';
 import { OAuth } from './oauth.ts';
@@ -9,6 +10,7 @@ import { OutsideAgent } from './api.ts';
 import { changes } from './changes.ts';
 import { cellEdits, colName, evaluate } from '../shared/formula.ts';
 import { readSheet, toTsv } from '../shared/sheet.ts';
+import { replaceInDeck } from '../shared/deck.ts';
 import {
   isPage,
   type Conversation,
@@ -498,6 +500,36 @@ export class Mcp {
           ),
       },
       {
+        name: 'list_library',
+        title: 'List the library',
+        description:
+          'What a workspace keeps as context and reference: files brought in, saved links (with the address they came from), notes, pages added to the library, and pages pinned for every agent to read in full. Read one with read_page; search finds words in them.',
+        inputSchema: obj({ workspace_id: str('Only this workspace. Leave out for all of them.') }),
+        readOnly: true,
+        run: async (seat, args) =>
+          each(
+            (
+              await this.pages(
+                seat,
+                typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+              )
+            )
+              .filter(inLibrary)
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(0, 200),
+            async (r) => ({
+              ...(await this.pageSummary(r)),
+              ...(r.pinned ? { readByEveryAgent: true } : {}),
+              ...(r.source
+                ? {
+                    from: r.source.url ?? r.source.name,
+                    fromType: r.source.type,
+                  }
+                : {}),
+            }),
+          ),
+      },
+      {
         name: 'read_page',
         title: 'Read a page',
         description:
@@ -507,6 +539,58 @@ export class Mcp {
         run: async (seat, args) => {
           const page = await this.page(seat, required(args, 'page_id'));
           return { ...(await this.pageSummary(page)), ...this.readBody(page) };
+        },
+      },
+      {
+        name: 'goals',
+        title: 'Goals and initiatives',
+        description:
+          "What a workspace is working toward: its initiatives (set by its people), the plan's steps, and the goals of the pages you can open, each with where it stands (todo, doing, done), owner, agent, date and the initiative it serves. A project page's tasks are its goals.",
+        inputSchema: obj({
+          workspace_id: str('Only this workspace. Leave out for all of them.'),
+          page_id: str('Only the goals of this page.'),
+        }),
+        readOnly: true,
+        run: async (seat, args) => {
+          const only =
+            typeof args.page_id === 'string' ? await this.page(seat, args.page_id) : null;
+          const spaces = only
+            ? [await this.space(seat, only.spaceId)]
+            : typeof args.workspace_id === 'string'
+              ? [await this.space(seat, args.workspace_id)]
+              : await this.spacesOf(seat);
+          return each(spaces, async (space) => {
+            const initiatives = await this.store.initiatives(space.id);
+            const goals = (await this.store.goalsFor(seat.id, space.id)).filter(
+              (g) => !only || g.resourceId === only.id,
+            );
+            const pages = new Map(
+              (await this.pages(seat, space.id)).map((r) => [r.id, r.title] as const),
+            );
+            return {
+              workspace: { id: space.id, name: space.name },
+              initiatives: await each(initiatives, async (i) => ({
+                id: i.id,
+                title: i.title,
+                detail: i.detail,
+                status: i.status,
+                owner: i.ownerId ? await this.name(i.ownerId) : '',
+                due: i.due,
+              })),
+              goals: await each(goals, async (g) => ({
+                id: g.id,
+                goal: g.title,
+                status: g.status,
+                page: g.resourceId
+                  ? { id: g.resourceId, title: pages.get(g.resourceId) ?? '' }
+                  : null,
+                initiative: initiatives.find((i) => i.id === g.initiativeId)?.title ?? '',
+                owner: g.ownerId ? await this.name(g.ownerId) : '',
+                agent: g.agentId ? await this.name(g.agentId) : '',
+                due: g.due,
+              })),
+            };
+          });
         },
       },
       {
@@ -940,7 +1024,7 @@ export class Mcp {
         name: 'edit_page',
         title: 'Edit a page',
         description:
-          'Replace exact text in a document, or rename a page. With edit access from your owner it changes at once, under your name; without it, the text change becomes a suggestion a person accepts and renaming is refused.',
+          "Replace exact text in a document or in a deck's slides, or rename a page. With edit access from your owner it changes at once, under your name; without it, the text change becomes a suggestion a person accepts and renaming is refused.",
         inputSchema: obj(
           {
             page_id: str('The page.'),
@@ -957,15 +1041,24 @@ export class Mcp {
             typeof args.title === 'string' && args.title.trim() ? args.title : undefined;
           const find = typeof args.find === 'string' && args.find ? args.find : undefined;
           if (!title && !find) throw new ToolError('Give find and replace, or a title.');
-          if (find && page.kind !== 'doc')
-            throw new ToolError('Text is replaced in documents. Use set_cells for sheets.');
-          if (find && !page.body.includes(find))
+          if (find && page.kind !== 'doc' && page.kind !== 'deck')
+            throw new ToolError(
+              'Text is replaced in documents and decks. Use set_cells for sheets.',
+            );
+          const replaced = !find
+            ? undefined
+            : page.kind === 'deck'
+              ? replaceInDeck(page.body, find, String(args.replace ?? ''))
+              : page.body.includes(find)
+                ? page.body.replace(find, () => String(args.replace ?? ''))
+                : null;
+          if (replaced === null)
             throw new ToolError('That text is not in the page. Read it again and copy it exactly.');
           const direct = await this.mayEdit(seat, page);
           if (direct) {
             await new OutsideAgent(this.store, seat, { direct: true }).editPage(page.id, {
               ...(title ? { title } : {}),
-              ...(find ? { body: page.body.replace(find, String(args.replace ?? '')) } : {}),
+              ...(replaced !== undefined ? { body: replaced } : {}),
             });
             return this.changed(page);
           }

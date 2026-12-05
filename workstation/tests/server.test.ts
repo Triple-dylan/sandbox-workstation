@@ -22,6 +22,32 @@ afterEach(async () => {
   for (const app of opened.splice(0)) await app.close();
 });
 
+/**
+ * A runtime whose answers wait until the test lets each one go. `started()` waits until an answer
+ * is actually under way (a fixed pause is not enough on a slow database), and `release()` lets the
+ * oldest one finish. Upkeep answers at once.
+ */
+function heldRuntime(reply: string) {
+  const held: (() => void)[] = [];
+  const runtime: AgentRuntime = {
+    id: 'slow',
+    label: 'Slow',
+    async run(task) {
+      if (task.kind === 'maintenance') return {};
+      await new Promise<void>((resolve) => held.push(resolve));
+      return { reply };
+    },
+  };
+  const started = async () => {
+    while (!held.length) await new Promise((r) => setTimeout(r, 5));
+  };
+  const release = async () => {
+    await started();
+    held.shift()!();
+  };
+  return { runtime, started, release };
+}
+
 async function setup(runtime: AgentRuntime = scriptedRuntime, env: NodeJS.ProcessEnv = {}) {
   const app = await createApp({
     database: await testDatabase(),
@@ -486,6 +512,34 @@ test('openai runtime: waits and retries when rate limited, then says so plainly'
   const broke = make([() => busy('You exceeded your current quota (insufficient_quota)')], []);
   await assert.rejects(broke.runtime.run(task), /out of credit/);
   assert.equal(broke.calls(), 1);
+});
+
+test('openai runtime: a whole-page draft has room, and one cut off at the limit says so', async () => {
+  const sent: { max_completion_tokens: number }[] = [];
+  let calls = 0;
+  const runtime = createOpenAIRuntime({
+    apiKey: PLACEHOLDER_KEY,
+    dailyTokenLimit: 1e9,
+    usageToday: () => 0,
+    addUsage: () => {},
+    fetch: (async (_url: string, init: RequestInit) => {
+      calls++;
+      sent.push(JSON.parse(String(init.body)));
+      // What gpt-6-luna sent back on 2026-12-03 when its reasoning used up the allowance.
+      return new Response(
+        JSON.stringify({
+          usage: { total_tokens: 900 },
+          choices: [{ finish_reason: 'length', message: { content: '' } }],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch,
+  });
+  const result = await runtime.run({ request: 'restructure this page', context: {} } as never);
+  assert.ok(sent[0].max_completion_tokens >= 4000, 'room for a page rewritten as a suggestion');
+  assert.match(result.reply ?? '', /ran past its length limit/);
+  assert.equal(result.malformed, undefined, 'not retried: a retry would be cut off the same way');
+  assert.equal(calls, 1);
 });
 
 test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, labelled and counted', async () => {
@@ -1348,16 +1402,7 @@ test('hosting: a health check, an access code, and pages served with safe header
 });
 
 test('agent activity: teammates see that an agent is working and where, never what was asked', async () => {
-  let release: () => void = () => {};
-  const runtime: AgentRuntime = {
-    id: 'slow',
-    label: 'Slow',
-    async run(task) {
-      if (task.kind === 'maintenance') return {};
-      await new Promise<void>((resolve) => (release = resolve));
-      return { reply: 'done' };
-    },
-  };
+  const { runtime, started, release } = heldRuntime('done');
   const { store, engine, dylan, maya, sam, project, snap } = await setup(runtime);
   const page = await store.createResource(dylan.id, {
     spaceId: project.id,
@@ -1385,7 +1430,7 @@ test('agent activity: teammates see that an agent is working and where, never wh
     text: 'rewrite the secret part',
     context: { resourceIds: [page.id], spaceId: project.id },
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await started();
   const seen = (await snap(maya.id)).activity.find((a) => a.agentId === prime.id)!;
   assert.deepEqual(
     { resourceId: seen.resourceId, conversationId: seen.conversationId, status: seen.status },
@@ -1396,7 +1441,7 @@ test('agent activity: teammates see that an agent is working and where, never wh
     (await snap(dylan.id)).activity.find((a) => a.agentId === prime.id)!.conversationId,
     mine.id,
   );
-  release();
+  await release();
   await engine.idle();
   assert.equal((await snap(maya.id)).activity.length, 0);
   // Working on a page the teammate cannot open shows the work, not the page.
@@ -1405,9 +1450,9 @@ test('agent activity: teammates see that an agent is working and where, never wh
     text: 'again',
     context: { resourceIds: [secret.id], spaceId: project.id },
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await started();
   assert.equal((await snap(maya.id)).activity[0].resourceId, null);
-  release();
+  await release();
   await engine.idle();
   // A channel can sit on a canvas as a live window.
   const canvas = await store.createResource(dylan.id, {
@@ -2280,27 +2325,18 @@ test('sharing from your agent: it says whose agent said it, keeps only sources o
 });
 
 test('stopping your agent mid-answer: nothing is said or changed, and only people who can see it may stop it', async () => {
-  let release: () => void = () => {};
-  const runtime: AgentRuntime = {
-    id: 'slow',
-    label: 'Slow',
-    async run(task) {
-      if (task.kind === 'maintenance') return {};
-      await new Promise<void>((done) => (release = done));
-      return { reply: 'too late' };
-    },
-  };
+  const { runtime, started, release } = heldRuntime('too late');
   const { store, engine, dylan, maya, snap } = await setup(runtime);
   const mine = (await snap(dylan.id)).conversations.find((c) => c.kind === 'agent-private')!;
   await store.postMessage(dylan.id, { conversationId: mine.id, text: 'take your time' });
-  await new Promise((r) => setTimeout(r, 20));
+  await started();
   const job = (await snap(dylan.id)).jobs.find(
     (j) => j.conversationId === mine.id && j.status === 'running',
   )!;
   assert.ok(job);
   await assert.rejects(() => store.stopJob(maya.id, job.id), 'not Maya’s to stop');
   await store.stopJob(dylan.id, job.id);
-  release();
+  await release();
   await engine.idle();
   assert.ok(!(await snap(dylan.id)).messages.some((m) => m.text === 'too late'));
   assert.match((await store.job(job.id))!.error ?? '', /^Stopped by Dylan/);
@@ -2985,7 +3021,9 @@ test('your private space: your agent keeps "About you" from it, brings that to p
   const mine = (await snap(dylan.id)).conversations.find((c) => c.kind === 'agent-private')!;
   await store.postMessage(dylan.id, { conversationId: mine.id, text: 'I prefer short replies' });
   await engine.idle();
-  const upkeep = tasks.find((t) => t.kind === 'maintenance' && t.agent.role === 'personal')!;
+  // Upkeep waits for edits to settle (5 ms here): a page and then a message can each start one, so
+  // the latest is the one that has seen both.
+  const upkeep = tasks.findLast((t) => t.kind === 'maintenance' && t.agent.role === 'personal')!;
   assert.ok(upkeep, 'your agent keeps your private space, as a workspace agent keeps its own');
   const titles = upkeep.context.resources.map((r) => r.title);
   assert.ok(titles.includes('Running notes'));

@@ -11,6 +11,7 @@ a named Docker volume, so it survives restarts, rebuilds and upgrades.
      through a workspace's invite link.
    - `BROWSER_TOKEN`: a long random secret, for example the output of `openssl rand -hex 24`.
    - `OPENAI_API_KEY`, if agents should answer. Without it they say they are not connected.
+     `NOUS_API_KEY` adds the fallback used only when OpenAI can't answer.
    - `SANDBOX_PORT`, if 8080 is taken.
    - `PUBLIC_URL`, if people reach it at an address other than this machine's (for example
      `https://sandbox.example.com` behind a reverse proxy that adds HTTPS).
@@ -25,9 +26,10 @@ Compose stops with a clear message if `ACCESS_CODE` or `BROWSER_TOKEN` is missin
   `sandbox-data` volume.
 - **Logs:** `docker compose logs -f app`.
 - **Health:** `http://<this machine>:8080/healthz`.
+- **Backups:** nightly copies land in the volume's `/data/backups/` (`docs/BACKUPS.md`).
 - **Stop:** `docker compose down`. This keeps the data. `docker compose down -v` deletes the
   volume and everything in it.
 
 The browser service publishes no port: only the app reaches it, over Compose's own network.
-Google sign-in and Sheets or Excel linking need the same settings as the hosted copy
+Google sign-in, Sheets, Excel and GitHub linking need the same settings as the hosted copy
 (`docs/WEBAPP.md`), with this machine's address in place of Railway's.

@@ -136,12 +136,15 @@ export function SignInHero() {
 export function SignIn({
   clientId,
   invited,
+  returning,
   busy,
   error,
   onCredential,
 }: {
   clientId: string;
   invited: { spaceName: string; invitedBy: string } | null;
+  /** Someone has signed in on this browser before. */
+  returning: boolean;
   busy: boolean;
   error: string;
   onCredential: (credential: string) => void;
@@ -153,7 +156,7 @@ export function SignIn({
           <b>{invited.invitedBy}</b> invited you to <b>{invited.spaceName}</b>.
         </p>
       ) : (
-        <h2>Sign in to continue</h2>
+        <h2>{returning ? 'Welcome back' : 'Sign in to continue'}</h2>
       )}
       <GoogleButton clientId={clientId} onCredential={onCredential} />
       {busy && <p className="welcome-note">Signing you in…</p>}
@@ -165,7 +168,9 @@ export function SignIn({
       <p className="welcome-note">
         {invited
           ? `You'll land in ${invited.spaceName} once you're signed in.`
-          : "New here? Signing in makes your account. Then start a workspace of your own, or join one you've been invited to."}
+          : returning
+            ? 'Your workspaces and pages are kept with your Google account. Sign in to pick up where you left off.'
+            : "New here? Signing in makes your account, and everything you make is kept with it. Then start a workspace of your own, or join one you've been invited to."}
       </p>
     </Layout>
   );
@@ -220,6 +225,7 @@ export function StartOrJoin({
         </>
       }
     >
+      <h2>Your first step</h2>
       <div className="welcome-choices" role="radiogroup" aria-label="How to start">
         {may && (
           <button
@@ -283,6 +289,11 @@ export function StartOrJoin({
             Join
           </button>
         </form>
+      )}
+      {may && choice === 'start' && (
+        <p className="welcome-note">
+          It's kept with your account, so it's here every time you sign in, on any device.
+        </p>
       )}
       {!may && (
         <p className="welcome-note">

@@ -98,7 +98,16 @@ export type Member = { spaceId: Id; userId: Id; role: 'owner' | 'member' | 'agen
 
 /** Pages: things you open and work in. Each has its own editor. */
 /** asset: something brought in and kept as it is: a picture, or a file's text. */
-export const PAGE_KINDS = ['doc', 'sheet', 'deck', 'canvas', 'browser', 'asset'] as const;
+/** project: a project manager page: its tasks (its own goals) on a board, and the space's initiatives. */
+export const PAGE_KINDS = [
+  'doc',
+  'sheet',
+  'deck',
+  'canvas',
+  'browser',
+  'asset',
+  'project',
+] as const;
 export type PageKind = (typeof PAGE_KINDS)[number];
 /**
  * Things that live on a canvas page. note: typed text. sticky, shape, frame: drawing pieces.
@@ -200,12 +209,20 @@ export type Resource = {
   ownerId: Id;
   /** Where a canvas piece sits on its canvas. The arrangement is shared by everyone on the canvas. */
   placement: Placement | null;
-  /** Where it came from, when it was brought in from somewhere else. */
-  source?: { name: string; type: string; at: string };
+  /**
+   * Where it came from, when it was brought in from somewhere else. A saved link keeps the
+   * address it was read from.
+   */
+  source?: { name: string; type: string; at: string; url?: string };
   /** Put away: out of the list and the live graph, kept in the archive. */
   archived?: boolean;
   /** Pinned to the top of the list; agents read it as standing background. */
   pinned?: boolean;
+  /**
+   * In the space's library: kept as context and reference (a file, a saved link, a note, or any
+   * page someone added). Agents search it like every page they can read.
+   */
+  library?: boolean;
   /** People and agents given access to a private page, beyond its owner. */
   grants?: Id[];
   /** Orientation doc maintained by the project agent. */
@@ -274,6 +291,11 @@ export type Conversation = {
 export type CellRange = { top: number; left: number; bottom: number; right: number };
 /** What a message is about: a quote from a page, and on a sheet the exact cells chosen. */
 export type Anchor = { resourceId: Id; quote: string; range?: CellRange };
+/** The longest selection kept as an anchor's quote: enough for a few paragraphs, so a selection is never cut short. */
+export const MAX_QUOTE = 2000;
+/** What an agent posts when it could not make a usable answer. The rail offers nothing to do with it. */
+export const NO_ANSWER = "I couldn't put an answer together. Try asking again.";
+
 export type Message = {
   id: Id;
   conversationId: Id;
@@ -374,23 +396,29 @@ export type Routine = {
   createdAt: string;
 };
 
-/** create-doc: title and body of the document. create-agent: title is its name, body is what it is for. add-step: title is a new step for the plan. */
+/** create-doc: title and body of the document. create-agent: title is its name, body is what it is for. add-step: title is a new step for the plan. add-goal: title is a new goal for a page. set-goal: title is a goal, body where it now stands. */
 export type Proposal = {
   /** edit-doc: title is the exact text to replace in the page, body is what replaces it. */
   /** edit-cells: title is the sheet's exact title, body is one change per line, like "B3 = 2800". */
   /** sheet-ops: title is the sheet's exact title, body is one operation as JSON (shared/sheetOps.ts). */
+  /** edit-canvas: title is the canvas's exact title, body is the change as JSON (shared/canvasOps.ts). */
   kind:
     | 'create-doc'
     | 'create-agent'
     | 'add-step'
+    | 'add-goal'
+    | 'set-goal'
     | 'edit-doc'
     | 'edit-cells'
     | 'sheet-ops'
+    | 'edit-canvas'
     | 'create-skill';
   title: string;
   body: string;
-  /** edit-doc and edit-cells: the page to change. create-doc: the canvas to put the new page on, if any. */
+  /** edit-doc, edit-cells, sheet-ops and edit-canvas: the page to change. create-doc: the canvas to put the new page on, if any. add-goal: the page the goal is for. */
   resourceId?: Id;
+  /** set-goal: the goal whose standing changes (body is todo, doing or done). */
+  goalId?: Id;
   /**
    * edit-cells, once applied: the cells as they were, in the same form, so it can be undone.
    * sheet-ops: JSON, {"edits": [...]} or {"filter": ...}, of what was there before.
@@ -410,19 +438,52 @@ export type Approval = {
   createdAt: string;
 };
 
-/** A lightweight, ordered step: an owner, an optional agent and an optional date. Not a task system. */
+/** Where a goal stands. done is also kept as its own flag, for the plan's checkbox. */
+export const GOAL_STATUSES = ['todo', 'doing', 'done'] as const;
+export type GoalStatus = (typeof GOAL_STATUSES)[number];
+/**
+ * A lightweight, ordered goal: an owner, an optional agent and an optional date. Not a task system.
+ * With no page it is a step in the space's plan. On a page it is one of that page's goals, seen
+ * only by people who can open the page; on a project page those goals are its tasks.
+ */
 export type Goal = {
   id: Id;
   spaceId: Id;
+  /** The page it belongs to; null for the space's plan. */
+  resourceId: Id | null;
+  /** The space-wide initiative it works toward, if any. */
+  initiativeId: Id | null;
   title: string;
   ownerId: Id | null;
   agentId: Id | null;
   due: string | null;
+  status: GoalStatus;
   done: boolean;
   position: number;
   /** The message this step came from, when it was made from a pinned message. */
   sourceMessageId: Id | null;
   createdBy: Id;
+};
+
+export const INITIATIVE_STATUSES = ['active', 'paused', 'done'] as const;
+export type InitiativeStatus = (typeof INITIATIVE_STATUSES)[number];
+/**
+ * Something the whole space is working toward, set once for everyone in it: a launch, a quarter's
+ * push. Every member and every agent in the space sees the space's initiatives; goals on pages can
+ * say which one they serve.
+ */
+export type Initiative = {
+  id: Id;
+  spaceId: Id;
+  title: string;
+  /** Why it matters or what done looks like, in a line or two. */
+  detail: string;
+  ownerId: Id | null;
+  due: string | null;
+  status: InitiativeStatus;
+  position: number;
+  createdBy: Id;
+  createdAt: string;
 };
 
 /** What a pin on the board stores. The message stays where it was said; this only points at it. */
@@ -456,6 +517,8 @@ export type Snapshot = {
   /** Pages agents look after, for the pages and agents this person can see. */
   watches: Watch[];
   goals: Goal[];
+  /** The initiatives of every space this person is in. */
+  initiatives: Initiative[];
   skills: Skill[];
   /** Agents at work right now, as much as this person may know about each. */
   activity: Activity[];
@@ -463,6 +526,8 @@ export type Snapshot = {
   lastRead: Record<Id, string>;
   /** fallback: what answers, labelled, when the usual provider cannot. */
   runtime: { id: string; label: string; model?: string; fallback?: string };
+  /** Which presence change `presence` reflects; `presence` events with a higher number are newer. */
+  presenceSeq?: number;
   /** How people get in: anyone picks a name (local), or by invitation (hosted). */
   signIn?: 'open' | 'invite';
   /** Whether this person may start a new workspace here. */
