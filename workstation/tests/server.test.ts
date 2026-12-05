@@ -1367,8 +1367,15 @@ test('hosting: a health check, an access code, and pages served with safe header
   assert.deepEqual(
     await (await fetch(`${base}/healthz`)).json(),
     storeOnPostgres
-      ? { ok: true, version: 0, persistent: true, storage: 'postgres', backups: POSTGRES_BACKUPS }
-      : { ok: true, version: 0, persistent: false, storage: 'memory' },
+      ? {
+          ok: true,
+          version: 0,
+          persistent: true,
+          storage: 'postgres',
+          files: 'disk',
+          backups: POSTGRES_BACKUPS,
+        }
+      : { ok: true, version: 0, persistent: false, storage: 'memory', files: 'memory' },
   );
   assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), {
     accessCode: true,

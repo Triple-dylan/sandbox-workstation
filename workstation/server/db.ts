@@ -133,6 +133,11 @@ create table if not exists watches (
 create table if not exists doc_states (
   resource_id text primary key, state blob not null, updated_at text not null
 );
+create table if not exists files (
+  id text primary key, space_id text not null, resource_id text not null, key text not null,
+  type text not null, bytes integer not null, created_by text not null, created_at text not null
+);
+create index if not exists files_by_resource on files (resource_id);
 create table if not exists browser_states (
   space_id text primary key, state text not null, updated_at text not null
 );

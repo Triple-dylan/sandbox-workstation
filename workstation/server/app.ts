@@ -25,10 +25,13 @@ import {
   InputError,
   normalEmail,
   Store,
+  TooLargeError,
   validEmail,
   workspaceCapNote,
 } from './store.ts';
 import { confirmEmail, type Mailer, selectMailer, signInEmail } from './email.ts';
+import { fileStoreFor, uploadLimit, type FileStore } from './files.ts';
+import { PICTURE_TYPES } from '../shared/files.ts';
 import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
 import { GitHub } from './github/index.ts';
@@ -102,6 +105,8 @@ export type AppOptions = {
   github?: GitHubApi;
   /** Checks a Google sign-in credential. Tests pass a stand-in; by default Google's keys are used. */
   verifyGoogle?: (credential: string, clientId: string) => Promise<GoogleAccount>;
+  /** Where uploaded files go. By default chosen from the environment (`server/files.ts`); null keeps them inline. */
+  files?: FileStore | null;
   /** Outside agents' webhooks. Tests allow a local receiver and retry sooner. */
   webhooks?: ConstructorParameters<typeof Webhooks>[1];
   /** Sends email. Tests pass a stand-in, the in-page build none; by default from the environment. */
@@ -134,7 +139,13 @@ export async function createApp(options: AppOptions) {
   const env = options.env ?? process.env;
   // Hosted copies run by invitation; a local copy lets anyone pick a name.
   const mode: 'open' | 'invite' = env.SIGN_IN === 'invite' ? 'invite' : 'open';
-  const store = await Store.open(await openSql(options.database), { closed: mode === 'invite' });
+  const store = await Store.open(await openSql(options.database), {
+    closed: mode === 'invite',
+    files: options.files === undefined ? fileStoreFor(env, options.database) : options.files,
+    uploadLimit: uploadLimit(env),
+  });
+  // A picture travels as base64 text in its request: a third larger than the file, plus the rest.
+  const uploadBodyLimit = Math.ceil((store.uploadLimit * 4) / 3) + 100_000;
   const runtime = options.runtime ?? selectRuntime(options.env ?? process.env, store);
   const embedder =
     options.embedder === undefined
@@ -304,6 +315,9 @@ export async function createApp(options: AppOptions) {
       if (purged.length) console.log(`Purged ${purged.length} deleted workspace(s).`);
       const pages = await purgeDeletedPages(store.sql, { afterDays });
       if (pages.length) console.log(`Purged ${pages.length} deleted page(s).`);
+      // Then the stored files of pages that are gone for good.
+      const files = await store.sweepFiles();
+      if (files) console.log(`Removed ${files} stored file(s).`);
       await clearDeadLinks(store.sql);
     } catch (error) {
       console.error('purge failed', error);
@@ -331,12 +345,17 @@ export async function createApp(options: AppOptions) {
       }),
     )[COOKIE];
 
-  async function body(req: IncomingMessage) {
+  async function body(req: IncomingMessage, limit = 1_000_000) {
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 1_000_000) throw new InputError('Request too large.');
+      if (size > limit)
+        throw new TooLargeError(
+          limit > 1_000_000
+            ? `That file is larger than ${Math.round(store.uploadLimit / 1024 / 1024)} MB, the most one upload can hold.`
+            : 'Request too large.',
+        );
       chunks.push(chunk);
     }
     if (!chunks.length) return {};
@@ -587,6 +606,7 @@ export async function createApp(options: AppOptions) {
       });
     if (path === '/api/me/delete' && method === 'POST') {
       await deleteMyData(store, me.id, String((await body(req)).confirm ?? ''));
+      await store.sweepFiles();
       for (const [stream, userId] of streams) if (userId === me.id) stream.end();
       return send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; Max-Age=0; Path=/` });
     }
@@ -713,7 +733,26 @@ export async function createApp(options: AppOptions) {
       });
       return;
     }
-    const input = method === 'GET' ? {} : await body(req);
+    // A stored picture or file, for someone who can read the page it belongs to.
+    if (segments0(path) === 'files' && method === 'GET') {
+      const file = await store.readFile(me.id, path.split('/')[3] ?? '');
+      if (!file) return send(res, 404, { error: 'Not found.' });
+      const picture = file.type in PICTURE_TYPES;
+      res.writeHead(200, {
+        'content-type': picture ? file.type : 'application/octet-stream',
+        'content-length': String(file.bytes.byteLength),
+        // A file never changes under its name; only someone who could read it has it cached.
+        'cache-control': 'private, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        ...(picture ? {} : { 'content-disposition': 'attachment' }),
+      });
+      return res.end(file.bytes);
+    }
+    const input =
+      method === 'GET'
+        ? {}
+        : await body(req, segments0(path) === 'resources' ? uploadBodyLimit : undefined);
     const str = (key: string) => (typeof input[key] === 'string' ? (input[key] as string) : '');
     const segments = path.split('/').slice(2);
     const seatResult = await seatsApi(seats, me, method, segments, input);
@@ -1428,6 +1467,7 @@ export async function createApp(options: AppOptions) {
           ok,
           version: store.version,
           ...storageFor(options.database),
+          files: store.files?.kind ?? 'inline',
           ...(noBackupFolder ? { backups: POSTGRES_BACKUPS } : backupHealth(backups)),
         };
         return send(

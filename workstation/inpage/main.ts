@@ -124,12 +124,14 @@ globalThis.EventSource = class {
 let app: Awaited<ReturnType<typeof createApp>>;
 (async () => {
   await ready();
+  // Pictures stay inline: the page has no server to fetch /api/files from.
   app = await createApp({
     database: ':memory:',
     staticDir: null,
     runtime: claudeRuntime,
     env: {},
     mailer: null,
+    files: null,
   });
   await import('../src/main.tsx');
 })();
