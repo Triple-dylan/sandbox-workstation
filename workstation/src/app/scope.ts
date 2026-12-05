@@ -1,5 +1,5 @@
 import { isPage } from '../../shared/types.ts';
-import type { Id, Resource, Snapshot, Space } from '../../shared/types.ts';
+import type { Activity, Id, Job, Resource, Snapshot, Space } from '../../shared/types.ts';
 import type { Target, Ui } from './workspace.tsx';
 
 /** What the agent bar is asking about, worked out from what is on screen. Never a recipient. */
@@ -83,10 +83,38 @@ export function firstTarget(s: Snapshot, space: Space): Target {
   return channel ? { type: 'chat', id: channel.id } : { type: 'graph' };
 }
 
+/**
+ * One request, one working indicator. Work this person asked for in the rail (their own agent's
+ * conversation, including whatever it handed to a workspace agent) shows only there: the rail's
+ * card while it is open, its strip's mark while it is shut. Pages, the list and the graph show
+ * everything else, so the people who did not ask still see an agent at work.
+ */
+function railChats(s: Snapshot) {
+  return new Set(
+    s.conversations
+      .filter((c) => c.kind === 'agent-private' && c.participantIds.includes(s.me.id))
+      .map((c) => c.id),
+  );
+}
+export function workOutsideRail(s: Snapshot): Activity[] {
+  const rail = railChats(s);
+  return s.activity.filter((a) => !a.conversationId || !rail.has(a.conversationId));
+}
+export function jobsOutsideRail(s: Snapshot): Job[] {
+  const rail = railChats(s);
+  const mine = s.users.find((u) => u.role === 'personal' && u.ownerId === s.me.id)?.id;
+  return s.jobs.filter(
+    (j) =>
+      (!j.conversationId || !rail.has(j.conversationId)) &&
+      // Your agent's quiet upkeep after each turn ("About you") is part of the same request.
+      !(j.kind === 'maintenance' && j.agentId === mine),
+  );
+}
+
 /** Agents at work on a page or in a conversation, as far as this person may know. */
 export function atWork(s: Snapshot, where: { resourceId?: Id; conversationId?: Id }) {
   const seen = new Set<Id>();
-  return s.activity
+  return workOutsideRail(s)
     .filter(
       (a) =>
         a.status === 'working' &&

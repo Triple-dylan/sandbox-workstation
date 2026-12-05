@@ -6,7 +6,8 @@ app over a WebSocket. Nothing browser-related runs on the app's server or on any
 Everything it needs is in this folder (`service.ts`, `guard.ts`, `pages.ts`, `health.ts`,
 `front.ts`, `Dockerfile`), so Railway builds
 it on its own with **Root Directory** set to `/browser-service`. Its other settings live in Railway
-(Restart Policy: On Failure), not in a file.
+(Restart Policy: On Failure; Watch Paths: `/browser-service/**`, set 2026-12-03, so only changes
+in this folder redeploy it), not in a file.
 
 Settings: `BROWSER_TOKEN` (a long random secret, 24+ characters) and `PORT` (Railway sets it).
 The app connects with `BROWSER_SERVICE_URL=ws://<service>.railway.internal:<port>/<BROWSER_TOKEN>`.
@@ -19,7 +20,7 @@ tell anyone who asks the secret address. Railway's health check can point at `/h
 
 ## Staying inside its memory
 
-The service runs in 2 GB, and every open page in Chrome costs memory, so it looks after itself:
+The Railway service's limit is about 7.6 GB (7,629 MB in its health line, checked 2026-12-04), and every open page in Chrome costs memory, so it looks after itself:
 
 - **Idle pages close.** A page whose address and title haven't changed for 30 minutes is closed,
   whichever app connection opened it. The app already closes a workspace's pages five minutes after
@@ -31,6 +32,6 @@ The service runs in 2 GB, and every open page in Chrome costs memory, so it look
   used longest ago is closed, one page at a time and checked again every 15 seconds, until it is
   back under. `MEMORY_HIGH_PERCENT` changes the threshold, and `0` turns it off.
 - **A health line every minute** in the service's log, for example
-  `health: memory 900 MB of 2048 MB, Chrome 550 MB, service 60 MB, 5 pages open in 2 workspaces, 3 idle pages closed`.
+  `health: memory 900 MB of 7629 MB, Chrome 550 MB, service 60 MB, 5 pages open in 2 workspaces, 3 idle pages closed`.
   Memory is the container's own count against its limit; Chrome's figure adds up its processes and
   reads a little high, since memory they share is counted in each.

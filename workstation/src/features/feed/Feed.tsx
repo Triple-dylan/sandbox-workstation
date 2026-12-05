@@ -108,7 +108,7 @@ function CanvasChanges({ proposal }: { proposal: Proposal }) {
 
 /** An agent's suggestion, waiting on a person. */
 export function ApprovalCard({ approvalId }: { approvalId: Id }) {
-  const { s, run, resource, open, user, jump } = useWorkspace();
+  const { s, ui, run, resource, open, user, jump } = useWorkspace();
   const a = s.approvals.find((x) => x.id === approvalId);
   const [editing, setEditing] = useState<string | null>(null);
   if (!a) return null;
@@ -215,17 +215,20 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
               </button>
             </>
           )}
-          {a.status === 'approved' && resource(a.resultResourceId) && (
-            <>
-              {' · '}
-              <button
-                className="link"
-                onClick={() => open({ type: 'page', id: a.resultResourceId! }, true)}
-              >
-                Open {resource(a.resultResourceId)!.title}
-              </button>
-            </>
-          )}
+          {a.status === 'approved' &&
+            resource(a.resultResourceId) &&
+            // No link to the page you are already looking at.
+            !ui.panes.some((t) => t.type === 'page' && t.id === a.resultResourceId) && (
+              <>
+                {' · '}
+                <button
+                  className="link"
+                  onClick={() => open({ type: 'page', id: a.resultResourceId! }, true)}
+                >
+                  Open {resource(a.resultResourceId)!.title}
+                </button>
+              </>
+            )}
         </small>
       )}
     </div>

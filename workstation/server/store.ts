@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { keep, some } from './async.ts';
 import { list, oneOf, type Sql, type Value } from './sql/index.ts';
 import { passageVectors, type PassageVectors } from './sql/vectors.ts';
+import { replaceInDeck } from '../shared/deck.ts';
 import {
   CANVAS_KINDS,
   AGENT_FORMS,
@@ -61,6 +62,12 @@ export class InputError extends Error {
   status = 400;
 }
 /** A change made from a copy that is out of date: someone saved the page since. */
+/** A page's text with `find` replaced once: in a deck, within its slides. Null when not there. */
+function replaceText(page: Resource, find: string, replace: string): string | null {
+  if (page.kind === 'deck') return replaceInDeck(page.body, find, replace);
+  return page.body.includes(find) ? page.body.replace(find, () => replace) : null;
+}
+
 export class StaleError extends Error {
   status = 409;
 }
@@ -2906,11 +2913,9 @@ export class Store {
       if ('filter' in before)
         await this.setSheetLayout(actorId, page.id, { filter: before.filter ?? null });
     } else if (approval.proposal.kind === 'edit-doc') {
-      if (!page.body.includes(approval.proposal.body))
-        throw new InputError('The page has changed since; undo it by hand.');
-      await this.updateResource(actorId, page.id, {
-        body: page.body.replace(approval.proposal.body, () => approval.proposal.title),
-      });
+      const body = replaceText(page, approval.proposal.body, approval.proposal.title);
+      if (body === null) throw new InputError('The page has changed since; undo it by hand.');
+      await this.updateResource(actorId, page.id, { body });
     }
     await this.sql.run(
       `update approvals set status = 'undone', decided_by = ? where id = ?`,
@@ -3032,13 +3037,16 @@ export class Store {
       const page = await this.resource(approval.proposal.resourceId ?? '');
       if (!page || !(await this.canReadResource(actorId, page)))
         throw new AccessError('Not available.');
-      const { title, body, whole } = approval.proposal;
-      if (whole ? page.body !== title : !title || !page.body.includes(title))
+      const { title, whole } = approval.proposal;
+      // A whole-page suggestion applies only to the page exactly as it was suggested against.
+      const body = whole
+        ? page.body === title
+          ? approval.proposal.body
+          : null
+        : replaceText(page, title, approval.proposal.body);
+      if (!title || body === null)
         throw new InputError('The page has changed since this was suggested. Ask again.');
-      await this.updateResource(approval.agentId, page.id, {
-        // A function, so "$&" or "$$" in the new text is written as is.
-        body: whole ? body : page.body.replace(title, () => body),
-      });
+      await this.updateResource(approval.agentId, page.id, { body });
       approval.proposal = { ...approval.proposal, undo: approval.proposal.title };
       await this.sql.run(
         'update approvals set proposal = ? where id = ?',

@@ -293,6 +293,9 @@ export type CellRange = { top: number; left: number; bottom: number; right: numb
 export type Anchor = { resourceId: Id; quote: string; range?: CellRange };
 /** The longest selection kept as an anchor's quote: enough for a few paragraphs, so a selection is never cut short. */
 export const MAX_QUOTE = 2000;
+/** What an agent posts when it could not make a usable answer. The rail offers nothing to do with it. */
+export const NO_ANSWER = "I couldn't put an answer together. Try asking again.";
+
 export type Message = {
   id: Id;
   conversationId: Id;
@@ -525,6 +528,8 @@ export type Snapshot = {
   lastRead: Record<Id, string>;
   /** fallback: what answers, labelled, when the usual provider cannot. */
   runtime: { id: string; label: string; model?: string; fallback?: string };
+  /** Which presence change `presence` reflects; `presence` events with a higher number are newer. */
+  presenceSeq?: number;
   /** How people get in: anyone picks a name (local), or by invitation (hosted). */
   signIn?: 'open' | 'invite';
   /** Whether this person may start a new workspace here. */

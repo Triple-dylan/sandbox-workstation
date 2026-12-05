@@ -2,7 +2,7 @@ import { cellEdits } from '../../shared/formula.ts';
 import { readOp, runOp } from '../../shared/sheetOps.ts';
 import { readCanvasOp, type CanvasPiece } from '../../shared/canvasOps.ts';
 import { exactOnPage } from '../../shared/markdownQuote.ts';
-import type { CellRange, JobKind, Proposal } from '../../shared/types.ts';
+import { NO_ANSWER, type CellRange, type JobKind, type Proposal } from '../../shared/types.ts';
 import type { AgentResult } from './runtime.ts';
 
 /** What an answer is checked against: only things the agent was actually given. */
@@ -205,8 +205,7 @@ export function keepOnlyValid(result: AgentResult, ctx: CheckContext): AgentResu
     );
     delete out.handoff;
   }
-  if (out.malformed && !out.reply)
-    out.reply = "I couldn't put an answer together. Try asking again.";
+  if (out.malformed && !out.reply) out.reply = NO_ANSWER;
   delete out.malformed;
   if (notes.length) out.reply = [out.reply, ...notes].filter(Boolean).join('\n\n');
   return out;

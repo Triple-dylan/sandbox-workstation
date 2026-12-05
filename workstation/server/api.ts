@@ -577,8 +577,21 @@ export class OutsideAgent {
   ) {
     const page = await this.writablePage(pageId);
     const body = typeof input.body === 'string' ? input.body : undefined;
-    if (body !== undefined && page.kind !== 'doc')
-      throw new InputError('Only a doc takes new text here; change a sheet with its cells.');
+    if (body !== undefined && page.kind !== 'doc' && page.kind !== 'deck')
+      throw new InputError(
+        'Only a doc or a deck takes new text here; change a sheet with its cells.',
+      );
+    // A deck's slides, as JSON like the page's: merged with what people are typing in it.
+    if (body !== undefined && page.kind === 'deck') {
+      let slides: unknown;
+      try {
+        slides = JSON.parse(body)?.slides;
+      } catch {
+        slides = undefined;
+      }
+      if (!Array.isArray(slides))
+        throw new InputError('A deck takes JSON like {"slides":[{"title":"…","body":"…"}]}.');
+    }
     const title = typeof input.title === 'string' ? input.title : undefined;
     // Moving into a folder (null: to the top) and archiving need edit access, as renaming does.
     const move = input.parentId !== undefined;

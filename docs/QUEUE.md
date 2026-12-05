@@ -1,25 +1,17 @@
 # PR queue
 
-_Built 2026-11-27 from `docs/WEBAPP.md`, `docs/AUDIT-2026-11-25.md` and the known gaps in `docs/STATE.md`, checked against `main` at #43._ One line per PR, in the suggested order. When a PR lands, remove its line here in the same PR. Before you start one, check `gh pr list` for a PR already in that area.
-
-## Already done from the audit
-
-Audit steps 1–6 shipped in #21 (ask on the sheet, agents change sheets), #22 (workspace agent as the front door, untagged follow-ups, agents asking agents) and #23 (sheets like Excel, Sheets/Excel connectors, the private chat, @people, watched pages, approval levels). Most of step 7 (D1–D2) is also done: asking a teammate's agent sends them a request, and they decide what it shares. A workspace's own agent can't be retired (A1).
+_Re-checked 2026-12-04 against `main` at #189; done items removed._ One line per piece of work still to do, in the suggested order. When a PR lands, remove its line here in the same PR. Before starting one, check `gh pr list`: a number in brackets is an open PR for that line, so continue it rather than starting again.
 
 ## Next, in order
 
-1. **Run the agent evals against the live model.** `STATE.md` says they have never run live (the OpenAI key's daily limit). Fix whatever fails before building more on agents. *Check, may not need a PR.*
-2. **Email sign-in** with an email service such as Resend, for someone who has lost their device (WEBAPP 1).
-3. **Pictures in object storage**, with a pointer kept in the database (WEBAPP 3).
-4. **Two people on one slide**: merge edits as documents already do with Yjs (WEBAPP 4).
-5. **Live updates that send changes**, not a full refetch, over WebSockets (WEBAPP 5).
-6. **One "Waiting for you" place** for every proposal waiting on you (audit C2). Proposals already show where the request came from; no single list was found in the code.
-7. **Teammates' agents show as available or busy** (audit D3). Not found in the code.
-8. **The workspace agent hands off in the open in channels** ("Asking @Finance", the answer threaded under it) (audit A3). Not confirmed in the code; check it first, since it may already work through #22.
-9. **PDF import** (STATE known gaps, WEBAPP 7).
-10. **A Claude runtime on the local server**; it has OpenAI only today (STATE known gaps).
-11. **Saved graph views, saved questions and seen pages on the server**, not only in the browser (STATE known gaps).
-12. **Operations**: backups, error reporting, deleting a person's data, and purging a deleted workspace's rows, which today are only closed off (WEBAPP 9).
-13. **Upload size policy** (WEBAPP 8).
-14. **A TURN relay for window sharing** across office networks (WEBAPP 6).
-15. **Document and file connectors** (Google Docs, Word on OneDrive, Drive, OneDrive), chosen by what real projects use (audit G5). Only when there is demand.
+1. **Re-run the agent evals against the live model.** `evals/run.ts` has nine cases; the last recorded live run was 6/6 on 2026-11-24, before the sheet, hand-off and privacy cases were added. Fix whatever fails before building more on agents. *Check, may not need a PR.*
+2. **Email sign-in** for someone who has lost their device, through an email service such as Resend (WEBAPP 1). (#186)
+3. **Pictures in object storage**, with a pointer kept in the database, and an **upload size policy**; today every request body has one 1 MB cap (WEBAPP 2 and 7). (#187)
+4. **Live updates that send changes**, not a full refetch (WEBAPP 3).
+5. **Error reporting.** Nothing reports server or browser errors today.
+6. **One "Waiting for you" place** for every proposal waiting on you (audit C2). Today each page shows how many are waiting on you; there is no single list.
+7. **A teammate's own agent shows whether it is free** before you ask it (audit D3). Teammates already see when any agent is working and on which page, and seats show connected or last seen.
+8. **PDF import** (WEBAPP 6).
+9. **Saved graph views, saved questions and seen pages on the server**, not only in the browser (`src/app/saved.ts` keeps them in `localStorage`).
+10. **A TURN relay for window sharing** across office networks (WEBAPP 5).
+11. **Document and file connectors** (Google Docs, Word on OneDrive, Drive, OneDrive), chosen by what real projects use (audit G5). Only when there is demand. Sheets, Excel and GitHub issues and pull requests are already connectors.
