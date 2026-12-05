@@ -155,7 +155,7 @@ export class GitHub {
       userId,
       new Date().toISOString(),
     );
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
     void this.pullSpace(started.spaceId).catch(() => undefined);
     return { spaceId: started.spaceId, account };
   }
@@ -169,7 +169,7 @@ export class GitHub {
       `Not syncing: ${who} removed GitHub from this workspace. It keeps its last copy.`,
       spaceId,
     );
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
   }
 
   private async install(spaceId: Id) {
@@ -233,7 +233,7 @@ export class GitHub {
       JSON.stringify(item),
       new Date().toISOString(),
     );
-    this.store.changed();
+    this.store.changed({ type: 'other', touched: { parts: true } });
     return { id: page.id, title: page.title, existing: false };
   }
 
@@ -317,7 +317,7 @@ export class GitHub {
             error,
             resourceId,
           );
-          this.store.changed();
+          this.store.changed({ type: 'other', touched: { parts: true } });
         }
       };
       if (!install)
@@ -348,7 +348,8 @@ export class GitHub {
         resourceId,
       );
       // Screens refresh only when something they show changed, not on every quiet check.
-      if (data !== row.data || row.error) this.store.changed();
+      if (data !== row.data || row.error)
+        this.store.changed({ type: 'other', touched: { parts: true } });
     } catch (error) {
       console.error('github', error);
     } finally {

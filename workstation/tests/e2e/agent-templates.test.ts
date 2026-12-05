@@ -86,7 +86,7 @@ test('a new agent: picking Researcher fills the form, and Create gives it the te
   assert.equal(made!.character?.form, 'searching');
 });
 
-test('a new agent that runs elsewhere: picking Codex names it, and its setup line comes first', async () => {
+test('a new agent that runs elsewhere: picking Codex names it, and it signs in with no token', async () => {
   const page = await join('Tomas', 'Workshop');
   if (await page.locator('.shell.list-hidden').count()) await page.locator('.space-rail').hover();
   await page.getByRole('button', { name: 'New agent' }).click();
@@ -99,8 +99,14 @@ test('a new agent that runs elsewhere: picking Codex names it, and its setup lin
     .click();
   assert.equal(await form.getByLabel('Name').inputValue(), 'Codex');
   await form.locator('.list-new-says', { hasText: 'wait for someone to accept' }).waitFor();
-  await form.getByRole('button', { name: 'Create and get a token' }).click();
-  const first = page.locator('.seat-line').first();
+  // Codex signs in from its browser, so no token is made or shown: its setup line is the address.
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  const first = page.locator('.seat-steps .seat-line').first();
   await first.waitFor();
-  assert.match(await first.innerText(), /^Codex/);
+  const line = await first.innerText();
+  assert.match(line, /^Codex/);
+  assert.match(line, /codex mcp add sandbox --url \S+\/mcp/);
+  assert.doesNotMatch(line, /sbx_/);
+  assert.equal(await page.locator('.seat-token').count(), 0);
+  await page.locator('.seat-live', { hasText: 'Waiting for it to sign in' }).waitFor();
 });

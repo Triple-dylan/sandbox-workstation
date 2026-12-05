@@ -41,6 +41,10 @@ test('seat presence: never connected, connected when it signs in, idle after, of
   const earlier = new Date(Date.now() - 11 * 60_000).toISOString();
   await store.sql.run('update agent_tokens set last_used_at = ? where agent_id = ?', earlier, id);
   assert.deepEqual((await seats.presence([id]))[id], { state: 'idle', seenAt: earlier });
+  // Going quiet is noticed in the minute it happens (so open lists are told), and only then.
+  const quietAt = Date.parse(earlier) + 10 * 60_000;
+  assert.equal(await seats.wentQuiet(quietAt - 60_000, quietAt), true);
+  assert.equal(await seats.wentQuiet(quietAt, quietAt + 60_000), false);
 
   // With every token revoked, it can't connect at all.
   await seats.retire(dylan.id, id);

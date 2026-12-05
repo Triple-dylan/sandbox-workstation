@@ -25,7 +25,7 @@ Settled with Dylan on 2026-11-12 from six drawn screens ("rebuild around these")
 2. **Pages.** Documents, sheets, decks and canvases. A canvas is one kind of page, not the home: a Lucid-like board where the other pages can sit as live cards. Every page carries its own feed.
 3. **Channels.** Conversations are pages too, in the Discord/Teams sense: channels, direct messages, threads, pinned pages, live pieces of a page inside a message.
 4. **Graph.** Not the home. It is each person's own view for traversing everything they can see in a space, private and shared, and for asking their agent about it without being sent somewhere else. Filters and saved views are how a large corpus stays easy.
-5. **Agents.** A roster of named agents, each drawn as its own Tiles mark (a 3×3 pattern in its own colour) with real states. Your own agent is the floating bar on every screen: private, an orchestrator that answers about what is on screen, hands work to the space's agents and drafts replies for you to send. Space agents are shared, addressed deliberately in channels and in comments on pages, and suggest changes a person accepts.
+5. **Agents.** A roster of named agents, each drawn as its own Tiles mark (a 3×3 pattern in its own colour) with real states. Your own agent is the rail on the right of every screen: private, an orchestrator that answers about what is on screen, hands work to the space's agents and drafts replies for you to send. Space agents are shared, addressed deliberately in channels and in comments on pages, and suggest changes a person accepts.
 6. **What needs you** is marked where it lives (the page, the person, the channel), never gathered into a page of its own.
 7. **Together.** Shared spaces. People and agents work in the same pages; a canvas is arranged together.
 
@@ -40,4 +40,4 @@ Settled with Dylan on 2026-11-12 from six drawn screens ("rebuild around these")
 
 ## Working rules (from Dylan's own bot rules in `mimirs-well`)
 
-Work out the goal behind an ask. Short replies. One tight question at most. No terminal commands for Dylan. Finish and merge; do not hand over PRs to review. Do not resurface settled issues.
+Work out the goal behind an ask. Short replies. One tight question at most. No terminal commands for Dylan. Finish the work; merge only with green CI and Dylan's go-ahead, after he has seen it running. Do not resurface settled issues.
