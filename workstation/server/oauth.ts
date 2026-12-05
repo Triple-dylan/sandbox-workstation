@@ -84,6 +84,15 @@ function sameRedirect(registered: string, given: string) {
   }
 }
 
+/** A CSP source for a redirect address: its origin, or its scheme for an app's own scheme. */
+const formTarget = (uri: string) => {
+  const u = new URL(uri);
+  return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : u.protocol;
+};
+
+/** A name to compare by: lowercase, letters and digits only. */
+const plainName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
 export class OAuth {
   private store: Store;
   private seats: Seats;
@@ -135,14 +144,17 @@ export class OAuth {
       res.end(JSON.stringify(data));
       return true;
     };
-    const page = (status: number, title: string, inner: string) => {
+    // sendTo: where the Allow form's answer redirects (the client's address). Browsers check
+    // form-action across that redirect too, so it is allowed beside 'self'.
+    const page = (status: number, title: string, inner: string, sendTo?: string) => {
       res.writeHead(status, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
         'x-frame-options': 'DENY',
-        'content-security-policy':
-          "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
-        'referrer-policy': 'no-referrer',
+        'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${sendTo ? ` ${sendTo}` : ''}`,
+        // same-origin, not no-referrer: with no-referrer a browser posts the Allow form with
+        // "Origin: null", which the Origin check below refuses. Other sites still get no referrer.
+        'referrer-policy': 'same-origin',
       });
       res.end(
         `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${inner}</main></body></html>`,
@@ -273,14 +285,23 @@ export class OAuth {
         at: Date.now(),
       });
       const seats = (await this.seats.mine(me.id)).filter((s) => !s.agent.retired);
+      // Chosen to start with: the agent waiting for this sign-in, that is one that has never signed
+      // in, named like the client if one is ("Claude Code" for Claude Code), else the newest.
+      const waiting = seats.filter((s) => !s.tokens.some((t) => t.lastUsedAt));
+      const wanted = plainName(client.name);
+      const chosen = (
+        waiting.findLast((s) => plainName(s.agent.name).includes(wanted)) ??
+        waiting.at(-1) ??
+        seats[0]
+      )?.agent.id;
       const spaces = (
         await each(await this.store.memberSpaces(me.id), (id) => this.store.space(id))
       ).filter((s) => !!s && s.kind === 'project');
       const host = new URL(redirectUri).host || new URL(redirectUri).protocol;
       const choices = [
         ...seats.map(
-          (s, i) =>
-            `<label class="choice"><input type="radio" name="agent" value="${esc(s.agent.id)}"${i === 0 ? ' checked' : ''}> <span><b>${esc(s.agent.name)}</b><small>${s.spaceIds.length} workspace${s.spaceIds.length === 1 ? '' : 's'}</small></span></label>`,
+          (s) =>
+            `<label class="choice"><input type="radio" name="agent" value="${esc(s.agent.id)}"${s.agent.id === chosen ? ' checked' : ''}> <span><b>${esc(s.agent.name)}</b><small>${s.spaceIds.length} workspace${s.spaceIds.length === 1 ? '' : 's'}</small></span></label>`,
         ),
         `<label class="choice"><input type="radio" name="agent" value="new"${seats.length ? '' : ' checked'}> <span><b>A new agent</b><input name="name" maxlength="40" value="${esc(client.name)}" aria-label="Its name"><select name="spaceId" aria-label="Its workspace">${spaces.map((s) => `<option value="${esc(s!.id)}">In ${esc(s!.name)}</option>`).join('')}<option value="">In no workspace yet</option></select></span></label>`,
       ].join('');
@@ -295,6 +316,7 @@ export class OAuth {
 <p class="muted">After you allow it, you go back to ${esc(host)}. You can sign it out from the agent's page in Sandbox.</p>
 <div class="buttons"><button name="decision" value="deny">Cancel</button><button class="primary" name="decision" value="allow">Allow</button></div>
 </form>`,
+        formTarget(redirectUri),
       );
     }
 
@@ -328,11 +350,10 @@ export class OAuth {
             await this.seats.create(me.id, {
               name: form.get('name') || pending.client.name,
               spaceId: form.get('spaceId') || null,
+              // This sign-in gets its own token, named for the client.
+              token: false,
             })
           ).seat.agent.id;
-          // Its first token was made with it; this sign-in gets its own, named for the client.
-          const first = (await this.seats.seat(agentId)).tokens[0];
-          if (first) await this.seats.revokeToken(me.id, agentId, first.id);
         } else {
           const seat = (await this.seats.mine(me.id)).find((s) => s.agent.id === agentId);
           if (!seat || seat.agent.retired) throw new Error('Not your agent.');

@@ -26,7 +26,7 @@ Done from this list: the hosted database (Postgres, 2026-12-01), backups and pur
 
 1. **Email sign-in.** Built (#186, see "Ready now"); it is switched on once Resend is set up ("Turning on email sign-in" below).
 2. **Files out of the database.** Pictures are stored inline as text. Move them to object storage and keep a pointer. (#187)
-3. **Live updates at scale.** Each change tells every browser to refetch everything it can see; with realistic data that is about 4 MB a time (measured in the 2026-12-04 audit, #196). Send changes, not snapshots.
+3. **Live updates at scale.** Done: every change goes out as the records it touched, scoped to who may see them (STATE 2026-12-04). A full snapshot is fetched on load, after a server restart or a long gap, and by the people concerned when who may see what changes. WebSockets are optional.
 4. **Error reporting.** Nothing reports server or browser errors today.
 5. **Relay for window sharing.** Across office networks, direct browser-to-browser connections often fail; a TURN relay is needed.
 6. **Retrieval at scale.** Vectors use pgvector with an HNSW index on Postgres; keyword ranking is still rebuilt in memory. PDF import is not built.
