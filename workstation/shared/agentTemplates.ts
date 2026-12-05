@@ -142,6 +142,12 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
     approvals: 'small',
     skills: [
       {
+        name: 'Review pinned pages',
+        description:
+          'When asked to check the pinned pages, or when something new contradicts one of them.',
+        body: '1. Read every pinned page.\n2. List each line that is out of date, repeats another pinned page or disagrees with one, quoting it and naming the page.\n3. Propose the fix as an edit to that page, keeping the rest as it is.\n4. Point out a pinned page that runs longer than it needs to, and suggest what to cut.\n5. Ask before unpinning anything.',
+      },
+      {
         name: 'File an import',
         description: 'When a new file or import arrives.',
         body: '1. Say in one line what it is.\n2. Suggest the folder it belongs in and the pages it relates to.\n3. Offer a page that organises it.',
