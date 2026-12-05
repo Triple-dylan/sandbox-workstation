@@ -76,6 +76,8 @@ export type AgentTask = {
     pinned: { title: string; kind: string; body: string }[];
     /** Other agents this agent may hand work to, by name. */
     colleagues: { name: string; purpose: string }[];
+    /** Services added to the workspace whose tools this agent can call while answering. */
+    services?: string[];
     /** A change this agent suggested here that is still waiting: a follow-up revises it. */
     pendingProposal?: { kind: string; title: string; body: string } | null;
   };
@@ -109,8 +111,25 @@ export type AgentResult = {
   tokens?: number;
   /** The model's output could not be read as the required JSON. */
   malformed?: boolean;
+  /** The services whose tools the answer used, by name, so the reply can say so. */
+  used?: string[];
   /** Set when someone other than the usual runtime answered (the fallback), so the reply says so. */
   runtime?: string;
+};
+
+/** A tool from an MCP server added to the workspace, offered to the model as a function. */
+export type ToolSpec = {
+  /** Unique across the toolbox, safe as a function name: the server and the tool. */
+  name: string;
+  server: string;
+  description: string;
+  parameters: Record<string, unknown>;
+};
+/** Tools an agent may call while it answers: only ones their server says change nothing. */
+export type ToolBox = {
+  tools: ToolSpec[];
+  /** Runs one and returns what it said, as text for the model. Never throws. */
+  call(name: string, args: Record<string, unknown>): Promise<string>;
 };
 
 export interface AgentRuntime {
@@ -119,7 +138,7 @@ export interface AgentRuntime {
   model?: string;
   /** What answers instead when this runtime's provider cannot. */
   fallback?: string;
-  run(task: AgentTask): Promise<AgentResult>;
+  run(task: AgentTask, tools?: ToolBox | null): Promise<AgentResult>;
 }
 
 export class BudgetExceeded extends Error {}

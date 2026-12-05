@@ -170,6 +170,7 @@ export async function createApp(options: AppOptions) {
   const connectors = new Connectors(store, env, options.providers);
   const github = new GitHub(store, env, options.github);
   const mcpServers = new McpServers(store, options.mcpNet, { checkEvery: options.mcpCheckEvery });
+  engine.toolsFor = (spaceId) => mcpServers.toolbox(spaceId);
   const collab = new Collab(store);
   const seats = new Seats(store);
   // Before webhooks: an answer to a seat's ask is marked before its event goes out.

@@ -592,6 +592,11 @@ export function Rail({ docked }: { docked: boolean }) {
             `${user(m.authorId)?.name} · only you see this`
           )}
           {m.runtime === 'scripted' && <span className="tag">scripted stand-in</span>}
+          {m.used?.length ? (
+            <span className="tag" title="It used these services' tools to answer">
+              via {m.used.join(', ')}
+            </span>
+          ) : null}
           {m.runtime === 'nous' && (
             <span className="tag" title="OpenAI could not answer, so Claude Sonnet 5.5 did">
               Claude Sonnet 5.5 · OpenAI unavailable

@@ -35,7 +35,7 @@ import {
 import { AnswerCache, Retriever } from './retrieve.ts';
 import { VectorIndex, type Embedder } from './embed.ts';
 import { fitToPage, keepOnlyValid, problemsWith, type CheckContext } from './checks.ts';
-import type { AgentResult } from './runtime.ts';
+import type { AgentResult, ToolBox } from './runtime.ts';
 
 const PROACTIVE_COOLDOWN_MS = 120_000;
 const MAINTENANCE_DELAY_MS = 2_500;
@@ -67,6 +67,13 @@ export class AgentEngine {
   >();
   /** Each canvas's pieces by the names a task's agent read them by ("#3"), kept beside the task. */
   private canvasNames = new WeakMap<AgentTask, Map<Id, Map<string, CanvasPiece>>>();
+  /** The tools each task's agent may call, kept beside the task rather than sent to the model. */
+  private toolboxes = new WeakMap<AgentTask, ToolBox>();
+  /**
+   * Tools from the MCP servers added to a workspace, set by the app. Only ones their server says
+   * change nothing; null when there are none.
+   */
+  toolsFor: ((spaceId: Id) => Promise<ToolBox | null>) | null = null;
   /** When each person last had a model answer, for the per-minute limit. */
   private recentAsks = new Map<Id, number[]>();
   constructor(
@@ -929,6 +936,14 @@ export class AgentEngine {
       !!relay,
       focusOn,
     );
+    // Live services added to this workspace, for answers to people (not upkeep or check-ins).
+    if (this.toolsFor && (kind === 'ask' || kind === 'instruction' || kind === 'delegation')) {
+      const tools = await this.toolsFor(spaceId).catch(() => null);
+      if (tools?.tools.length) {
+        this.toolboxes.set(task, tools);
+        task.context.services = [...new Set(tools.tools.map((t) => t.server))];
+      }
+    }
     // Meaning-based search alongside keywords. Pages without vectors yet are embedded in the
     // background and still found by keyword this time; any embedding failure leaves keywords alone.
     const pages = this.searchable.get(task);
@@ -967,12 +982,20 @@ export class AgentEngine {
       const requester =
         asker && (asker.kind === 'human' || asker.role === 'outside') ? asker.id : null;
       if (!remembered) await this.guard(task.spaceName, spaceId, requester);
-      result = remembered ?? (await this.runtime.run(task));
+      result = remembered ?? (await this.runtime.run(task, this.toolboxes.get(task)));
       if (!remembered) {
         if (result.tokens) await this.store.addAgentUsage(spaceId, requester, result.tokens);
         result = await this.checked(result, task, agent, conversation, trigger, spaceId, requester);
       }
-      if (cacheable && !remembered && !result.proposal && !result.handoff && result.reply)
+      // An answer from a live service is never reused: the service may have changed since.
+      if (
+        cacheable &&
+        !remembered &&
+        !result.proposal &&
+        !result.handoff &&
+        !result.used?.length &&
+        result.reply
+      )
         this.answers.set(key, result);
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Unknown error';
@@ -1102,6 +1125,7 @@ export class AgentEngine {
             .filter(Boolean)
             .slice(0, 3),
           read: await this.readList(task, conversation, trigger),
+          used: result.used,
         },
       );
     // Passing part of the job to a colleague: it answers in the same conversation, visibly as itself.
@@ -1304,10 +1328,10 @@ export class AgentEngine {
     if (!problems.length) return first;
     let answer = first;
     try {
-      answer = await this.runtime.run({
-        ...task,
-        feedback: problems.map((p) => `- ${p}`).join('\n'),
-      });
+      answer = await this.runtime.run(
+        { ...task, feedback: problems.map((p) => `- ${p}`).join('\n') },
+        this.toolboxes.get(task),
+      );
       if (answer.proposal?.kind === 'edit-canvas' && !named.has(answer.proposal.title))
         named.set(
           answer.proposal.title,
@@ -1334,7 +1358,7 @@ export class AgentEngine {
     approvalId?: Id,
     sourceIds: Id[] = [],
     relay: boolean | { askedBy: Id } = false,
-    more: { replies?: string[]; read?: string[] } = {},
+    more: { replies?: string[]; read?: string[]; used?: string[] } = {},
   ) {
     await this.store.postMessage(
       agent.id,
@@ -1354,6 +1378,7 @@ export class AgentEngine {
         relay: !!relay,
         replies: more.replies,
         read: more.read,
+        used: more.used,
         ...(typeof relay === 'object'
           ? { asked: { agentId: relay.askedBy, request: job.request } }
           : {}),

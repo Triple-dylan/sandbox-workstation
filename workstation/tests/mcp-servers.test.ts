@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.ts';
 import { testDatabase } from './postgres-helper.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
+import type { AgentRuntime } from '../server/agents/runtime.ts';
 
 const opened: { close(): Promise<void> | void }[] = [];
 afterEach(async () => {
@@ -24,7 +25,7 @@ const readBody = (req: IncomingMessage) =>
  * through OAuth with dynamic registration and PKCE, `/keyed/mcp` takes a fixed key.
  */
 async function fakeServers() {
-  const state = { challenge: '', revoked: false, registered: 0 };
+  const state = { challenge: '', revoked: false, registered: 0, calls: [] as any[] };
   const tools = [
     { name: 'lookup', description: 'Looks a thing up.', annotations: { readOnlyHint: true } },
     { name: 'write_note', description: 'Writes a note.' },
@@ -65,6 +66,14 @@ async function fakeServers() {
         return res.end(
           `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools } })}\n\n`,
         );
+      }
+      if (msg.method === 'tools/call') {
+        state.calls.push(msg.params);
+        return json(200, {
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { content: [{ type: 'text', text: `found ${msg.params.arguments.q}` }] },
+        });
       }
       return json(200, { jsonrpc: '2.0', id: msg.id, error: { message: 'no' } });
     }
@@ -252,4 +261,166 @@ test('mcp servers: only https addresses on the public web', async () => {
     url: 'https://169.254.169.254/mcp',
   });
   assert.match((await metadata.json()).error, /not reachable from Sandbox/);
+});
+
+test('mcp servers: agents call the tools that change nothing, and such answers are never reused', async () => {
+  const fake = await fakeServers();
+  const seen: { services?: string[]; tools: string[] }[] = [];
+  const runtime: AgentRuntime = {
+    id: 'stub',
+    label: 'Stub',
+    async run(task, tools) {
+      seen.push({ services: task.context.services, tools: tools?.tools.map((t) => t.name) ?? [] });
+      if (!tools) return { reply: 'No tools.' };
+      return {
+        reply: `From Fake: ${await tools.call(tools.tools[0].name, { q: 'rockets' })}`,
+        used: ['Fake'],
+      };
+    },
+  };
+  const app = await createApp({
+    database: await testDatabase(),
+    staticDir: null,
+    runtime,
+    maintenanceDelayMs: 5,
+    mcpCheckEvery: 0,
+    mcpNet: { fetch, mayReach: async () => true, insecure: true },
+  });
+  opened.push(app);
+  const { store, engine, mcpServers } = app;
+  const priya = await store.createHuman('Priya');
+  const launch = await store.createProject(priya.id, 'Launch');
+  const agent = (await store.projectAgent(launch.id))!;
+  const general = (
+    await store.snapshot(priya.id, [], { id: 'stub', label: 'Stub' })
+  ).conversations.find((c) => c.kind === 'channel' && c.spaceId === launch.id)!;
+  const ask = async () => {
+    const m = await store.postMessage(priya.id, {
+      conversationId: general.id,
+      text: 'What do we know about rockets?',
+      addressedTo: agent.id,
+    });
+    await engine.idle();
+    const snap = await store.snapshot(priya.id, [], { id: 'stub', label: 'Stub' });
+    return snap.messages.find((x) => x.authorId === agent.id && x.replyTo === m.id)!;
+  };
+
+  // Nothing added: no tools, no services.
+  assert.equal((await ask()).text, 'No tools.');
+  assert.ok(seen.every((x) => !x.services && !x.tools.length));
+
+  await mcpServers.add(
+    priya.id,
+    { spaceId: launch.id, url: `${fake.base}/open/mcp` },
+    'http://x/cb',
+  );
+  const reply = await ask();
+  assert.equal(reply.text, 'From Fake: found rockets');
+  assert.deepEqual(reply.used, ['Fake'], 'the reply says which service it used');
+  assert.deepEqual(
+    seen.find((x) => x.tools.length),
+    { services: ['Fake'], tools: ['fake__lookup'] },
+    'only the read-only tool is offered',
+  );
+  assert.deepEqual(fake.state.calls, [{ name: 'lookup', arguments: { q: 'rockets' } }]);
+
+  // The same question again asks the service again.
+  await ask();
+  assert.equal(fake.state.calls.length, 2);
+});
+
+test('openai runtime: offers tools, runs the calls the model asks for, then answers', async () => {
+  const { createOpenAIRuntime } = await import('../server/agents/openai.ts');
+  const bodies: any[] = [];
+  const answers = [
+    {
+      usage: { total_tokens: 50 },
+      choices: [
+        {
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'c1',
+                type: 'function',
+                function: { name: 'fake__lookup', arguments: '{"q":"rockets"}' },
+              },
+            ],
+          },
+        },
+      ],
+    },
+    // Written with reasoning off, so it is asked for again without tools.
+    {
+      usage: { total_tokens: 30 },
+      choices: [{ message: { content: JSON.stringify({ reply: 'draft' }) } }],
+    },
+    {
+      usage: { total_tokens: 70 },
+      choices: [{ message: { content: JSON.stringify({ reply: 'From Fake: 42 rockets.' }) } }],
+    },
+  ];
+  const fakeFetch = (async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(answers.shift()), { status: 200 });
+  }) as unknown as typeof fetch;
+  let usage = 0;
+  const runtime = createOpenAIRuntime({
+    apiKey: 'sk-test-not-real',
+    dailyTokenLimit: 10_000,
+    usageToday: () => usage,
+    addUsage: (t) => void (usage += t),
+    fetch: fakeFetch,
+  });
+  const called: unknown[] = [];
+  const task = {
+    kind: 'ask',
+    agent: { name: 'A', role: 'project', front: true, purpose: '', instructions: '', skills: [] },
+    spaceName: 'Launch',
+    requester: 'Priya',
+    request: 'How many rockets?',
+    conversation: { kind: 'channel', title: 'general' },
+    anchor: null,
+    context: {
+      orientation: null,
+      resources: [],
+      passages: [],
+      recent: [],
+      plan: [],
+      members: [],
+      focus: [],
+      pinned: [],
+      colleagues: [],
+      services: ['Fake'],
+    },
+  } as any;
+  const result = await runtime.run(task, {
+    tools: [
+      {
+        name: 'fake__lookup',
+        server: 'Fake',
+        description: 'Fake: lookup',
+        parameters: { type: 'object' },
+      },
+    ],
+    call: async (name, args) => {
+      called.push([name, args]);
+      return '42';
+    },
+  });
+  assert.equal(result.reply, 'From Fake: 42 rockets.');
+  assert.deepEqual(result.used, ['Fake']);
+  assert.equal(result.tokens, 150);
+  assert.deepEqual(called, [['fake__lookup', { q: 'rockets' }]]);
+  assert.equal(bodies[0].tools[0].function.name, 'fake__lookup');
+  assert.equal(bodies[1].messages.at(-1).role, 'tool');
+  assert.equal(bodies[1].messages.at(-1).content, '42');
+  assert.equal(
+    bodies[0].reasoning_effort,
+    'none',
+    'gpt-6-luna takes tools only with reasoning off',
+  );
+  assert.equal(bodies.length, 3);
+  assert.equal(bodies[2].tools, undefined, 'the answer is written without tools');
+  assert.equal(bodies[2].reasoning_effort, undefined);
 });
