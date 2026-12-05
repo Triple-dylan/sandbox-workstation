@@ -286,16 +286,19 @@ export class SharedBrowsers {
       }
       // Chrome sends a frame only when the page paints. A page that finished loading before the
       // stream started (a quick local page, a tab switched back to) may not paint again, leaving
-      // the screen blank, so the first picture is taken now unless one has already come.
-      if (started && room.cast === cast && !painted) {
-        const shot = (await cast
-          .send('Page.captureScreenshot', { format: 'jpeg', quality: 70 })
-          .catch(() => null)) as { data: string } | null;
-        if (shot && room.cast === cast && !painted) {
-          room.frame = shot.data;
-          this.send(room, { t: 'frame', data: shot.data });
-        }
-      }
+      // the screen blank, so the first picture is taken now unless one has already come. It is a
+      // side task with a time limit: Chrome can hold a screenshot until the page next draws.
+      if (started && room.cast === cast)
+        void (async () => {
+          const shot = (await Promise.race([
+            cast.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 }),
+            new Promise((r) => setTimeout(r, 5_000).unref?.()),
+          ]).catch(() => null)) as { data?: string } | null | undefined;
+          if (shot?.data && room.cast === cast && !painted) {
+            room.frame = shot.data;
+            this.send(room, { t: 'frame', data: shot.data });
+          }
+        })();
     }
     this.state(room);
     void this.remember(room);
