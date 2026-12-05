@@ -278,6 +278,14 @@ test('shared browser: when the service restarts, watchers are let go and the pag
     end: () => {},
   });
   await app.browsers.watch(page.id, lee.id, res2 as any);
+  for (let i = 0; i < 100 && !again.some((m) => m.t === 'frame'); i++)
+    await new Promise((r) => setTimeout(r, 50));
+  if (!again.some((m) => m.t === 'frame'))
+    console.log(
+      'DIAG',
+      JSON.stringify(again.map((m) => (m.t === 'state' ? m : { t: m.t, text: m.text }))),
+      JSON.stringify(seen.map((m) => (m.t === 'frame' ? 'frame' : m))).slice(0, 3000),
+    );
   await until(() => again.some((m) => m.t === 'frame'), 'the reopened page streams again');
   await until(
     () => again.some((m) => m.t === 'state' && m.tabs[0]?.url === url),
