@@ -38,9 +38,9 @@ What it covers and what it doesn't: the journeys run against a **fresh local bui
 
 ## Live
 
-`verify.sh live` runs `scripts/live.mjs` against `LIVE_URL` (default `https://sandbox-workstation-production.up.railway.app`), read-only: `/healthz` is 200 with `ok: true`; `persistent: true` (the database is on the `/data` volume); backups exist and are not stale; `/` serves the app. Writes `live.json`.
+`verify.sh live` runs `scripts/live.mjs` against `LIVE_URL` (default `https://sandbox-workstation-production.up.railway.app`), read-only: `/healthz` is 200 with `ok: true`; the database is kept across deploys (`storage: postgres`, the live copy; or `persistent: true` on a SQLite file); backups exist and are not stale (they are written to the `/data` volume, so this is also the volume check); `/` serves the app. Writes `live.json`.
 
-For the deploys, use the Railway tools on project `sandbox-workstation` (`98eb9a21-7f35-4b0a-8e3d-e2e816d638b8`): `describe-service` for `sandbox-workstation` (`f93c7ffb-8b70-4535-8075-dc71a716be41`) and `browser` (`49a13211-14d1-4e42-b8fa-38c764adb76e`); each `latestDeployment.status` should be `SUCCESS`. The browser service has no public address, so this is the only check it gets from here.
+For the deploys, use the Railway tools on project `sandbox-workstation` (`98eb9a21-7f35-4b0a-8e3d-e2e816d638b8`): `describe-service` for `sandbox-workstation` (`f93c7ffb-8b70-4535-8075-dc71a716be41`) and `browser` (`49a13211-14d1-4e42-b8fa-38c764adb76e`); each `latestDeployment.status` should be `SUCCESS`, or `SKIPPED` for `browser` when the merge didn't touch `browser-service/` (its watch paths). The browser service has no public address, so this is the only check it gets from here.
 
 ## Evidence
 

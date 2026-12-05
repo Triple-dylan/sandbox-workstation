@@ -162,7 +162,9 @@ function provider(p: {
         body: JSON.stringify({
           model: p.model,
           response_format: format(),
-          max_completion_tokens: 900,
+          // Room for a whole page rewritten as a suggestion, plus the model's reasoning. At 900 a
+          // whole-page draft ran out and came back empty (2026-12-03). Only tokens used are billed.
+          max_completion_tokens: 8000,
           messages: [
             // The whole prompt in one message, steady parts first, so the provider's prefix cache applies.
             { role: 'user', content: taskPrompt(task) },
@@ -213,6 +215,20 @@ function provider(p: {
       parsed = { reply: String(data?.choices?.[0]?.message?.content ?? '') };
       malformed = true;
     }
+    const finish = data?.choices?.[0]?.finish_reason;
+    // An answer cut off at the length limit would be cut off again on a retry: say so plainly.
+    if (malformed && finish === 'length') {
+      parsed = {
+        reply:
+          "My answer ran past its length limit before it was finished, so I haven't suggested anything. Ask for one part of the page at a time.",
+      };
+      malformed = false;
+    }
+    // Say why an answer was unusable, so the server log has the real reason. Never the content.
+    if (malformed || finish === 'length')
+      console.warn(
+        `${p.name} answer was not usable: finish ${finish ?? 'unknown'}, ${String(data?.choices?.[0]?.message?.content ?? '').length} characters.`,
+      );
     return {
       result: { ...readResult(parsed), tokens, ...(malformed ? { malformed } : {}) },
       // Nous reports what each call cost; OpenAI does not.

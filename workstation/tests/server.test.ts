@@ -514,6 +514,34 @@ test('openai runtime: waits and retries when rate limited, then says so plainly'
   assert.equal(broke.calls(), 1);
 });
 
+test('openai runtime: a whole-page draft has room, and one cut off at the limit says so', async () => {
+  const sent: { max_completion_tokens: number }[] = [];
+  let calls = 0;
+  const runtime = createOpenAIRuntime({
+    apiKey: PLACEHOLDER_KEY,
+    dailyTokenLimit: 1e9,
+    usageToday: () => 0,
+    addUsage: () => {},
+    fetch: (async (_url: string, init: RequestInit) => {
+      calls++;
+      sent.push(JSON.parse(String(init.body)));
+      // What gpt-6-luna sent back on 2026-12-03 when its reasoning used up the allowance.
+      return new Response(
+        JSON.stringify({
+          usage: { total_tokens: 900 },
+          choices: [{ finish_reason: 'length', message: { content: '' } }],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch,
+  });
+  const result = await runtime.run({ request: 'restructure this page', context: {} } as never);
+  assert.ok(sent[0].max_completion_tokens >= 4000, 'room for a page rewritten as a suggestion');
+  assert.match(result.reply ?? '', /ran past its length limit/);
+  assert.equal(result.malformed, undefined, 'not retried: a retry would be cut off the same way');
+  assert.equal(calls, 1);
+});
+
 test('fallback: Claude Sonnet 5.5 on Nous answers only when OpenAI cannot, labelled and counted', async () => {
   const answer = (reply: string, extra: Record<string, unknown> = {}) =>
     new Response(
@@ -3065,4 +3093,52 @@ test('your private space: a file your agent could not read is said in your priva
   await engine.idle();
   const said = (await store.messages((await store.privateChat(dylan.id))!.id, 10)).at(-1)!;
   assert.match(said.text, /couldn't finish that: The model is busy/);
+});
+
+test('restructuring a long page: the agent reads all of it and suggests the whole page, which Accept applies', async () => {
+  const sections = Array.from(
+    { length: 12 },
+    (_, i) => `## Section ${i + 1}\n\n${`Point ${i + 1} costs $${i + 10}. `.repeat(40)}`,
+  );
+  const original = `# Field notes\n\n${sections.join('\n\n')}`;
+  assert.ok(original.length > 8000);
+  // "$$" and "$&" are written as they are, not read as replacement patterns.
+  const restructured = `# Field notes\n\n${[...sections].reverse().join('\n\n')}\n\nTotal $$ and $& kept.`;
+  let seen = '';
+  const runtime: AgentRuntime = {
+    id: 'probe',
+    label: 'Probe',
+    async run(task) {
+      if (task.kind === 'maintenance' || task.kind === 'proactive') return {};
+      seen = JSON.stringify(task.context.focus);
+      return {
+        reply: 'Reordered the sections.',
+        proposal: { kind: 'edit-doc', title: '(whole page)', body: restructured },
+      };
+    },
+  };
+  const { store, engine, dylan, project, agent, snap } = await setup(runtime);
+  const page = await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'doc',
+    title: 'Field notes',
+    body: original,
+  });
+  const feed = await store.openDiscussion(dylan.id, page.id);
+  await store.postMessage(dylan.id, {
+    conversationId: feed.id,
+    text: 'restructure this page',
+    addressedTo: agent.id,
+  });
+  await engine.idle();
+  // The whole page reached the agent, not its first 6,000 characters.
+  assert.ok(seen.includes('## Section 12'));
+  const approval = (await snap(dylan.id)).approvals.find((a) => a.proposal.kind === 'edit-doc')!;
+  assert.ok(approval, 'a suggestion was made');
+  assert.equal(approval.proposal.whole, true);
+  assert.equal(approval.proposal.title, original);
+  await store.decideApproval(dylan.id, approval.id, 'approved');
+  assert.equal((await store.resource(page.id))!.body, restructured);
+  await store.undoApproval(dylan.id, approval.id);
+  assert.equal((await store.resource(page.id))!.body, original);
 });
