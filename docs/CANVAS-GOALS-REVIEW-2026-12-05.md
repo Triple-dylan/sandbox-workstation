@@ -17,7 +17,7 @@ _A review and a plan, no fixes. Dylan: "how do we feel about the canvas, feel li
 
 **Why it matters.** You can't see what a goal stands at, whose it is or which initiative it serves without opening each menu. It's the first thing anyone sees when they open goals.
 
-**Change.** Limit the 22 px rule to the icon buttons (`.plan-move`, the remove button), give `.choice` `width: auto`, and add a check to `tests/e2e/goals.test.ts` that a chip's rendered width fits its label.
+**Change.** No labels: Dylan, 2026-12-05: "features dont need labels - avoiding clutter, and not assuming the users lack of intelligence equally so." A control shows only its value once one is set (a status mark, the owner's face, the initiative's name, the date) and nothing at all while unset. The row's menu sets the rest, and hovering shows what each one is. No placeholder words ("Owner", "Agent", "Initiative") and no empty `mm/dd/yyyy`. Limit the 22 px rule to the icon buttons and let value chips size to what they show. Add a check to `tests/e2e/goals.test.ts` that a set value shows in full and an unset field shows nothing.
 
 ### 2. Nothing on a canvas can be undone except a removal
 
@@ -125,7 +125,7 @@ Checked in this run: ⌘C/⌘V and ⌘D add nothing (0 pieces). Duplicate exists
 - Each goal takes two lines with seven controls always showing, including an empty `mm/dd/yyyy`. Three goals made a 224 px strip above the document. On a canvas, opening the strip also rescaled the board (finding 6).
 - Hiding goals isn't remembered: after hiding them on the brief, going to the canvas and coming back, they showed again.
 
-**Change.** One line per goal: one status control (click to move it along), the title, and the owner's face and date only when set. The rest goes in the row's menu. Make the button's count show Doing too ("1 done · 1 doing / 3") or use a small ring. On a canvas, make the card show that canvas's goals (or call it "Space plan" and leave it out of the canvas tools). Remember per person and page whether the strip is hidden, in local storage.
+**Change.** One line per goal, with no labels (finding 1): a status mark (click to move it along), the title, and the owner's face, initiative and date only when set. Everything else is in the row's menu. Show Doing on the Goals button without adding words, for example as a small ring that is part full. On a canvas, make the card show that canvas's goals (or call it "Space plan" and leave it out of the canvas tools). Remember per person and page whether the strip is hidden, in local storage.
 
 ### 14. Goals belong to one page and can't point to others
 
@@ -133,7 +133,7 @@ Checked in this run: ⌘C/⌘V and ⌘D add nothing (0 pieces). Duplicate exists
 
 **Why it matters.** "Link pages" is part of how goals were meant to work. Today the only link is the initiative.
 
-**Change (needs a decision, see below).** Give a goal a list of pages that serve it, shown as chips that open the page beside, with the goal showing read-only on those pages. Agents fill in the initiative when the page's other goals share one, and accepted goals keep "suggested by …".
+**Change (needs a decision, see below).** Give a goal a list of pages that serve it, shown as page icons (no label) that open the page beside, with the goal showing read-only on those pages. Agents fill in the initiative when the page's other goals share one, and accepted goals keep "suggested by …".
 
 ## Open decision for Dylan
 
@@ -141,7 +141,7 @@ Checked in this run: ⌘C/⌘V and ⌘D add nothing (0 pieces). Duplicate exists
 
 ## Plan: small PRs, in order
 
-1. **Goal controls readable**: the CSS scope fix and an e2e width check (finding 1). Very small.
+1. **Goal controls without labels**: values only when set, nothing when unset, the rest in the row's menu, and the CSS scope fix (finding 1). Small.
 2. **Zoom that stays put**: zoom around the pointer, pinch scaled by movement, 10–400%, fit only on open, ⇧1 and ⇧0 (findings 4 and 6).
 3. **Pan and nudge**: Space or middle-drag pans, arrow keys nudge the selection (finding 5).
 4. **One write per gesture**: batched placement route, removal and restore as one batch with its arrows, piece-level live changes instead of space resync (findings 3 and 8, first half).
@@ -149,7 +149,7 @@ Checked in this run: ⌘C/⌘V and ⌘D add nothing (0 pieces). Duplicate exists
 6. **Live drags**: moving positions over the cursor channel (finding 8, second half).
 7. **Optimistic pieces and goals** (finding 9).
 8. **Agent canvas preview**: ghosts, Show me that shows, apply in one transaction, arrows with side anchors (finding 7). Run the eval if the prompt changes.
-9. **Goal rows on one line**: one status, a count that includes Doing, hidden state remembered, the plan card on canvases (finding 13).
+9. **Goal rows on one line**: one status mark, Doing shown on the Goals button, hidden state remembered, the plan card on canvases (finding 13).
 10. **Stacking and free placement**: `z`, front/back, toolbar pieces placed in free space, chrome as padding (findings 10 and 12).
 11. **Canvas basics**: copy/paste/⌘D, handles on every side, aspect lock, alignment guides, frame drop highlight, draggable arrow ends (finding 11). Probably two PRs.
 12. **Goals linked to pages and agent goals with initiative** (finding 14), after Dylan decides.

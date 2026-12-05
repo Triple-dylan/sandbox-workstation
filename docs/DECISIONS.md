@@ -2,6 +2,10 @@
 
 Newest first. Confirmed by Dylan unless marked *assumed* or *open*.
 
+## 2026-12-05
+
+- **Controls carry no labels.** Dylan, on the canvas and goals review (`docs/CANVAS-GOALS-REVIEW-2026-12-05.md`): "features dont need labels - avoiding clutter, and not assuming the users lack of intelligence equally so." A control shows its value when it has one and nothing when it doesn't. No placeholder words such as "Owner", "Agent" or "Initiative", and no empty date boxes. What a control is shows on hover and in its menu. He confirmed the rest of the review's findings as valid the same day.
+
 ## 2026-12-04
 
 - **Live updates send what changed, over the existing event stream.** From the audit (`docs/AUDIT-2026-12-04.md`, first win): each change made every browser refetch its whole snapshot. Now each change goes out as the records it touched, to each person as they may see them, and a full snapshot is fetched only on first load, after a server restart or a gap the server no longer covers, and for changes not yet described. SSE stays (*assumed*: it already carries presence, pointers and signals, and nothing here needs the browser to send on the same line); WebSockets remain a separate choice.

@@ -526,3 +526,5 @@ On the agent dropdown: "Idk if the agent drop down makes a ton of sense. I think
 2026-12-02, after seeing the template names mapped to roles: "Eh let's do normal names. Except loremaster".
 
 2026-12-02, on the templates: "Loremaster should be the context manager. Let's look at custom skills for all these and what we can do to further optimize".
+
+2026-12-05, on the canvas and goals review, finding 1 (goal controls squashed): "1. features dont need labels - avoiding clutter, and not assuming the users lack of intelligence equally so. the rest seem valid"
