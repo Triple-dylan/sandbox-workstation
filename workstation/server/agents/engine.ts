@@ -32,7 +32,7 @@ import {
   type AgentTask,
   type GoalView,
 } from './runtime.ts';
-import { AnswerCache, Retriever } from './retrieve.ts';
+import { AnswerCache, Retriever, wholeSheets } from './retrieve.ts';
 import { VectorIndex, type Embedder } from './embed.ts';
 import { fitToPage, keepOnlyValid, problemsWith, type CheckContext } from './checks.ts';
 import type { AgentResult, ToolBox } from './runtime.ts';
@@ -834,7 +834,10 @@ export class AgentEngine {
         passages:
           kind === 'maintenance'
             ? []
-            : this.retriever.search(`${request} ${trigger?.anchor?.quote ?? ''}`, pages),
+            : wholeSheets(
+                this.retriever.search(`${request} ${trigger?.anchor?.quote ?? ''}`, pages),
+                pages,
+              ),
         recent,
         plan: await each(await this.store.planOf(spaceId), async (g) => ({
           step: g.title,
@@ -952,10 +955,13 @@ export class AgentEngine {
         this.vectors.refresh(pages).catch((error) => console.error('embedding failed', error)),
       );
       try {
-        task.context.passages = await this.vectors.search(
-          `${request} ${trigger?.anchor?.quote ?? ''}`,
+        task.context.passages = wholeSheets(
+          await this.vectors.search(
+            `${request} ${trigger?.anchor?.quote ?? ''}`,
+            pages,
+            task.context.passages,
+          ),
           pages,
-          task.context.passages,
         );
       } catch (error) {
         console.error('meaning search failed', error);

@@ -10,6 +10,7 @@ import { storeOnPostgres, testDatabase } from './postgres-helper.ts';
 import { POSTGRES_BACKUPS } from '../server/backup.ts';
 import { lastOccurrence } from '../server/store.ts';
 import { scriptedRuntime } from '../server/agents/scripted.ts';
+import { SHEET_WHOLE, wholeSheets } from '../server/agents/retrieve.ts';
 import { createOpenAIRuntime } from '../server/agents/openai.ts';
 import { selectRuntime } from '../server/env.ts';
 import type { AgentResult, AgentRuntime, AgentTask } from '../server/agents/runtime.ts';
@@ -1346,6 +1347,58 @@ test('retrieval and caching: the right passage is found, and a repeated question
   await engine.idle();
   assert.equal(calls, 3);
   assert.match(seen.at(-1).context.passages[0].text, /35/);
+});
+
+test('retrieval: a sheet found relevant reaches the agent whole, header row and all', async () => {
+  const seen: any[] = [];
+  const runtime: AgentRuntime = {
+    id: 'probe',
+    label: 'Probe',
+    async run(task) {
+      if (task.kind !== 'maintenance') seen.push(task);
+      return task.kind === 'maintenance' ? {} : { reply: 'ok' };
+    },
+  };
+  const { store, engine, dylan, project, general, agent } = await setup(runtime);
+  const rows = [['Workstream', 'Item', 'Gate', 'Status']];
+  for (let i = 1; i <= 20; i++)
+    rows.push(['Product', `Readiness item number ${i}`, 'Early access', i % 3 ? 'Open' : 'Done']);
+  await store.createResource(dylan.id, {
+    spaceId: project.id,
+    kind: 'sheet',
+    title: 'Launch tracker',
+    body: JSON.stringify({ rows }),
+  });
+  await store.postMessage(dylan.id, {
+    conversationId: general.id,
+    text: 'where do we stand on the early access gate?',
+    addressedTo: agent.id,
+  });
+  await engine.idle();
+  const sheets = seen.at(-1).context.passages.filter((p: any) => p.title === 'Launch tracker');
+  assert.equal(sheets.length, 1, 'the sheet comes once, not as fragments');
+  assert.match(sheets[0].text, /Workstream \| Item \| Gate \| Status/, 'with its header row');
+  assert.match(sheets[0].text, /Readiness item number 1 \|/);
+  assert.match(sheets[0].text, /Readiness item number 20 \|/, 'and its last row');
+});
+
+test('retrieval: a very large sheet is cut at a limit that says how many rows were left out', () => {
+  const text = Array.from(
+    { length: 2000 },
+    (_, i) => `${i + 1} | row ${i + 1} of a long sheet`,
+  ).join('\n');
+  const [one, doc] = wholeSheets(
+    [
+      { title: 'Big', kind: 'sheet', text: 'row 900' },
+      { title: 'Big', kind: 'sheet', text: 'row 901' },
+      { title: 'Notes', kind: 'doc', text: 'kept as it was' },
+    ],
+    [{ id: 'b', title: 'Big', kind: 'sheet', text }],
+  );
+  assert.ok(one.text.length <= SHEET_WHOLE + 60);
+  assert.match(one.text, /^Big\n1 \| row 1 /);
+  assert.match(one.text, /\(\d+ more rows not shown\)$/);
+  assert.equal(doc.text, 'kept as it was');
 });
 
 test('hosting: a health check, an access code, and pages served with safe headers', async () => {
