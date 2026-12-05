@@ -111,6 +111,9 @@ test('a document: the toolbar formats text, the Markdown keeps it, a teammate se
       '</div>',
       '',
       'Ship <span style="color: red">soon</span> and <mark>tell</mark> people. Then rest.',
+      '',
+      '- Customers want onboarding',
+      '- Second',
     ].join('\n'),
   });
   await open(ana, 'Plan');
@@ -148,6 +151,15 @@ test('a document: the toolbar formats text, the Markdown keeps it, a teammate se
   await until(
     async () => (await body()).includes('[people](https://example.com/people)'),
     'the link is saved',
+    body,
+  );
+
+  // Italic ending a list item keeps the whole item (a Markdown writer once cut its first letters).
+  await choose(ana, '.doc .tiptap li', 'onboarding');
+  await bar.getByRole('button', { name: 'Italic (⌘I)' }).click();
+  await until(
+    async () => (await body()).includes('- Customers want *onboarding*\n- Second'),
+    'the list item is saved whole',
     body,
   );
 
