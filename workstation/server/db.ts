@@ -152,6 +152,20 @@ create table if not exists agent_usage (
   day text not null, scope text not null, key text not null, tokens integer not null,
   primary key (day, scope, key)
 );
+-- People's and spaces' own AI: keys sealed under AI_KEYS_SECRET (server/ai/), and every model call by who paid.
+create table if not exists ai_keys (
+  id text primary key, owner text not null, owner_id text not null, provider text not null,
+  model text not null, secret text not null, hint text not null, via text not null,
+  in_use integer not null default 0, daily_tokens integer, status text not null, error text,
+  added_by text not null, added_at text not null, checked_at text, last_used_at text
+);
+create index if not exists ai_keys_by_owner on ai_keys (owner, owner_id);
+create table if not exists ai_usage (
+  day text not null, payer text not null, payer_id text not null, key_id text not null,
+  agent_id text not null, space_id text not null, asker_id text not null, provider text not null,
+  model text not null, tokens integer not null, dollars real not null, calls integer not null,
+  primary key (day, payer, payer_id, key_id, agent_id, space_id, asker_id, provider, model)
+);
 create table if not exists agent_tokens (
   id text primary key, token_hash text not null unique, agent_id text not null, label text not null,
   created_at text not null, last_used_at text, revoked integer not null default 0

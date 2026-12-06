@@ -1226,6 +1226,8 @@ export class Store {
     ).map((r) => r.user_id as Id);
     await this.sql.transaction(async (tx) => {
       await tx.run('update spaces set deleted_at = ? where id = ?', now(), spaceId);
+      // A deleted workspace's AI keys go at once; nothing can use them again.
+      await tx.run(`delete from ai_keys where owner = 'space' and owner_id = ?`, spaceId);
       await tx.run('delete from members where space_id = ?', spaceId);
       await tx.run(
         `update users set retired = 1 where kind = 'agent' and role = 'project' and space_id = ?`,

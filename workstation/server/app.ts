@@ -36,6 +36,8 @@ import { AgentEngine } from './agents/engine.ts';
 import { Connectors } from './connectors/index.ts';
 import { GitHub } from './github/index.ts';
 import { McpServers } from './mcpServers/index.ts';
+import { OwnAi } from './ai/index.ts';
+import { sealer } from './ai/secrets.ts';
 import type { Net } from './mcpServers/client.ts';
 import type { GitHubApi } from './github/api.ts';
 import { Collab } from './collab.ts';
@@ -108,6 +110,8 @@ export type AppOptions = {
   /** Tests: how Sandbox reaches outside MCP servers, and how often it checks them (0: never). */
   mcpNet?: Net;
   mcpCheckEvery?: number;
+  /** Tests: how people's own AI keys reach their providers (checks, sign-in and answers). */
+  aiFetch?: typeof fetch;
   /** Checks a Google sign-in credential. Tests pass a stand-in; by default Google's keys are used. */
   verifyGoogle?: (credential: string, clientId: string) => Promise<GoogleAccount>;
   /** Where uploaded files go. By default chosen from the environment (`server/files.ts`); null keeps them inline. */
@@ -171,6 +175,14 @@ export async function createApp(options: AppOptions) {
   const github = new GitHub(store, env, options.github);
   const mcpServers = new McpServers(store, options.mcpNet, { checkEvery: options.mcpCheckEvery });
   engine.toolsFor = (spaceId) => mcpServers.toolbox(spaceId);
+  // People's and workspaces' own AI: whoever owns an agent pays for it (docs/DECISIONS.md, 2026-12-06).
+  const ownAi = new OwnAi(store, {
+    sealer: sealer(env.AI_KEYS_SECRET),
+    siteAiFor: env.SITE_AI_FOR,
+    fetch: options.aiFetch,
+  });
+  engine.ownAi = ownAi;
+  engine.aiFetch = options.aiFetch;
   const collab = new Collab(store);
   const seats = new Seats(store);
   // Before webhooks: an answer to a seat's ask is marked before its event goes out.
@@ -702,6 +714,32 @@ export async function createApp(options: AppOptions) {
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
       return send(res, 200, await mcpServers.registry(query.get('q') ?? ''));
     }
+    if (path === '/api/ai' && method === 'GET') return send(res, 200, await ownAi.info(me.id));
+    if (path === '/api/ai/usage' && method === 'GET')
+      return send(
+        res,
+        200,
+        await ownAi.usage(
+          me.id,
+          runtime.id === 'none' ? null : agentLimits(env).personTokensPerDay,
+        ),
+      );
+    if (path === '/api/ai/openrouter/callback' && method === 'GET') {
+      const query = new URL(req.url ?? '/', 'http://local').searchParams;
+      let note: string;
+      try {
+        const done = await ownAi.finishOpenRouter(
+          me.id,
+          query.get('state') ?? '',
+          query.get('code') ?? '',
+        );
+        note = `connected=ai${done.spaceId ? `&space=${encodeURIComponent(done.spaceId)}` : ''}`;
+      } catch (error) {
+        note = `connect-error=${encodeURIComponent((error as Error).message)}`;
+      }
+      res.writeHead(302, { location: `/?${note}`, 'cache-control': 'no-store' });
+      return res.end();
+    }
     if (path === '/api/mcp-servers/callback' && method === 'GET') {
       const query = new URL(req.url ?? '/', 'http://local').searchParams;
       let note: string;
@@ -790,6 +828,28 @@ export async function createApp(options: AppOptions) {
     if (seatResult !== undefined) return send(res, 200, seatResult);
     const askResult = await seatAsksApi(asks, me, method, segments, input);
     if (askResult !== undefined) return send(res, 200, askResult);
+    if (segments[0] === 'ai') {
+      if (segments[1] === 'keys' && !segments[2] && method === 'POST')
+        return send(res, 200, await ownAi.add(me.id, input as any));
+      if (segments[1] === 'keys' && segments[2] && !segments[3] && method === 'PATCH')
+        return send(res, 200, await ownAi.update(me.id, segments[2], input as any));
+      if (segments[1] === 'keys' && segments[2] && !segments[3] && method === 'DELETE') {
+        await ownAi.remove(me.id, segments[2]);
+        return send(res, 200, { ok: true });
+      }
+      if (segments[1] === 'keys' && segments[3] === 'check' && method === 'POST')
+        return send(res, 200, await ownAi.check(me.id, segments[2]));
+      if (segments[1] === 'openrouter' && method === 'POST')
+        return send(
+          res,
+          200,
+          await ownAi.startOpenRouter(
+            me.id,
+            { owner: str('owner'), spaceId: str('spaceId') },
+            `${origin(req)}/api/ai/openrouter/callback`,
+          ),
+        );
+    }
     if (path === '/api/mcp-servers' && method === 'POST') {
       const opt = (key: string) => (str(key) ? { [key]: str(key) } : {});
       return send(
@@ -1580,6 +1640,7 @@ export async function createApp(options: AppOptions) {
     connectors,
     github,
     mcpServers,
+    ownAi,
     browsers,
     collab,
     seats,

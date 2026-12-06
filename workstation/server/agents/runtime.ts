@@ -113,6 +113,8 @@ export type AgentResult = {
   malformed?: boolean;
   /** The services whose tools the answer used, by name, so the reply can say so. */
   used?: string[];
+  /** Dollars the provider reported for this answer, when it reports them. */
+  dollars?: number;
   /** Set when someone other than the usual runtime answered (the fallback), so the reply says so. */
   runtime?: string;
 };
