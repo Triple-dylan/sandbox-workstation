@@ -148,8 +148,8 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
       },
       {
         name: 'Link related pages',
-        description: 'When asked to connect pages or tidy links.',
-        body: '1. Find pages that talk about the same thing.\n2. Propose [[links]] between them, one line each on why.',
+        description: 'When asked to connect pages, tidy links or find pages nothing links to.',
+        body: "1. Find pages that talk about the same thing, and pages no other page links to.\n2. For each pair, say in one line why they belong together.\n3. Propose each link as an edit that turns an existing mention into a [[link]], using the page's link name when it has one.\n4. For a page nothing links to, name the page that should link to it, or say it may be finished with.",
       },
     ],
   },
