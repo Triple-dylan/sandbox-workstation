@@ -144,6 +144,9 @@ export async function deleteMyData(store: Store, userId: Id, confirm: string) {
       ['delete from signin_links where user_id = ?', userId],
       ['delete from email_confirmations where user_id = ?', userId],
       ['delete from connections where user_id = ?', userId],
+      // Their own AI keys, and what those keys paid for.
+      [`delete from ai_keys where owner = 'person' and owner_id = ?`, userId],
+      [`delete from ai_usage where payer = 'person' and payer_id = ?`, userId],
       // What stays shows as a deleted person, who can never be signed in as or messaged.
       [
         `update users set name = ?, color = '#8a8a8a', kind = 'deleted', character = null,

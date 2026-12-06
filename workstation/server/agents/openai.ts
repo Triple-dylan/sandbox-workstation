@@ -41,7 +41,7 @@ type Options = {
 };
 
 /** OpenAI could not answer at all, as opposed to answering badly: the fallback may step in. */
-class Unavailable extends Error {}
+export class Unavailable extends Error {}
 
 /**
  * The exact shape every answer must take. Strict mode makes the model fill every field (null or
@@ -143,12 +143,12 @@ export function createOpenAIRuntime(options: Options): AgentRuntime {
   };
 }
 
-type Answer = { result: AgentResult; dollars: number };
+export type Answer = { result: AgentResult; dollars: number };
 /** Rounds of tool calls in one answer before the model must answer with what it has. */
 const MAX_TOOL_ROUNDS = 4;
 
 /** One OpenAI-compatible chat endpoint that answers a task in the strict answer shape. */
-function provider(p: {
+export function provider(p: {
   name: string;
   model: string;
   apiKey: string;

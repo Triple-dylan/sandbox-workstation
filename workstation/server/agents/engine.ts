@@ -36,6 +36,9 @@ import { AnswerCache, Retriever } from './retrieve.ts';
 import { VectorIndex, type Embedder } from './embed.ts';
 import { fitToPage, keepOnlyValid, problemsWith, type CheckContext } from './checks.ts';
 import type { AgentResult, ToolBox } from './runtime.ts';
+import { createOwnRuntime } from './own.ts';
+import { ownRuntime } from '../../shared/aiProviders.ts';
+import type { OwnAi, Paid } from '../ai/index.ts';
 
 const PROACTIVE_COOLDOWN_MS = 120_000;
 const MAINTENANCE_DELAY_MS = 2_500;
@@ -74,6 +77,15 @@ export class AgentEngine {
    * change nothing; null when there are none.
    */
   toolsFor: ((spaceId: Id) => Promise<ToolBox | null>) | null = null;
+  /**
+   * People's and workspaces' own AI, set by the app: who pays for each agent's calls. Without it,
+   * every call is on the site's key, as before.
+   */
+  ownAi: OwnAi | null = null;
+  /** How calls on people's own keys reach their providers; tests pass a stand-in. */
+  aiFetch: typeof fetch | undefined = undefined;
+  /** The runtime and payer for each task, kept beside the task rather than sent to the model. */
+  private paying = new WeakMap<AgentTask, { runtime: AgentRuntime; paid: Paid }>();
   /** When each person last had a model answer, for the per-minute limit. */
   private recentAsks = new Map<Id, number[]>();
   constructor(
@@ -98,10 +110,17 @@ export class AgentEngine {
    * Checks the spend guardrails before a model is called. Over a daily allowance, or asking too fast,
    * the agent says so and answers nothing.
    */
-  private async guard(spaceName: string, spaceId: Id, personId: Id | null) {
+  private async guard(spaceName: string, spaceId: Id, personId: Id | null, paid?: Paid) {
+    const own = paid && 'apiKey' in paid ? paid : null;
+    // A key's owner may cap what it spends a day; the site's allowances don't apply to it.
+    if (own?.dailyTokens && this.ownAi)
+      if ((await this.ownAi.keyUsedToday(own.payer.keyId)) >= own.dailyTokens)
+        throw new BudgetExceeded(
+          `${own.whose} key has reached the daily limit its owner set. It resets at 00:00 UTC.`,
+        );
     const limits = this.options.limits;
     // The tests' scripted runtime costs nothing, so it is never metered or checked.
-    if (!limits || this.runtime.id === 'scripted') return;
+    if (!limits || (!own && this.runtime.id === 'scripted')) return;
     if (personId) {
       const cutoff = Date.now() - 60_000;
       const times = (this.recentAsks.get(personId) ?? []).filter((t) => t > cutoff);
@@ -111,9 +130,11 @@ export class AgentEngine {
         );
       times.push(Date.now());
       this.recentAsks.set(personId, times);
+      if (own) return;
       if ((await this.store.agentUsageToday('person', personId)) >= limits.personTokensPerDay)
         throw new BudgetExceeded("You've used today's agent allowance. It resets at 00:00 UTC.");
     }
+    if (own) return;
     if ((await this.store.agentUsageToday('space', spaceId)) >= limits.spaceTokensPerDay)
       throw new BudgetExceeded(
         `${spaceName} has used today's agent allowance. It resets at 00:00 UTC.`,
@@ -962,13 +983,29 @@ export class AgentEngine {
       }
     }
     let result;
+    let runtime = this.runtime;
     try {
+      // Whoever owns this agent pays for it: its owner's AI, its workspace's, or the site's.
+      const paid: Paid = this.ownAi
+        ? await this.ownAi.payerFor(agent, spaceId)
+        : { payer: { kind: 'site' } };
+      if ('none' in paid) throw new Error(paid.none);
+      if ('apiKey' in paid)
+        runtime = createOwnRuntime({
+          id: ownRuntime(paid.payer),
+          provider: paid.payer.provider,
+          model: paid.payer.model,
+          apiKey: paid.apiKey,
+          whose: paid.whose,
+          fetch: this.aiFetch,
+        });
+      this.paying.set(task, { runtime, paid });
       // The same request about unchanged pages was answered a moment ago: reuse it.
       const cacheable = kind === 'ask' || kind === 'instruction';
       // Something marked decided since makes it a new question; ordinary chatter does not.
       const { recent, ...settled } = task.context;
       const key = AnswerCache.key([
-        this.runtime.id,
+        runtime.id,
         agent.id,
         kind,
         task.request,
@@ -981,10 +1018,10 @@ export class AgentEngine {
       const asker = trigger ? await this.store.user(trigger.authorId) : null;
       const requester =
         asker && (asker.kind === 'human' || asker.role === 'outside') ? asker.id : null;
-      if (!remembered) await this.guard(task.spaceName, spaceId, requester);
-      result = remembered ?? (await this.runtime.run(task, this.toolboxes.get(task)));
+      if (!remembered) await this.guard(task.spaceName, spaceId, requester, paid);
+      result = remembered ?? (await runtime.run(task, this.toolboxes.get(task)));
       if (!remembered) {
-        if (result.tokens) await this.store.addAgentUsage(spaceId, requester, result.tokens);
+        await this.spent(task, agent.id, spaceId, requester, result);
         result = await this.checked(result, task, agent, conversation, trigger, spaceId, requester);
       }
       // An answer from a live service is never reused: the service may have changed since.
@@ -1008,7 +1045,7 @@ export class AgentEngine {
           trigger,
           `I couldn't finish that: ${reason}`,
           job,
-          this.runtime.id,
+          runtime.id,
           undefined,
           [],
           relay,
@@ -1115,7 +1152,7 @@ export class AgentEngine {
         trigger,
         result.reply || 'I drafted a proposal for review.',
         job,
-        result.runtime ?? this.runtime.id,
+        result.runtime ?? runtime.id,
         approvalId,
         sourceIds,
         relay,
@@ -1295,7 +1332,8 @@ export class AgentEngine {
     spaceId: Id,
     requester: Id | null,
   ): Promise<AgentResult> {
-    if (this.runtime.id === 'scripted') return first;
+    const runtime = this.paying.get(task)?.runtime ?? this.runtime;
+    if (runtime.id === 'scripted') return first;
     const targetId = await this.pageInQuestion(conversation, trigger);
     const target = targetId ? await this.store.resource(targetId) : null;
     const readable = await this.store.readableIn(agent.id, await this.store.memberSpaces(agent.id));
@@ -1328,7 +1366,7 @@ export class AgentEngine {
     if (!problems.length) return first;
     let answer = first;
     try {
-      answer = await this.runtime.run(
+      answer = await runtime.run(
         { ...task, feedback: problems.map((p) => `- ${p}`).join('\n') },
         this.toolboxes.get(task),
       );
@@ -1338,7 +1376,7 @@ export class AgentEngine {
           await this.canvasNamed(task, answer.proposal.title, trigger),
         );
       answer = fitToPage(answer, ctx);
-      if (answer.tokens) await this.store.addAgentUsage(spaceId, requester, answer.tokens);
+      await this.spent(task, agent.id, spaceId, requester, answer);
       this.retries++;
       // A retry that came back worse (unreadable) keeps the first answer's usable parts.
       if (answer.malformed && !first.malformed) answer = first;
@@ -1346,6 +1384,33 @@ export class AgentEngine {
       console.error('agent retry failed', error);
     }
     return keepOnlyValid(answer, ctx);
+  }
+
+  /**
+   * Records what one answer used against whoever paid. Only calls on the site's key count toward
+   * the site's allowances; a person's or workspace's own key is recorded as theirs.
+   */
+  private async spent(
+    task: AgentTask,
+    agentId: Id,
+    spaceId: Id,
+    askerId: Id | null,
+    result: AgentResult & { dollars?: number },
+  ) {
+    const tokens = result.tokens ?? 0;
+    const paying = this.paying.get(task);
+    const own = paying && 'apiKey' in paying.paid ? paying.paid : null;
+    if (!own && tokens) await this.store.addAgentUsage(spaceId, askerId, tokens);
+    if (!this.ownAi || (!tokens && !own) || (this.runtime.id === 'scripted' && !own)) return;
+    await this.ownAi.record(own ? own.payer : { kind: 'site' }, {
+      agentId,
+      spaceId,
+      askerId,
+      provider: own ? own.payer.provider : result.runtime === 'nous' ? 'nous' : this.runtime.id,
+      model: own ? own.payer.model : (this.runtime.model ?? this.runtime.id),
+      tokens,
+      dollars: result.dollars,
+    });
   }
 
   private async reply(

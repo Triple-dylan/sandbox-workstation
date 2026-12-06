@@ -114,3 +114,8 @@ export const createServer = (h: Handler) => {
 export const request = () => {
   throw new Error('Reading other sites is not available in the single-page preview.');
 };
+/** People's own AI keys need AI_KEYS_SECRET, which the in-page build never has, so these never run. */
+export const createCipheriv = () => {
+  throw new Error('AI keys are not stored in the in-page build.');
+};
+export const createDecipheriv = createCipheriv;

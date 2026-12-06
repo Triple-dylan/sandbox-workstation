@@ -44,6 +44,8 @@ export async function handOverProject(
       spaceId,
       toId,
     );
+    // Its AI was the old owner's money: the new owner adds their own (docs/DECISIONS.md, 2026-12-06).
+    await tx.run(`delete from ai_keys where owner = 'space' and owner_id = ?`, spaceId);
   });
   store.changed({ type: 'other', touched: { spaces: [spaceId] } });
   return (await store.space(spaceId))!;

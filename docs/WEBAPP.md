@@ -70,6 +70,8 @@ In the service, **Variables**, add:
 | `WORKSPACES_PER_PERSON` | optional; the shared-workspace cap, the most workspaces one person may own at once (a whole number). Unset, there is no cap |
 | `OPENAI_API_KEY` | your OpenAI key. Without it, agents say they are not connected and answer nothing |
 | `NOUS_API_KEY` | optional; the fallback when OpenAI cannot answer (Claude Sonnet 5.5 through Nous Research, labelled on each reply). Never a choice or a setting |
+| `AI_KEYS_SECRET` | optional; turns on people's and workspaces' own AI keys (Settings → Your AI), which are encrypted with it. Any random string of 32+ characters (`openssl rand -base64 48`). Changing or losing it makes stored keys unreadable; people add them again |
+| `SITE_AI_FOR` | optional; who may use the site's key when they have no key of their own: `everyone` (default), `spaces` (workspace agents only) or `nobody` |
 | `OPENAI_DAILY_TOKEN_LIMIT` | optional; default 10000000 per day for the whole server |
 | `AGENT_SPACE_DAILY_TOKENS`, `AGENT_PERSON_DAILY_TOKENS`, `AGENT_REQUESTS_PER_MINUTE` | optional; defaults 3000000, 1000000 and 20 |
 | `DATABASE_URL` | optional; a `postgres://` URL puts the data in Postgres (see "Moving the data to Postgres"). Unset, it is the SQLite file at `WORKSTATION_DB` |
