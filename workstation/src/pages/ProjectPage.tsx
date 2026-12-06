@@ -6,6 +6,8 @@ import { nameStyle } from '../features/agents/Character.tsx';
 import { InitiativeList } from '../features/plan/Initiatives.tsx';
 import { TaskBoard, TaskTools } from '../features/plan/Board.tsx';
 import { STATUS_NAMES } from '../features/plan/Plan.tsx';
+import { TaskCalendar } from '../features/plan/TaskCalendar.tsx';
+import { TaskList } from '../features/plan/TaskList.tsx';
 import { useTaskPrefs } from '../features/plan/tasks.ts';
 import type { Id, Resource } from '../../shared/types.ts';
 
@@ -40,6 +42,15 @@ export function ProjectPage({ page }: { page: Resource }) {
   const view = useTaskPrefs(page.id);
   const [openId, setOpenId] = useState<Id | null>(null);
   const done = tasks.filter((t) => t.done).length;
+  // Escape closes an open task in any view, unless a menu is open over it.
+  useEffect(() => {
+    if (!openId) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="menu"]')) setOpenId(null);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [openId]);
 
   // Goals on other pages, grouped by the initiative they serve; open ones first.
   const groups = [
@@ -95,7 +106,13 @@ export function ProjectPage({ page }: { page: Resource }) {
             )}
           </h2>
           <TaskTools page={page} {...view} />
-          <TaskBoard page={page} prefs={view.prefs} openId={openId} setOpenId={setOpenId} />
+          {view.prefs.view === 'list' ? (
+            <TaskList page={page} prefs={view.prefs} openId={openId} setOpenId={setOpenId} />
+          ) : view.prefs.view === 'calendar' ? (
+            <TaskCalendar page={page} prefs={view.prefs} openId={openId} setOpenId={setOpenId} />
+          ) : (
+            <TaskBoard page={page} prefs={view.prefs} openId={openId} setOpenId={setOpenId} />
+          )}
         </section>
 
         <section aria-label="Goals on other pages">

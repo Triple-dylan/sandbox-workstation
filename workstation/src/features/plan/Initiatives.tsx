@@ -68,6 +68,20 @@ export function InitiativeList({ spaceId }: { spaceId: Id }) {
                 />
                 {served.length > 0 && (
                   <small className="initiative-count" title="Goals that serve it, done of all">
+                    <span
+                      className="task-progress"
+                      role="progressbar"
+                      aria-label={`${i.title}: goals done`}
+                      aria-valuenow={Math.round(
+                        (served.filter((g) => g.done).length / served.length) * 100,
+                      )}
+                    >
+                      <span
+                        style={{
+                          width: `${(served.filter((g) => g.done).length / served.length) * 100}%`,
+                        }}
+                      />
+                    </span>
                     {served.filter((g) => g.done).length}/{served.length} goals
                   </small>
                 )}

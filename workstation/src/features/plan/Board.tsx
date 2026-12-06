@@ -1,10 +1,11 @@
 import { Link2, Plus, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState } from 'react';
 import { Choice } from '../../app/Choice.tsx';
 import { KindIcon } from '../../app/util.tsx';
 import { useWorkspace } from '../../app/workspace.tsx';
 import { api } from '../../data/client.ts';
 import { nameStyle } from '../agents/Character.tsx';
+import { useTaskDrag } from './drag.ts';
 import { STATUS_NAMES } from './Plan.tsx';
 import {
   dueLabel,
@@ -51,14 +52,33 @@ export function TaskTools({
   set,
   filtered,
   clear,
-  grouping = true,
-}: ReturnType<typeof useTaskPrefs> & { page: Resource; grouping?: boolean }) {
+}: ReturnType<typeof useTaskPrefs> & { page: Resource }) {
   const { people, initiatives } = useTaskContext(page);
   return (
     <div className="task-tools" role="toolbar" aria-label="Show tasks">
-      {grouping && (
+      <span className="task-views" role="radiogroup" aria-label="View">
+        {(
+          [
+            ['board', 'Board'],
+            ['list', 'List'],
+            ['calendar', 'Calendar'],
+          ] as const
+        ).map(([view, name]) => (
+          <button
+            key={view}
+            type="button"
+            role="radio"
+            aria-checked={prefs.view === view}
+            className={prefs.view === view ? 'is-on' : ''}
+            onClick={() => set({ view })}
+          >
+            {name}
+          </button>
+        ))}
+      </span>
+      {prefs.view !== 'calendar' && (
         <Choice<GroupBy>
-          label="Columns by"
+          label={prefs.view === 'list' ? 'Groups by' : 'Columns by'}
           value={prefs.group}
           options={[
             ['status', 'By status'],
@@ -66,6 +86,18 @@ export function TaskTools({
             ['initiative', 'By initiative'],
           ]}
           onChange={(group) => set({ group })}
+        />
+      )}
+      {prefs.view === 'list' && (
+        <Choice<TaskPrefs['sort']>
+          label="Order"
+          value={prefs.sort}
+          options={[
+            ['order', 'As placed'],
+            ['due', 'By date'],
+            ['title', 'By name'],
+          ]}
+          onChange={(sort) => set({ sort })}
         />
       )}
       <Choice
@@ -262,21 +294,6 @@ export function TaskFacts({ page, g, group }: { page: Resource; g: Goal; group?:
   );
 }
 
-type Drag = {
-  id: Id;
-  pointerId: number;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  offX: number;
-  offY: number;
-  width: number;
-  height: number;
-  active: boolean;
-  timer: number | null;
-};
-
 /**
  * A project's tasks as a board: a column per status, owner or initiative. Cards move by dragging
  * (a mouse at once, a finger after a short hold so the page still scrolls), and every column takes
@@ -296,13 +313,8 @@ export function TaskBoard({
 }) {
   const { people, initiatives, tasks, patch, add, meId } = useTaskContext(page);
   const [pending, setPending] = useState<Record<Id, Pending>>({});
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const [target, setTarget] = useState<{ lane: string; before: Id | null } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const dragRef = useRef<Drag | null>(null);
-  const targetRef = useRef(target);
   const boardRef = useRef<HTMLDivElement>(null);
-  const justDragged = useRef(false);
 
   const columns = lanes(prefs.group, people, initiatives);
   const shown = withPending(tasks, pending).filter((g) => matches(g, prefs, meId));
@@ -338,120 +350,18 @@ export function TaskBoard({
     return { lane: col.dataset.lane!, before };
   };
 
-  useEffect(() => {
-    if (!drag?.active) return;
-    // While a card is held: no page scrolling under a finger, and scroll near the edges.
-    const stop = (e: TouchEvent) => e.preventDefault();
-    window.addEventListener('touchmove', stop, { passive: false });
-    const scroller = boardRef.current?.closest<HTMLElement>('.project-page');
-    const strip = boardRef.current;
-    const tick = window.setInterval(() => {
-      const d = dragRef.current;
-      if (!d) return;
-      const edge = (at: number, lo: number, hi: number) =>
-        at < lo + 48 ? -12 : at > hi - 48 ? 12 : 0;
-      if (scroller) {
-        const r = scroller.getBoundingClientRect();
-        scroller.scrollTop += edge(d.y, r.top, r.bottom);
-      }
-      if (strip && strip.scrollWidth > strip.clientWidth) {
-        const r = strip.getBoundingClientRect();
-        strip.scrollLeft += edge(d.x, r.left, r.right);
-      }
-    }, 16);
-    return () => {
-      window.removeEventListener('touchmove', stop);
-      window.clearInterval(tick);
-    };
-  }, [drag?.active]);
+  const { drag, target, begin, wasDrag } = useTaskDrag({
+    aim,
+    same: (x, y) => x.lane === y.lane && x.before === y.before,
+    drop: (id, t) => {
+      const g = tasks.find((task) => task.id === id);
+      const lane = laneOf(t.lane);
+      if (g && lane) void commit(g, lane, t.before);
+    },
+    container: boardRef,
+  });
 
-  // Escape closes an open card wherever focus is, unless a menu is open over it.
-  useEffect(() => {
-    if (!openId) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('[role="menu"]')) setOpenId(null);
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [openId, setOpenId]);
-
-  const begin = (e: ReactPointerEvent<HTMLElement>, g: Goal) => {
-    if (e.button !== 0 || openId === g.id) return;
-    if ((e.target as HTMLElement).closest('input, a, textarea, .task-details, .task-link')) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const d: Drag = {
-      id: g.id,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      x: e.clientX,
-      y: e.clientY,
-      offX: e.clientX - r.left,
-      offY: e.clientY - r.top,
-      width: r.width,
-      height: r.height,
-      active: false,
-      timer: null,
-    };
-    const activate = () => {
-      if (dragRef.current !== d) return;
-      d.active = true;
-      setDrag({ ...d });
-      const t = aim(d.x, d.y, d.id);
-      targetRef.current = t;
-      setTarget(t);
-      navigator.vibrate?.(10);
-    };
-    if (e.pointerType !== 'mouse') d.timer = window.setTimeout(activate, 320);
-    dragRef.current = d;
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== d.pointerId) return;
-      d.x = ev.clientX;
-      d.y = ev.clientY;
-      const far = Math.hypot(d.x - d.startX, d.y - d.startY) > 6;
-      if (!d.active) {
-        if (!far) return;
-        // A finger that moves before the hold is up is scrolling, not dragging.
-        if (e.pointerType !== 'mouse') return end();
-        activate();
-      }
-      setDrag({ ...d });
-      const t = aim(d.x, d.y, d.id);
-      if (t && (t.lane !== targetRef.current?.lane || t.before !== targetRef.current?.before)) {
-        targetRef.current = t;
-        setTarget(t);
-      }
-    };
-    const end = (ev?: PointerEvent) => {
-      if (ev && ev.pointerId !== d.pointerId) return;
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', cancel);
-      if (d.timer) window.clearTimeout(d.timer);
-      const t = targetRef.current;
-      if (d.active && ev?.type === 'pointerup' && t) {
-        // The click that ends a drag is not a click on the card; a drop elsewhere has none.
-        justDragged.current = true;
-        window.setTimeout(() => (justDragged.current = false), 0);
-        const lane = laneOf(t.lane);
-        if (lane) void commit(g, lane, t.before);
-      }
-      dragRef.current = null;
-      targetRef.current = null;
-      setDrag(null);
-      setTarget(null);
-    };
-    const cancel = (ev: PointerEvent) => {
-      if (ev.pointerId !== d.pointerId) return;
-      d.active = false;
-      end(ev);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', cancel);
-  };
-
-  const held = drag?.active ? tasks.find((t) => t.id === drag.id) : undefined;
+  const held = drag ? tasks.find((t) => t.id === drag.id) : undefined;
   const gap = (key: string) =>
     held && <li key={`gap-${key}`} className="task-gap" style={{ height: drag!.height }} />;
 
@@ -488,13 +398,15 @@ export function TaskBoard({
                 <li
                   key={g.id}
                   data-card={g.id}
-                  className={`task ${g.done ? 'done' : ''} ${drag?.active && drag.id === g.id ? 'is-held' : ''} ${openId === g.id ? 'is-open' : ''}`}
-                  onPointerDown={(e) => begin(e, g)}
+                  className={`task ${g.done ? 'done' : ''} ${drag?.id === g.id ? 'is-held' : ''} ${openId === g.id ? 'is-open' : ''}`}
+                  onPointerDown={(e) => {
+                    if (openId === g.id) return;
+                    const at = e.target as HTMLElement;
+                    if (at.closest('input, a, textarea, .task-details, .task-link')) return;
+                    begin(e, g.id);
+                  }}
                   onClick={(e) => {
-                    if (justDragged.current) {
-                      justDragged.current = false;
-                      return;
-                    }
+                    if (wasDrag()) return;
                     if ((e.target as HTMLElement).closest('input, .task-details, .task-link'))
                       return;
                     setOpenId(openId === g.id ? null : g.id);
