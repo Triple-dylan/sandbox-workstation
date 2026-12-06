@@ -1348,6 +1348,41 @@ test('retrieval and caching: the right passage is found, and a repeated question
   assert.match(seen.at(-1).context.passages[0].text, /35/);
 });
 
+test('a question deleted while the agent works on it ends the job, with no reply', async () => {
+  let release!: () => void;
+  const thinking = new Promise<void>((r) => (release = r));
+  let started!: () => void;
+  const begun = new Promise<void>((r) => (started = r));
+  const runtime: AgentRuntime = {
+    id: 'probe',
+    label: 'Probe',
+    async run(task) {
+      if (task.kind === 'maintenance') return {};
+      started();
+      await thinking;
+      return { reply: 'an answer to nobody' };
+    },
+  };
+  const { store, engine, dylan, general, agent } = await setup(runtime);
+  const asked = await store.postMessage(dylan.id, {
+    conversationId: general.id,
+    text: 'where do we stand?',
+    addressedTo: agent.id,
+  });
+  await begun;
+  await store.deleteMessage(dylan.id, asked.id);
+  release();
+  await engine.idle();
+  const snap = await store.snapshot(dylan.id, [], { id: 't', label: 't' });
+  const jobs = snap.jobs.filter((j) => j.agentId === agent.id && j.kind !== 'maintenance');
+  assert.ok(jobs.length > 0);
+  assert.ok(
+    jobs.every((j) => j.status !== 'running'),
+    'no job is left showing as working',
+  );
+  assert.ok(!snap.messages.some((m) => m.text === 'an answer to nobody'));
+});
+
 test('hosting: a health check, an access code, and pages served with safe headers', async () => {
   const app = await createApp({
     database: await testDatabase(),
