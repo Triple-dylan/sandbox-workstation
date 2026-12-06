@@ -24,6 +24,7 @@ import { seenText } from '../../../shared/markdownQuote.ts';
 import { REACTIONS } from '../../../shared/types.ts';
 import { seatHears } from '../agents/presence.ts';
 import type { Conversation, Id, Message, Proposal, Resource, User } from '../../../shared/types.ts';
+import { stripFormat } from '../../../shared/format.ts';
 
 /** Which agents can be spoken to in a conversation. Mirrors the server's rule. */
 export function agentsIn(conversation: Conversation, users: User[]) {
@@ -168,7 +169,11 @@ export function ApprovalCard({ approvalId }: { approvalId: Id }) {
         <DocChange proposal={a.proposal} />
       ) : (
         a.proposal.body && (
-          <p className="approval-body">{a.proposal.body.replace(/[#*_`]/g, '').slice(0, 220)}</p>
+          <p className="approval-body">
+            {stripFormat(a.proposal.body)
+              .replace(/[#*_`]/g, '')
+              .slice(0, 220)}
+          </p>
         )
       )}
       {a.status === 'pending' ? (

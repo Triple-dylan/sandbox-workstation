@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { remarkFormat } from '../features/format/remarkFormat.ts';
 import type {
   Conversation,
   DeckBody,
@@ -23,6 +24,7 @@ import type {
   User,
 } from '../../shared/types.ts';
 import { isFileBody } from '../../shared/files.ts';
+import { stripFormat } from '../../shared/format.ts';
 
 export function ago(iso: string) {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -104,7 +106,7 @@ export function excerpt(r: Resource, length = 160) {
     }
   }
   if (r.kind === 'asset' && isFileBody(r.body)) return r.source?.name ?? 'Picture';
-  return r.body
+  return stripFormat(r.body)
     .replace(/^#.*$/m, '')
     .replace(/[#*_`>|-]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -116,7 +118,7 @@ export function Md({ text }: { text: string }) {
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkFormat]}
         components={{
           // Someone tagged with @Name shows as a tag, not a link.
           a: ({ href, children, ...rest }) =>

@@ -16,6 +16,7 @@ import {
   setText,
   slideText,
 } from '../../shared/deck.ts';
+import { stripFormat } from '../../shared/format.ts';
 
 /**
  * A deck: a list of slides, each a title and some writing, with a way to present them. Everyone
@@ -95,7 +96,11 @@ export function DeckPage({ page }: { page: Resource }) {
                     </span>
                   )}
                   <strong>{x.title || 'Untitled slide'}</strong>
-                  <span>{x.body.replace(/[#*_`>-]/g, ' ').slice(0, 60)}</span>
+                  <span>
+                    {stripFormat(x.body)
+                      .replace(/[#*_`>-]/g, ' ')
+                      .slice(0, 60)}
+                  </span>
                 </span>
               </button>
             </li>
