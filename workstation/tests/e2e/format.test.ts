@@ -215,7 +215,8 @@ test('a deck: slide text takes the same formatting and two people type in it at 
     (JSON.parse((await app.store.resource(deck.id))!.body) as { slides: { body: string }[] })
       .slides;
   await open(cleo, 'Pitch');
-  const text = '.slide .tiptap';
+  // The saved slide shows read-only until its live text arrives; work in the live one.
+  const text = '.slide .tiptap[contenteditable="true"]';
   await cleo.locator(text, { hasText: 'Alpha beta gamma' }).waitFor();
   const bar = cleo.getByRole('toolbar', { name: 'Slide text' });
   await choose(cleo, text, 'beta');
