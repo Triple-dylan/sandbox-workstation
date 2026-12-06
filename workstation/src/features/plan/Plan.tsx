@@ -6,11 +6,9 @@ import { api } from '../../data/client.ts';
 import { useWorkspace } from '../../app/workspace.tsx';
 import type { Goal, GoalStatus, Id } from '../../../shared/types.ts';
 
-export const STATUS_NAMES: Record<GoalStatus, string> = {
-  todo: 'To do',
-  doing: 'Doing',
-  done: 'Done',
-};
+import { STATUS_NAMES } from './tasks.ts';
+
+export { STATUS_NAMES };
 
 /**
  * The space's steps in order, or with `resourceId` the goals of one page. The board's plan and the
