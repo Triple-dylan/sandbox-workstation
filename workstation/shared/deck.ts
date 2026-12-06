@@ -91,13 +91,14 @@ export function seedDeck(doc: Y.Doc, slides: Slide[]) {
 
 /**
  * Changes `text` to read `next` with the smallest edits it can find, word by word, so typing
- * elsewhere in the same box at the same time is kept.
+ * elsewhere in the same box at the same time is kept. `origin` marks the change as whose it is,
+ * for undo.
  */
-export function setText(text: Y.Text, next: string) {
+export function setText(text: Y.Text, next: string, origin?: unknown) {
   const prev = text.toString();
   if (prev === next) return;
   const edits = textEdits(prev, next);
-  text.doc ? text.doc.transact(() => applyEdits(text, edits)) : applyEdits(text, edits);
+  text.doc ? text.doc.transact(() => applyEdits(text, edits), origin) : applyEdits(text, edits);
 }
 function applyEdits(text: Y.Text, edits: TextEdit[]) {
   // From the end, so earlier positions still hold.

@@ -180,3 +180,85 @@ test('a document: the toolbar formats text, the Markdown keeps it, a teammate se
   await theirs.locator('a[href="https://example.com/people"]').waitFor();
   await theirs.locator('p[style*="text-align: center"]').waitFor();
 });
+
+/** Puts the caret right after `word` inside the first element matching `within`. */
+const caretAfter = (page: Page, within: string, word: string) =>
+  page.evaluate(
+    ([within, word]) => {
+      const host = document.querySelector(within)!;
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const at = n.textContent!.indexOf(word);
+        if (at < 0) continue;
+        (host as HTMLElement).focus();
+        getSelection()!.collapse(n, at + word.length);
+        return;
+      }
+      throw new Error(`no ${word}`);
+    },
+    [within, word] as const,
+  );
+
+test('a deck: slide text takes the same formatting and two people type in it at once', async () => {
+  const cleo = await join('Cleo', 'Deck room');
+  const me = (await app.store.profiles()).find((p) => p.name === 'Cleo')!;
+  let room = '';
+  for (const id of await app.store.memberSpaces(me.id))
+    if ((await app.store.space(id))?.name === 'Deck room') room = id;
+  const deck = await app.store.createResource(me.id, {
+    spaceId: room,
+    kind: 'deck',
+    title: 'Pitch',
+    body: JSON.stringify({ slides: [{ title: 'One', body: 'Alpha beta gamma' }] }),
+  });
+  const slides = async () =>
+    (JSON.parse((await app.store.resource(deck.id))!.body) as { slides: { body: string }[] })
+      .slides;
+  await open(cleo, 'Pitch');
+  // The saved slide shows read-only until its live text arrives; work in the live one.
+  const text = '.slide .tiptap[contenteditable="true"]';
+  await cleo.locator(text, { hasText: 'Alpha beta gamma' }).waitFor();
+  const bar = cleo.getByRole('toolbar', { name: 'Slide text' });
+  await choose(cleo, text, 'beta');
+  await bar.getByRole('button', { name: 'Underline (⌘U)' }).click();
+  await bar.getByRole('button', { name: 'Colour and highlight' }).click();
+  await cleo.getByRole('button', { name: 'Red text' }).click();
+  await until(
+    async () =>
+      /Alpha (<u><span style="color: red">beta<\/span><\/u>|<span style="color: red"><u>beta<\/u><\/span>) gamma/.test(
+        (await slides())[0].body,
+      ),
+    'the slide keeps the formatting',
+    slides,
+  );
+
+  // A teammate on the same slide sees it, and both type at once.
+  const dev = await join('Dev');
+  const devId = (await app.store.profiles()).find((p) => p.name === 'Dev')!.id;
+  await app.store.addMember(me.id, room, devId);
+  await dev
+    .getByRole('navigation', { name: 'Spaces' })
+    .getByRole('button', { name: /^Deck room/ })
+    .click({ timeout: 10000 });
+  if (!(await dev.locator('.sidebar .list-row[aria-current="page"]', { hasText: 'Pitch' }).count()))
+    await open(dev, 'Pitch');
+  await dev.locator(`${text} u [data-color="red"], ${text} [data-color="red"] u`).first().waitFor();
+
+  await caretAfter(cleo, text, 'Alpha');
+  await caretAfter(dev, text, 'gamma');
+  await dev.keyboard.type(' delta');
+  await cleo.locator(text, { hasText: 'gamma delta' }).waitFor();
+  // Cleo's caret stayed after "Alpha" while Dev's words arrived.
+  await cleo.keyboard.type('!');
+  await until(
+    async () => /^Alpha! .*beta.* gamma delta$/.test((await slides())[0].body),
+    'both people keep their typing',
+    slides,
+  );
+  await dev.locator(text, { hasText: 'Alpha! beta gamma delta' }).waitFor();
+
+  // Presenting draws the same formatting.
+  await cleo.getByRole('button', { name: 'Present' }).click();
+  await cleo.locator('.present-slide u', { hasText: 'beta' }).waitFor();
+  await cleo.locator('.present-slide [data-color="red"]', { hasText: 'beta' }).waitFor();
+});

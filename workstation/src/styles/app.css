@@ -9226,3 +9226,70 @@ input.task-title {
   text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
   text-underline-offset: 2px;
 }
+
+/* A slide's text, formatted: the same proportions while editing and while presenting. */
+.deck-format {
+  padding: 0;
+  justify-content: center;
+}
+.slide .live-markdown {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  font-size: clamp(14px, 2.3cqw, 21px);
+  line-height: 1.5;
+  cursor: text;
+}
+.slide .live-markdown .tiptap {
+  outline: none;
+  min-height: 100%;
+}
+:is(.slide .tiptap, .present-slide .markdown) p {
+  margin: 0 0 0.35em;
+}
+:is(.slide .tiptap, .present-slide .markdown) :is(h1, h2, h3) {
+  margin: 0.2em 0 0.3em;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+:is(.slide .tiptap, .present-slide .markdown) h1 {
+  font-size: 1.9em;
+}
+:is(.slide .tiptap, .present-slide .markdown) h2 {
+  font-size: 1.45em;
+}
+:is(.slide .tiptap, .present-slide .markdown) h3 {
+  font-size: 1.15em;
+}
+:is(.slide .tiptap, .present-slide .markdown) :is(ul, ol) {
+  margin: 0 0 0.35em;
+  padding-left: 1.3em;
+}
+:is(.slide .tiptap, .present-slide .markdown) blockquote {
+  margin: 0 0 0.35em;
+  padding-left: 0.7em;
+  border-left: 2px solid var(--ink-3);
+  color: var(--ink-2);
+}
+.slide .tiptap ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0;
+}
+.slide .tiptap ul[data-type='taskList'] li {
+  display: flex;
+  gap: 0.5em;
+}
+.slide .tiptap ul[data-type='taskList'] li > div {
+  flex: 1;
+}
+.slide .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--ink-3);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.present-slide .markdown code,
+.slide .tiptap code {
+  font-size: 0.85em;
+}
