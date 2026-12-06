@@ -118,6 +118,45 @@ export class Retriever {
   }
 }
 
+/** How much of a sheet an agent reads at once when the sheet is found relevant. */
+export const SHEET_WHOLE = 12_000;
+
+/**
+ * A sheet split into text passages loses its header row and its other rows, so the agent counts
+ * from a fragment. When a passage comes from a sheet, the agent gets the sheet itself instead, once,
+ * from its first row, up to SHEET_WHOLE characters, saying how many rows were left out.
+ */
+export function wholeSheets(
+  passages: Passage[],
+  pages: { id: string; title: string; kind: string; text: string }[],
+): Passage[] {
+  const seen = new Set<string>();
+  const out: Passage[] = [];
+  for (const p of passages) {
+    const page = p.kind === 'sheet' && pages.find((x) => x.kind === 'sheet' && x.title === p.title);
+    if (!page) {
+      out.push(p);
+      continue;
+    }
+    if (seen.has(page.id)) continue;
+    seen.add(page.id);
+    const lines = page.text.split('\n');
+    const kept: string[] = [];
+    let size = page.title.length;
+    for (const line of lines) {
+      if (size + line.length + 1 > SHEET_WHOLE && kept.length) break;
+      kept.push(line);
+      size += line.length + 1;
+    }
+    const left = lines.length - kept.length;
+    out.push({
+      ...p,
+      text: `${page.title}\n${kept.join('\n')}${left ? `\n(${left} more rows not shown)` : ''}`,
+    });
+  }
+  return out;
+}
+
 /** Remembers recent answers to an identical task, so asking the same thing of unchanged pages costs nothing. */
 export class AnswerCache<T> {
   private items = new Map<string, { at: number; value: T }>();
