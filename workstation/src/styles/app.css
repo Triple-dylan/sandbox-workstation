@@ -8229,15 +8229,31 @@ select:focus-visible {
   gap: 26px;
 }
 .project-about {
+  position: relative;
   width: 100%;
-  border: 0;
-  background: none;
-  outline: none;
-  resize: none;
-  font: inherit;
   font-size: 15px;
   line-height: 1.5;
   color: var(--ink);
+}
+.project-about .tiptap {
+  min-height: 3em;
+  outline: none;
+}
+.project-about .tiptap > :first-child {
+  margin-top: 0;
+}
+.project-format {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: -6px;
+  z-index: 5;
+  flex-wrap: nowrap;
+  width: max-content;
+  padding: 3px 6px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: var(--lift);
+  font-size: 13px;
 }
 .project-page h2 {
   display: flex;
@@ -9282,7 +9298,8 @@ input.task-title {
 .slide .tiptap ul[data-type='taskList'] li > div {
   flex: 1;
 }
-.slide .tiptap p.is-editor-empty:first-child::before {
+.slide .tiptap p.is-editor-empty:first-child::before,
+.project-about .tiptap p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   color: var(--ink-3);
   float: left;

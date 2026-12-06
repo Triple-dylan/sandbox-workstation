@@ -303,3 +303,30 @@ test('a canvas: stickies show formatted text and edit with the same toolbar', as
   );
   await piece.locator('.piece-text mark strong, .piece-text strong mark').first().waitFor();
 });
+
+test('a project page: what it is for takes the same formatting', async () => {
+  const fay = await join('Fay', 'Garden club');
+  const me = (await app.store.profiles()).find((p) => p.name === 'Fay')!;
+  let club = '';
+  for (const id of await app.store.memberSpaces(me.id))
+    if ((await app.store.space(id))?.name === 'Garden club') club = id;
+  const project = await app.store.createResource(me.id, {
+    spaceId: club,
+    kind: 'project',
+    title: 'Spring beds',
+    body: 'Beds planted by <span style="color: green">May</span>.',
+  });
+  await open(fay, 'Spring beds');
+  const about = '.project-about .tiptap';
+  await fay.locator(`${about} [data-color="green"]`, { hasText: 'May' }).waitFor();
+  await choose(fay, about, 'planted');
+  const bar = fay.getByRole('toolbar', { name: 'Text formatting' });
+  await bar.getByRole('button', { name: 'Underline (⌘U)' }).click();
+  await fay.getByPlaceholder('Add an initiative for the whole space').click();
+  const body = async () => (await app.store.resource(project.id))!.body;
+  await until(
+    async () => (await body()) === 'Beds <u>planted</u> by <span style="color: green">May</span>.',
+    'the description keeps the formatting',
+    body,
+  );
+});
