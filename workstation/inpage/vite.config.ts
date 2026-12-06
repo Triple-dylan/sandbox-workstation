@@ -27,6 +27,8 @@ export default defineConfig({
       'node:dns': serverOnly,
       // Postgres: the page always runs on its own SQLite.
       pg: serverOnly,
+      // People's own Anthropic keys: stored only on a hosted server (AI_KEYS_SECRET).
+      '@anthropic-ai/sdk': serverOnly,
     },
   },
   build: {
