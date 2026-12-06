@@ -2058,6 +2058,93 @@ body.resizing .pane {
   margin: 6px 12px 10px;
 }
 
+/* ---------- a page's chat, docked on its right ---------- */
+.pane-body.with-chat {
+  flex-direction: row;
+}
+.pane-body.with-chat > :not(.page-chat) {
+  min-width: 0;
+}
+.pane-body > .page-chat {
+  flex: none;
+  width: clamp(280px, 30%, 340px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 8px 8px 0;
+  border-radius: var(--r-m);
+  background: var(--wash);
+}
+/* A narrow pane shows the chat in the page's place; the page stays open underneath. */
+.pane-body.chat-only > :not(.page-chat) {
+  display: none;
+}
+.pane-body.chat-only > .page-chat {
+  flex: 1;
+  width: auto;
+  margin: 0;
+  border-radius: 0;
+  background: none;
+}
+.page-chat-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 4px 14px;
+  font-size: 13px;
+}
+.page-chat-head small {
+  flex: 1;
+  color: var(--ink-3);
+}
+.page-chat-head button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--ink-2);
+}
+.page-chat-head button:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.page-chat-work {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 14px 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.page-chat .feed-list {
+  padding: 6px 14px;
+  /* Each message keeps a reply-and-react row under it; that is spacing enough. */
+  gap: 4px;
+  scrollbar-width: none;
+}
+.page-chat .feed-list::-webkit-scrollbar {
+  display: none;
+}
+.page-chat .feed > .composer {
+  margin: 6px 10px 10px;
+}
+.chat-toggle.unread {
+  color: var(--ink);
+  font-weight: 600;
+}
+.chat-toggle.unread::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 /* ---------- document ---------- */
 .doc {
   display: flex;

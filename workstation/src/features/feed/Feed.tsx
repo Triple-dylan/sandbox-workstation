@@ -14,7 +14,7 @@ import { KindIcon, Md, ago, clock, excerpt, sheetRows } from '../../app/util.tsx
 import { Actor, Character, agentState, nameStyle } from '../agents/Character.tsx';
 import { proposalText } from '../agents/proposal.ts';
 import { addressed, markMentions, mentions as mentionsMe, useMentions } from './mentions.tsx';
-import { DRAG, pagesNamed } from '../../app/scope.ts';
+import { DRAG, askedBy, pagesNamed } from '../../app/scope.ts';
 import { GitHubCards } from '../connectors/GitHubCards.tsx';
 import { cellEdits, colName, evaluate } from '../../../shared/formula.ts';
 import { readSheet } from '../../../shared/sheet.ts';
@@ -745,6 +745,9 @@ function WorkCard({ m }: { m: Message }) {
   );
   const agent = user(job?.agentId);
   if (!job || !agent) return null;
+  // Shown once, under the thread of the message the job answers, not under every earlier one.
+  const asked = askedBy(s.messages, job);
+  if (asked && asked.id !== m.id && asked.replyTo !== m.id) return null;
   return (
     <div className="work">
       <Character agent={agent} size={20} state="working" />
