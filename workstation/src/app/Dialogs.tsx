@@ -5,6 +5,7 @@ import { api } from '../data/client.ts';
 import { useWorkspace } from './workspace.tsx';
 import { DeleteMyData } from './DeleteMyData.tsx';
 import { Connections } from '../features/connectors/Connections.tsx';
+import { YourAi } from '../features/ai/YourAi.tsx';
 
 /**
  * Every popup shares this frame: a title with a close button, the content, and at most one primary
@@ -68,6 +69,15 @@ export function ConnectionsDialog() {
         Sheets connect to your own Google or Microsoft account. GitHub, outside agents and MCP
         servers belong to {space.name}.
       </p>
+    </Dialog>
+  );
+}
+
+/** The AI your agents and your workspaces' agents run on, and what each has spent. */
+export function AiDialog() {
+  return (
+    <Dialog title="Your AI" wide>
+      <YourAi />
     </Dialog>
   );
 }
@@ -191,6 +201,12 @@ export function Settings() {
       <SignInEmail />
       <Backups />
       <div className="setting">
+        <span>Your AI</span>
+        <button className="plain" onClick={() => setUi({ dialog: 'ai' })}>
+          Keys your agents run on, and what they spend
+        </button>
+      </div>
+      <div className="setting">
         <span>Connections</span>
         <button className="plain" onClick={() => setUi({ dialog: 'connections' })}>
           Sheets, GitHub and outside agents
@@ -213,7 +229,7 @@ export function Settings() {
         Saved in this browser.{' '}
         {s.runtime.id === 'none'
           ? 'Agents are not connected on this server yet: it needs an OpenAI key.'
-          : `Agents answer with ${s.runtime.model || s.runtime.label}${s.runtime.fallback ? `, or ${s.runtime.fallback} when OpenAI is unavailable` : ''}.`}
+          : `Without a key of their own, agents answer with this site's ${s.runtime.model || s.runtime.label}${s.runtime.fallback ? `, or ${s.runtime.fallback} when OpenAI is unavailable` : ''}.`}
       </p>
     </Dialog>
   );
