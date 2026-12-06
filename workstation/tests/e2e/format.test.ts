@@ -261,3 +261,44 @@ test('a deck: slide text takes the same formatting and two people type in it at 
   await cleo.locator('.present-slide u', { hasText: 'beta' }).waitFor();
   await cleo.locator('.present-slide [data-color="red"]', { hasText: 'beta' }).waitFor();
 });
+
+test('a canvas: stickies show formatted text and edit with the same toolbar', async () => {
+  const eve = await join('Eve', 'Board room');
+  const me = (await app.store.profiles()).find((p) => p.name === 'Eve')!;
+  let room = '';
+  for (const id of await app.store.memberSpaces(me.id))
+    if ((await app.store.space(id))?.name === 'Board room') room = id;
+  const board = await app.store.createResource(me.id, {
+    spaceId: room,
+    kind: 'canvas',
+    title: 'Launch wall',
+    body: '',
+  });
+  const sticky = await app.store.createResource(me.id, {
+    spaceId: room,
+    parentId: board.id,
+    kind: 'sticky',
+    body: '**Risks**\n\n- <span style="color: red">Pricing</span> page late\n- <u>Docs</u> need review',
+    placement: { x: 80, y: 80, width: 220, height: 168 },
+  });
+  await open(eve, 'Launch wall');
+  const piece = eve.locator('.piece', { hasText: 'Pricing' });
+  await piece.locator('.piece-text [data-color="red"]', { hasText: 'Pricing' }).waitFor();
+  await piece.locator('.piece-text u', { hasText: 'Docs' }).waitFor();
+
+  await piece.dblclick();
+  const bar = eve.getByRole('toolbar', { name: 'Text formatting' });
+  await bar.waitFor();
+  await choose(eve, '.piece-edit .tiptap li', 'late');
+  await bar.getByRole('button', { name: 'Bold (⌘B)' }).click();
+  await bar.getByRole('button', { name: 'Colour and highlight' }).click();
+  await eve.getByRole('button', { name: 'Yellow highlight' }).click();
+  await eve.locator('.piece-edit .tiptap').press('Escape');
+  const body = async () => (await app.store.resource(sticky.id))!.body;
+  await until(
+    async () => /page (\*\*<mark>late<\/mark>\*\*|<mark>\*\*late\*\*<\/mark>)\n/.test(await body()),
+    'the sticky keeps the formatting',
+    body,
+  );
+  await piece.locator('.piece-text mark strong, .piece-text strong mark').first().waitFor();
+});

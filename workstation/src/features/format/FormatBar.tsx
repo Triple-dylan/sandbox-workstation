@@ -262,11 +262,14 @@ export function FormatBar({
   editor,
   inserts = false,
   history = true,
+  compact = false,
 }: {
   editor: Editor;
   inserts?: boolean;
   /** Undo and redo buttons. */
   history?: boolean;
+  /** The short set, for small boxes on a canvas: no code, quote, link, clear or undo. */
+  compact?: boolean;
 }) {
   useEditorTick(editor);
   const tool = (
@@ -330,7 +333,8 @@ export function FormatBar({
       {tool('Strikethrough', <Strikethrough size={14} />, editor.isActive('strike'), () =>
         c().toggleStrike().run(),
       )}
-      {tool('Code', <Code size={14} />, editor.isActive('code'), () => c().toggleCode().run())}
+      {!compact &&
+        tool('Code', <Code size={14} />, editor.isActive('code'), () => c().toggleCode().run())}
       <MenuButton
         label="Colour and highlight"
         icon={
@@ -465,10 +469,11 @@ export function FormatBar({
       {tool('Checklist', <ListChecks size={15} />, editor.isActive('taskList'), () =>
         c().toggleTaskList().run(),
       )}
-      {tool('Quote', <Quote size={14} />, editor.isActive('blockquote'), () =>
-        c().toggleBlockquote().run(),
-      )}
-      <LinkButton editor={editor} />
+      {!compact &&
+        tool('Quote', <Quote size={14} />, editor.isActive('blockquote'), () =>
+          c().toggleBlockquote().run(),
+        )}
+      {!compact && <LinkButton editor={editor} />}
       {inserts && (
         <>
           {tool('Table', <TableIcon size={14} />, editor.isActive('table'), () =>
@@ -477,10 +482,11 @@ export function FormatBar({
           {tool('Divider', <Minus size={14} />, false, () => c().setHorizontalRule().run())}
         </>
       )}
-      {tool('Clear formatting', <RemoveFormatting size={14} />, false, () =>
-        c().unsetAllMarks().setTextAlign('left').run(),
-      )}
-      {history && (
+      {!compact &&
+        tool('Clear formatting', <RemoveFormatting size={14} />, false, () =>
+          c().unsetAllMarks().setTextAlign('left').run(),
+        )}
+      {history && !compact && (
         <>
           <i aria-hidden />
           {tool('Undo', <Undo2 size={14} />, false, () => c().undo().run())}

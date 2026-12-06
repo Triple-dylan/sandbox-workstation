@@ -8710,3 +8710,74 @@ select:focus-visible {
 .slide .tiptap code {
   font-size: 0.85em;
 }
+
+/* Canvas text: notes, stickies and shapes show and edit formatted text. */
+.piece-text .markdown,
+.piece-edit {
+  font-size: inherit;
+  line-height: inherit;
+  white-space: normal;
+}
+.piece-text .markdown > :first-child,
+.piece-edit .tiptap > :first-child {
+  margin-top: 0;
+}
+.piece-text .markdown > :last-child,
+.piece-edit .tiptap > :last-child {
+  margin-bottom: 0;
+}
+:is(.piece-text, .piece-edit) :is(h1, h2, h3) {
+  margin: 0 0 0.2em;
+  line-height: 1.2;
+}
+:is(.piece-text, .piece-edit) h1 {
+  font-size: 1.6em;
+}
+:is(.piece-text, .piece-edit) h2 {
+  font-size: 1.3em;
+}
+:is(.piece-text, .piece-edit) h3 {
+  font-size: 1.1em;
+}
+:is(.piece-text, .piece-edit) p {
+  margin: 0 0 0.3em;
+}
+:is(.piece-text, .piece-edit) :is(ul, ol) {
+  margin: 0 0 0.3em;
+  padding-left: 1.2em;
+}
+.piece-edit ul[data-type='taskList'],
+.piece-text ul:has(> li > input[type='checkbox']) {
+  list-style: none;
+  padding-left: 0;
+}
+.piece-edit ul[data-type='taskList'] li {
+  display: flex;
+  gap: 0.4em;
+}
+.piece-edit {
+  position: relative;
+  cursor: text;
+  user-select: text;
+}
+.piece-edit .tiptap {
+  outline: none;
+}
+.kind-shape .piece-edit {
+  width: 100%;
+}
+.piece-format {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  flex-wrap: nowrap;
+  width: max-content;
+  padding: 3px 6px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: var(--lift);
+  cursor: default;
+  font-size: 13px;
+  color: var(--ink);
+}
