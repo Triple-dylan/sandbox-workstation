@@ -151,6 +151,11 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
         description: 'When asked to connect pages or tidy links.',
         body: '1. Find pages that talk about the same thing.\n2. Propose [[links]] between them, one line each on why.',
       },
+      {
+        name: 'Fill page fields',
+        description: 'When asked to tidy page fields, or a page lacks fields its neighbours carry.',
+        body: "1. See which fields pages of the same kind carry, such as owner, status or date.\n2. List the pages missing them, one line each, with the value you would set and the page or message it came from.\n3. Leave out any value the context doesn't show; say what is missing instead.\n4. Ask the page's owner to set them: you can't change fields yourself.",
+      },
     ],
   },
 ];
