@@ -144,7 +144,7 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
       {
         name: 'File an import',
         description: 'When a new file or import arrives.',
-        body: '1. Say in one line what it is.\n2. Suggest the folder it belongs in and the pages it relates to.\n3. Offer a page that organises it.',
+        body: '1. Say in one line what it is and where it came from.\n2. Name the folder it belongs in and the pages it relates to, by their exact titles.\n3. Point out anything in it that changes what a pinned page says.\n4. Offer a page that organises it, with [[links]] to the related pages. Ask before moving anything.',
       },
       {
         name: 'Link related pages',
