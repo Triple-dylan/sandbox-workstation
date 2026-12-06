@@ -1,6 +1,6 @@
 # Current state
 
-_Updated 2026-12-05._ What is being built and why is in `docs/PLAN.md`.
+_Updated 2026-12-06._ What is being built and why is in `docs/PLAN.md`.
 
 ## Repository status (2026-11-24)
 
@@ -44,6 +44,10 @@ Your own view of what you can see in a space, private and shared, with the Campa
 ## One open surface
 
 The list, the page and the bar are not boxed off from each other: no frames or separator lines, only a hairline between two pages side by side. A space opens on its work (its canvas, else a page, else a channel), not on a summary. Each pane lays itself out for the room it has, and the canvas refits as the window changes until you zoom by hand.
+
+## Added 2026-12-06
+
+- **Agents run on their owner's own AI.** In Settings → Your AI a person adds API keys (OpenAI, Anthropic, Google Gemini, xAI, OpenRouter, or signs in with OpenRouter) and picks a model; a workspace's owner does the same for its agents. A personal agent runs on its owner's key in every workspace; a workspace agent on the workspace's; the asker never pays for someone else's agent. Without a key, the site's key answers where `SITE_AI_FOR` allows it. A key that fails is never retried on anyone else's: the agent says whose AI couldn't answer. Keys are encrypted at rest under `AI_KEYS_SECRET`, used only server-side, and shown only as their last four characters, to their owner. Each key can have a daily token cap; the site's daily allowances count only site-paid calls. Every model call is recorded by who paid (`ai_usage`), shown per person, per agent and, for a workspace's owner, per person who asked. Replies say whose AI wrote them. Handing a workspace over removes its key; deleting your data removes yours. ChatGPT and Claude plans can't be connected (see `docs/DECISIONS.md`, 2026-12-06).
 
 ## Added 2026-11-13
 

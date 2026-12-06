@@ -72,7 +72,7 @@ export type Ui = {
   /** Pages added to what it looks at by dropping them on your agent's rail. */
   barExtras: Id[];
   /** Which dialog is up, if any. */
-  dialog: null | 'settings' | 'connections' | 'shortcuts' | 'paste';
+  dialog: null | 'settings' | 'connections' | 'ai' | 'shortcuts' | 'paste';
   /** How things look for this person. */
   prefs: {
     size: 's' | 'm' | 'l';

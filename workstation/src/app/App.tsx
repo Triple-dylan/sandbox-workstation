@@ -13,7 +13,7 @@ import { applyTheme } from './theme.ts';
 import { scopeOf } from './util.tsx';
 import { DRAG, firstTarget } from './scope.ts';
 import { markSeen, markVisit } from './saved.ts';
-import { ConnectionsDialog, PasteText, Settings, Shortcuts } from './Dialogs.tsx';
+import { AiDialog, ConnectionsDialog, PasteText, Settings, Shortcuts } from './Dialogs.tsx';
 import { clearLink, linkToken } from './Join.tsx';
 import { bringIn } from '../features/import/bringIn.ts';
 import { linkedSays, takeAfterConnect } from '../features/connectors/connect.ts';
@@ -306,6 +306,10 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
     }
     const show = (spaceId: string, pageId: string) =>
       setUi({ spaceId, panes: [{ type: 'page', id: pageId }], active: 0 });
+    if (done === 'ai') {
+      setUi({ dialog: 'ai' });
+      return notify('OpenRouter is connected: your agents can run on it.');
+    }
     if (done === 'mcp') {
       const spaceId = q.get('space') ?? '';
       const where = s.spaces.find((x) => x.id === spaceId)?.name ?? 'the workspace';
@@ -548,6 +552,7 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
         { label: 'Ask your agent', hint: '⌘J', run: () => setUi({ railOpen: true }) },
         { label: 'Settings', hint: '⌘,', run: () => setUi({ dialog: 'settings' }) },
         { label: 'Connections', run: () => setUi({ dialog: 'connections' }) },
+        { label: 'Your AI: keys and spending', run: () => setUi({ dialog: 'ai' }) },
         { label: 'Shortcuts', hint: '⌘/', run: () => setUi({ dialog: 'shortcuts' }) },
       ],
     };
@@ -742,6 +747,7 @@ function Shell({ s, refresh }: { s: Snapshot; refresh: () => Promise<void> }) {
         {picker && <Find picker={picker} close={() => setPicker(null)} />}
         {ui.dialog === 'settings' && <Settings />}
         {ui.dialog === 'connections' && <ConnectionsDialog />}
+        {ui.dialog === 'ai' && <AiDialog />}
         {ui.dialog === 'shortcuts' && <Shortcuts />}
         {ui.dialog === 'paste' && <PasteText />}
         <input

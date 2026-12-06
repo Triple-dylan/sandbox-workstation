@@ -1,4 +1,5 @@
 import { useClickAway } from './clickAway.ts';
+import { PaidBy } from '../features/ai/PaidBy.tsx';
 import { IncomingRequests, OutgoingRequests, SendDraft, draftFor } from './AgentRequests.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -602,6 +603,7 @@ export function Rail({ docked }: { docked: boolean }) {
               Claude Sonnet 5.5 · OpenAI unavailable
             </span>
           )}
+          <PaidBy runtime={m.runtime} />
         </p>
         {m.asked && showAsked === m.id && (
           <p className="rail-asked">

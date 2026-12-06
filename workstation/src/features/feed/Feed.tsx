@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { PaidBy } from '../ai/PaidBy.tsx';
 import {
   ArrowUp,
   ArrowUpRight,
@@ -441,6 +442,7 @@ export function MessageView({
               Claude Sonnet 5.5 · OpenAI unavailable
             </span>
           )}
+          <PaidBy runtime={m.runtime} />
           {m.sharedFrom && (
             <span
               className="msg-shared"
