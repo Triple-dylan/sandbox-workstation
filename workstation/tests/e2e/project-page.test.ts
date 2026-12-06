@@ -96,7 +96,7 @@ test('a project page: initiatives for the space, tasks moved across the board, g
 
   await fromList(page, 'Spring');
   await page.getByLabel('What this project is for').fill('Beds planted by May.');
-  await page.getByPlaceholder('Add a task').click();
+  await page.getByLabel('Add a task to To do').click();
   await until(async () => (await app.store.resource(project.id))!.body === 'Beds planted by May.');
 
   // An initiative for the whole space.
@@ -105,23 +105,49 @@ test('a project page: initiatives for the space, tasks moved across the board, g
   await initiative.press('Enter');
   await until(async () => (await app.store.initiatives(garden)).length === 1, 'initiative saved');
 
-  // A task, tied to it, moved from To do through Doing.
-  const add = page.getByPlaceholder('Add a task');
+  // A task, added in To do, tied to the initiative, moved on from its card and then dragged to Done.
+  const add = page.getByLabel('Add a task to To do');
   await add.fill('Dig the beds');
   await add.press('Enter');
   await until(async () => (await app.store.goalsOn(project.id)).length === 1, 'task saved');
   const board = page.getByRole('region', { name: 'Tasks' });
-  await board.getByRole('group', { name: 'To do' }).getByLabel('Task', { exact: true }).waitFor();
+  await board
+    .getByRole('group', { name: 'To do' })
+    .getByRole('button', { name: 'Dig the beds' })
+    .click();
   await choose(page, 'Initiative it serves', 'Feed the street', board);
   await until(
     async () => (await app.store.goalsOn(project.id))[0].initiativeId !== null,
     'tied to the initiative',
   );
-  await page.getByRole('button', { name: 'Move Dig the beds on to Doing' }).click();
+  await choose(page, 'Status', 'Doing', board);
   await until(async () => (await app.store.goalsOn(project.id))[0].status === 'doing', 'doing');
-  await page.getByRole('button', { name: 'Move Dig the beds on to Done' }).click();
+  await page.keyboard.press('Escape');
+  const card = board.getByRole('group', { name: 'Doing' }).locator('[data-card]');
+  const from = (await card.boundingBox())!;
+  const to = (await board.getByRole('group', { name: 'Done' }).boundingBox())!;
+  await page.mouse.move(from.x + 30, from.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 50, from.y + 20, { steps: 4 });
+  await page.mouse.move(to.x + to.width / 2, to.y + 50, { steps: 10 });
+  await page.mouse.up();
   await until(async () => (await app.store.goalsOn(project.id))[0].done, 'done');
   await board.getByText('1 of 1 done').waitFor();
+
+  // The same task in the list, moved back from its row, and on the calendar once it has a date.
+  await board.getByRole('radio', { name: 'List' }).click();
+  await choose(page, 'Status', 'Doing', board.getByRole('region', { name: 'Done' }));
+  await until(async () => (await app.store.goalsOn(project.id))[0].status === 'doing', 'back');
+  await board.getByRole('radio', { name: 'Calendar' }).click();
+  await board.locator('[data-day="none"]').getByRole('button', { name: 'Dig the beds' }).waitFor();
+  const firstGoal = (await app.store.goalsOn(project.id))[0];
+  const day = (await board.locator('.cal-day:not(.is-other)').first().getAttribute('data-day'))!;
+  await app.store.updateGoal(rosa.id, firstGoal.id, { due: day });
+  await board
+    .locator(`[data-day="${day}"]`)
+    .getByRole('button', { name: 'Dig the beds' })
+    .waitFor();
+  await board.getByRole('radio', { name: 'Board' }).click();
 
   // The goal on the seed list shows below, and opens its page beside this one.
   const across = page.getByRole('region', { name: 'Goals on other pages' });

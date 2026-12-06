@@ -8,12 +8,20 @@ import type { Conversation, Id, Resource, User } from '../shared/types.ts';
  * come here.
  */
 export type SeatProposal = {
-  kind: 'create-doc' | 'edit-doc' | 'edit-cells';
-  /** create-doc: the title. edit-doc: the exact text replaced. edit-cells: the sheet's title. */
+  kind: 'create-doc' | 'edit-doc' | 'edit-cells' | 'add-goal' | 'set-goal';
+  /**
+   * create-doc: the title. edit-doc: the exact text replaced. edit-cells: the sheet's title.
+   * add-goal: the new task. set-goal: the task's text.
+   */
   title: string;
-  /** create-doc: the Markdown. edit-doc: what replaces it. edit-cells: "B3 = 2800" lines. */
+  /**
+   * create-doc: the Markdown. edit-doc: what replaces it. edit-cells: "B3 = 2800" lines.
+   * add-goal: the page's title. set-goal: todo, doing or done.
+   */
   body: string;
   resourceId?: Id;
+  /** set-goal: the task that moves. */
+  goalId?: Id;
 };
 
 export async function suggestChange(

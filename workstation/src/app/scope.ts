@@ -1,5 +1,5 @@
 import { isPage } from '../../shared/types.ts';
-import type { Activity, Id, Job, Resource, Snapshot, Space } from '../../shared/types.ts';
+import type { Activity, Id, Job, Message, Resource, Snapshot, Space } from '../../shared/types.ts';
 import type { Target, Ui } from './workspace.tsx';
 
 /** What the agent bar is asking about, worked out from what is on screen. Never a recipient. */
@@ -160,3 +160,22 @@ export function pagesNamed(s: Snapshot, spaceId: Id | null, text: string, skip: 
 }
 
 export const DRAG = 'application/x-workstation-target';
+
+/**
+ * The message a job is answering: the newest one in its conversation from before the job began
+ * (to its agent, when addressed). Its working sign shows under that message's thread alone.
+ */
+export function askedBy(messages: Message[], job: Job): Message | undefined {
+  return messages
+    .filter(
+      (m) =>
+        m.conversationId === job.conversationId &&
+        m.createdAt <= job.createdAt &&
+        m.authorId !== job.agentId &&
+        (!m.addressedTo || m.addressedTo === job.agentId),
+    )
+    .reduce<Message | undefined>(
+      (last, m) => (!last || m.createdAt >= last.createdAt ? m : last),
+      undefined,
+    );
+}

@@ -95,7 +95,7 @@ create table if not exists agent_skills (
 create table if not exists goals (
   id text primary key, space_id text not null, title text not null, owner_id text, agent_id text, due text,
   done integer not null default 0, position integer not null, source_message_id text, created_by text not null,
-  created_at text not null, resource_id text, initiative_id text, status text
+  created_at text not null, resource_id text, initiative_id text, status text, link_id text
 );
 create table if not exists initiatives (
   id text primary key, space_id text not null, title text not null, detail text not null default '',
@@ -232,6 +232,7 @@ export function openDb(path: string): Db {
     'alter table goals add column resource_id text',
     'alter table goals add column initiative_id text',
     'alter table goals add column status text',
+    'alter table goals add column link_id text',
   ])
     try {
       db.exec(change);
