@@ -1201,6 +1201,11 @@ export async function createApp(options: AppOptions) {
           sourceMessageId: str('sourceMessageId') || null,
           resourceId: str('resourceId') || null,
           initiativeId: str('initiativeId') || null,
+          ...(typeof input.status === 'string' ? { status: input.status as GoalStatus } : {}),
+          ownerId: str('ownerId') || null,
+          agentId: str('agentId') || null,
+          due: str('due') || null,
+          linkId: str('linkId') || null,
         }),
       );
     if (segments[0] === 'goals' && segments[1] && method === 'PATCH')
@@ -1216,6 +1221,10 @@ export async function createApp(options: AppOptions) {
           ...(typeof input.status === 'string' ? { status: input.status as GoalStatus } : {}),
           ...('initiativeId' in input
             ? { initiativeId: input.initiativeId ? String(input.initiativeId) : null }
+            : {}),
+          ...('linkId' in input ? { linkId: input.linkId ? String(input.linkId) : null } : {}),
+          ...('beforeId' in input
+            ? { beforeId: input.beforeId ? String(input.beforeId) : null }
             : {}),
         }),
       );

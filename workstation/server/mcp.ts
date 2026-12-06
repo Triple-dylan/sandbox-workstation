@@ -12,8 +12,11 @@ import { cellEdits, colName, evaluate } from '../shared/formula.ts';
 import { readSheet, toTsv } from '../shared/sheet.ts';
 import { replaceInDeck } from '../shared/deck.ts';
 import {
+  GOAL_STATUSES,
   isPage,
   type Conversation,
+  type Goal,
+  type GoalStatus,
   type Id,
   type Resource,
   type Space,
@@ -61,6 +64,14 @@ const plain = (value: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 const text = (value: unknown, max = 200) => String(value ?? '').slice(0, max);
+/** A board column named by an agent, or null. */
+const taskStatus = (value: unknown): GoalStatus | null => {
+  const status = String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^to do$/, 'todo');
+  return (GOAL_STATUSES as readonly string[]).includes(status) ? (status as GoalStatus) : null;
+};
 const required = (args: Json, key: string) => {
   const value = args[key];
   if (typeof value !== 'string' || !value.trim()) throw new ToolError(`${key} is required.`);
@@ -332,6 +343,31 @@ export class Mcp {
   private async name(userId: Id) {
     return (await this.store.user(userId))?.name ?? 'Someone';
   }
+  /** Every goal the seat may see, across its workspaces. */
+  private async goalsOf(seat: User) {
+    return (
+      await each(await this.spacesOf(seat), (space) => this.store.goalsFor(seat.id, space.id))
+    ).flat();
+  }
+  /** A person in the page's workspace, by name (any case), or null. */
+  private async person(page: Resource, name: string) {
+    const wanted = name.trim().replace(/^@/, '').toLowerCase();
+    if (!wanted) return null;
+    const found = (await this.store.people(page.spaceId)).find(
+      (u) => u.name.toLowerCase() === wanted,
+    );
+    if (found) return found.id;
+    throw new ToolError(`No one called ${name} is in this workspace.`);
+  }
+  private async taskView(g: Goal) {
+    return {
+      id: g.id,
+      task: g.title,
+      status: g.status,
+      owner: g.ownerId ? await this.name(g.ownerId) : '',
+      due: g.due,
+    };
+  }
   private async pageSummary(r: Resource) {
     return {
       id: r.id,
@@ -591,6 +627,90 @@ export class Mcp {
               })),
             };
           });
+        },
+      },
+      {
+        name: 'add_task',
+        title: 'Add a task',
+        description:
+          "Add a task to a project page's board (or a goal to any other page), in a column: todo, doing or done. With edit access from your owner it is added at once, under your name; without it, it becomes a suggestion a person accepts.",
+        inputSchema: obj(
+          {
+            page_id: str('The project page (or other page) it belongs to.'),
+            title: str('The task, in a short line.'),
+            status: str('todo (the default), doing or done.'),
+            owner: str("Who has it: a person's name in the workspace."),
+            due: str('A date, YYYY-MM-DD.'),
+            note: str('One line on why, shown with a suggestion.'),
+          },
+          ['page_id', 'title'],
+        ),
+        run: async (seat, args) => {
+          const page = await this.page(seat, required(args, 'page_id'));
+          const title = required(args, 'title').slice(0, 200);
+          const status = taskStatus(args.status) ?? 'todo';
+          if (await this.mayEdit(seat, page)) {
+            const owner =
+              typeof args.owner === 'string' ? await this.person(page, args.owner) : null;
+            const goal = await this.store.createGoal(seat.id, {
+              spaceId: page.spaceId,
+              resourceId: page.id,
+              title,
+              status,
+              ownerId: owner,
+              due: typeof args.due === 'string' ? args.due : null,
+            });
+            return { added: true, task: await this.taskView(goal) };
+          }
+          return {
+            ...(await this.suggest(seat, {
+              spaceId: page.spaceId,
+              conversation: await this.whereToSuggest(seat, page, page.spaceId, undefined),
+              proposal: { kind: 'add-goal', title, body: page.title, resourceId: page.id },
+              note: text(args.note, 500),
+            })),
+            why: NO_ACCESS,
+          };
+        },
+      },
+      {
+        name: 'move_task',
+        title: 'Move a task',
+        description:
+          'Move a task (or any goal) to another column: todo, doing or done. Ids come from the goals tool. With edit access from your owner it moves at once; without it, the move becomes a suggestion a person accepts.',
+        inputSchema: obj(
+          {
+            task_id: str('The task, by its id from goals.'),
+            status: str('todo, doing or done.'),
+            note: str('One line on why, shown with a suggestion.'),
+          },
+          ['task_id', 'status'],
+        ),
+        run: async (seat, args) => {
+          const status = taskStatus(args.status);
+          if (!status) throw new ToolError('status is one of todo, doing or done.');
+          const goal = (await this.goalsOf(seat)).find((g) => g.id === required(args, 'task_id'));
+          if (!goal) throw new ToolError('Unknown task, or not opened to you. Use goals.');
+          const page = goal.resourceId ? await this.page(seat, goal.resourceId) : null;
+          if (await this.mayEdit(seat, page)) {
+            const moved = await this.store.updateGoal(seat.id, goal.id, { status });
+            return { moved: true, task: await this.taskView(moved) };
+          }
+          return {
+            ...(await this.suggest(seat, {
+              spaceId: goal.spaceId,
+              conversation: await this.whereToSuggest(seat, page, goal.spaceId, undefined),
+              proposal: {
+                kind: 'set-goal',
+                title: goal.title,
+                body: status,
+                goalId: goal.id,
+                ...(page ? { resourceId: page.id } : {}),
+              },
+              note: text(args.note, 500),
+            })),
+            why: NO_ACCESS,
+          };
         },
       },
       {

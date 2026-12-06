@@ -483,6 +483,8 @@ export type Goal = {
   resourceId: Id | null;
   /** The space-wide initiative it works toward, if any. */
   initiativeId: Id | null;
+  /** A page in the same space it is about. Only those who can open that page see where it goes. */
+  linkId: Id | null;
   title: string;
   ownerId: Id | null;
   agentId: Id | null;

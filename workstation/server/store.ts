@@ -3716,6 +3716,7 @@ export class Store {
       spaceId: r.space_id,
       resourceId: r.resource_id ?? null,
       initiativeId: r.initiative_id ?? null,
+      linkId: r.link_id ?? null,
       title: r.title,
       ownerId: r.owner_id,
       agentId: r.agent_id,
@@ -3802,6 +3803,12 @@ export class Store {
       /** The page the goal belongs to; none for a step in the space's plan. */
       resourceId?: Id | null;
       initiativeId?: Id | null;
+      /** Filled in at once, so a card added in a board column lands in that column. */
+      status?: GoalStatus;
+      ownerId?: Id | null;
+      agentId?: Id | null;
+      due?: string | null;
+      linkId?: Id | null;
     },
   ) {
     let spaceId = input.spaceId;
@@ -3863,8 +3870,31 @@ export class Store {
       await this.initiativeIn(space.id, input.initiativeId),
       'todo',
     );
+    const rest = {
+      ...(input.status ? { status: input.status } : {}),
+      ...(input.ownerId ? { ownerId: input.ownerId } : {}),
+      ...(input.agentId ? { agentId: input.agentId } : {}),
+      ...(input.due ? { due: input.due } : {}),
+      ...(input.linkId ? { linkId: input.linkId } : {}),
+    };
+    // The rest goes through updateGoal's own checks (members only, a page they can open).
+    if (Object.keys(rest).length) return this.updateGoal(actorId, goalId, rest);
     this.changed({ type: 'other', touched: { partsIn: [space.id] } });
     return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
+  }
+  /**
+   * A page a goal can point at: a page (not a canvas piece) in the goal's space that the actor can
+   * open. Anything else is dropped rather than refused, like an owner who is not a member.
+   */
+  private async linkIn(actorId: Id, spaceId: Id, linkId: Id | null | undefined) {
+    if (!linkId) return null;
+    const page = await this.resource(linkId);
+    return page &&
+      page.spaceId === spaceId &&
+      isPage(page.kind) &&
+      (await this.canReadResource(actorId, page))
+      ? page.id
+      : null;
   }
   async updateGoal(
     actorId: Id,
@@ -3877,6 +3907,13 @@ export class Store {
       done?: boolean;
       status?: GoalStatus;
       initiativeId?: Id | null;
+      /** A page in the same space this goal is about (a brief, a design), or null to clear it. */
+      linkId?: Id | null;
+      /**
+       * Where it goes among its page's goals (or the plan's steps): just before this goal, or at
+       * the end for null. Left out, it stays where it is. A board drop sends it with the column.
+       */
+      beforeId?: Id | null;
     },
   ) {
     const row = await this.requireGoal(actorId, goalId);
@@ -3898,8 +3935,18 @@ export class Store {
             : was === 'done'
               ? 'todo'
               : was;
-    await this.sql.run(
-      'update goals set title = ?, owner_id = ?, agent_id = ?, due = ?, done = ?, status = ?, initiative_id = ? where id = ?',
+    const order =
+      patch.beforeId === undefined
+        ? null
+        : (row.resource_id
+            ? await this.goalsOn(row.resource_id)
+            : await this.planOf(row.space_id)
+          ).filter((g) => g.id !== goalId);
+    if (order) {
+      const at = order.findIndex((g) => g.id === patch.beforeId);
+      order.splice(at < 0 ? order.length : at, 0, this.toGoal(row));
+    }
+    const values = [
       title,
       patch.ownerId === undefined ? row.owner_id : await memberOf(patch.ownerId, 'human'),
       patch.agentId === undefined ? row.agent_id : await memberOf(patch.agentId, 'agent'),
@@ -3909,8 +3956,22 @@ export class Store {
       patch.initiativeId === undefined
         ? row.initiative_id
         : await this.initiativeIn(row.space_id, patch.initiativeId),
+      patch.linkId === undefined
+        ? (row.link_id ?? null)
+        : await this.linkIn(actorId, row.space_id, patch.linkId),
       goalId,
-    );
+    ];
+    await this.sql.transaction(async (tx) => {
+      // Renumbered whole, so the order stays clean however many drops come in.
+      if (order)
+        for (const [index, goal] of order.entries())
+          if (goal.position !== index + 1)
+            await tx.run('update goals set position = ? where id = ?', index + 1, goal.id);
+      await tx.run(
+        'update goals set title = ?, owner_id = ?, agent_id = ?, due = ?, done = ?, status = ?, initiative_id = ?, link_id = ? where id = ?',
+        ...values,
+      );
+    });
     this.changed({ type: 'other', touched: { partsIn: [row.space_id as Id] } });
     return this.toGoal((await this.sql.get('select * from goals where id = ?', goalId))!);
   }
