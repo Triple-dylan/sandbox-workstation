@@ -22,6 +22,7 @@ import { useShareCursor, useTeamCursors } from '../features/presence/cursors.ts'
 import { useSpot } from '../app/spot.ts';
 import { useWorkspace } from '../app/workspace.tsx';
 import { KindIcon, Md, deckSlides, sheetRows } from '../app/util.tsx';
+import { PieceText } from '../features/format/PieceText.tsx';
 import { DRAG } from '../app/scope.ts';
 import { evaluate } from '../../shared/formula.ts';
 import { readImage } from '../features/canvas/image.ts';
@@ -1040,7 +1041,7 @@ export function CanvasPage({ page, active }: { page: Resource; active: boolean }
     const isEditing = editing === p.id;
     const owner = user(p.ownerId);
     let inner: React.ReactNode = null;
-    if (textKinds.includes(p.kind))
+    if (p.kind === 'frame')
       inner = isEditing ? (
         <textarea
           autoFocus
@@ -1049,18 +1050,21 @@ export function CanvasPage({ page, active }: { page: Resource; active: boolean }
           onFocus={(e) => e.target.select()}
           onBlur={(e) => saveText(p, e.target.value, e.target.scrollHeight)}
           onKeyDown={(e) => {
-            if (
-              e.key === 'Escape' ||
-              (e.key === 'Enter' && (p.kind === 'frame' || e.metaKey || e.ctrlKey))
-            )
-              (e.target as HTMLTextAreaElement).blur();
+            if (e.key === 'Escape' || e.key === 'Enter') (e.target as HTMLTextAreaElement).blur();
             e.stopPropagation();
           }}
         />
       ) : (
-        <span className="piece-text">
-          {p.body || (p.kind === 'frame' ? 'Section' : p.kind === 'note' ? 'Text' : '')}
-        </span>
+        <span className="piece-text">{p.body || 'Section'}</span>
+      );
+    // Notes, stickies and shapes take the same formatting as documents, kept as Markdown.
+    else if (textKinds.includes(p.kind))
+      inner = isEditing ? (
+        <PieceText body={p.body} onDone={(text, height) => saveText(p, text, height)} />
+      ) : (
+        <div className="piece-text">
+          {p.body ? <Md text={p.body} /> : p.kind === 'note' ? 'Text' : ''}
+        </div>
       );
     else if (p.kind === 'embed') inner = <EmbedCard piece={p} />;
     else if (p.kind === 'screen') inner = <ScreenPiece piece={p} onStop={() => stopScreen(p.id)} />;

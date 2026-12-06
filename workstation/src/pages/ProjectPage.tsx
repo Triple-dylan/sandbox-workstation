@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
 import { KindIcon } from '../app/util.tsx';
 import { useWorkspace } from '../app/workspace.tsx';
 import { api } from '../data/client.ts';
 import { nameStyle } from '../features/agents/Character.tsx';
+import { formatExtensions } from '../features/format/extensions.ts';
+import { FormatBar, SlashMenu } from '../features/format/FormatBar.tsx';
+import Placeholder from '@tiptap/extension-placeholder';
 import { InitiativeList } from '../features/plan/Initiatives.tsx';
 import { TaskBoard, TaskTools } from '../features/plan/Board.tsx';
 import { STATUS_NAMES } from '../features/plan/Plan.tsx';
@@ -17,23 +21,7 @@ import type { Id, Resource } from '../../shared/types.ts';
  * other pages. The tasks are this page's goals, so an agent reads and suggests them the same way.
  */
 export function ProjectPage({ page }: { page: Resource }) {
-  const { s, space, run, user, open, resource } = useWorkspace();
-  const [about, setAbout] = useState(page.body);
-  const sent = useRef(page.body);
-  // A teammate's change to the description shows unless you are typing in it.
-  const typing = useRef(false);
-  useEffect(() => {
-    if (page.body === sent.current || typing.current) return;
-    sent.current = page.body;
-    setAbout(page.body);
-  }, [page.body]);
-  const saveAbout = () => {
-    typing.current = false;
-    if (about === sent.current) return;
-    sent.current = about;
-    void run(() => api(`/resources/${page.id}`, { method: 'PATCH', body: { body: about } }));
-  };
-
+  const { s, space, user, open, resource } = useWorkspace();
   const tasks = s.goals.filter((g) => g.resourceId === page.id);
   const elsewhere = s.goals.filter(
     (g) => g.spaceId === page.spaceId && g.resourceId && g.resourceId !== page.id,
@@ -68,18 +56,7 @@ export function ProjectPage({ page }: { page: Resource }) {
   return (
     <div className="project-page">
       <div className="project-inner">
-        <textarea
-          className="project-about"
-          value={about}
-          placeholder="What this project is for, and what done looks like"
-          aria-label="What this project is for"
-          rows={Math.min(6, Math.max(2, about.split('\n').length))}
-          onChange={(e) => {
-            typing.current = true;
-            setAbout(e.target.value);
-          }}
-          onBlur={saveAbout}
-        />
+        <ProjectAbout page={page} />
 
         <section aria-label="Initiatives">
           <h2>
@@ -160,6 +137,60 @@ export function ProjectPage({ page }: { page: Resource }) {
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+/**
+ * What the project is for: formatted like a document, with the short toolbar while you write.
+ * Saves as Markdown when you click away; a teammate's change shows unless you are writing.
+ */
+function ProjectAbout({ page }: { page: Resource }) {
+  const { run } = useWorkspace();
+  const sent = useRef(page.body);
+  const [editing, setEditing] = useState(false);
+  const editor = useEditor({
+    extensions: formatExtensions({
+      extra: [
+        Placeholder.configure({
+          placeholder: 'What this project is for, and what done looks like',
+        }),
+      ],
+    }),
+    content: page.body,
+    editorProps: {
+      attributes: {
+        'aria-label': 'What this project is for',
+        role: 'textbox',
+        'aria-multiline': 'true',
+      },
+    },
+    onFocus: () => setEditing(true),
+    onBlur: ({ editor, event }) => {
+      // Choosing from the toolbar or one of its menus keeps you writing.
+      const to = event.relatedTarget as HTMLElement | null;
+      if (to?.closest('.project-format, .format-menu')) return;
+      setEditing(false);
+      const next = (editor.storage.markdown as { getMarkdown: () => string }).getMarkdown();
+      if (next === sent.current) return;
+      sent.current = next;
+      void run(() => api(`/resources/${page.id}`, { method: 'PATCH', body: { body: next } }));
+    },
+  });
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || page.body === sent.current || editor.isFocused) return;
+    sent.current = page.body;
+    editor.commands.setContent(page.body, false);
+  }, [page.body, editor]);
+  return (
+    <div className="project-about">
+      {editor && editing && (
+        <div className="project-format doc-tools" role="toolbar" aria-label="Text formatting">
+          <FormatBar editor={editor} compact />
+        </div>
+      )}
+      <EditorContent editor={editor} className="markdown" />
+      {editor && <SlashMenu editor={editor} />}
     </div>
   );
 }
