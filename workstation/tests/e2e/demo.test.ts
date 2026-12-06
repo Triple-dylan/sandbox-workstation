@@ -247,7 +247,7 @@ test('two people: shared pages, comments an agent resolves, a shared canvas, cha
   await dylan.getByRole('button', { name: /Sticky note/ }).click();
   const area = (await dylan.locator('.canvas-scroll').boundingBox())!;
   await dylan.mouse.click(area.x + 400, area.y + 260);
-  await dylan.locator('.piece textarea').fill('Ask about the van');
+  await dylan.locator('.piece .piece-edit .tiptap').fill('Ask about the van');
   await dylan.keyboard.press('Escape');
   await fromList(maya, 'Board');
   const theirs = maya.locator('.piece', { hasText: 'Ask about the van' });
